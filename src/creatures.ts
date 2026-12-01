@@ -63,27 +63,29 @@ export function creatureView(c:Creature){
   const distant=new T.Group();root.add(distant);
   shape(distant,coat,0,legLength+.2,0,.47,.45,.72,simple);
   shape(distant,trim,0,legLength+.37,.53,.33,.31,.34,simple);
-  let sleeping=0, presence=0;
+  // motion は歩き具合（0〜1）。移動フラグは混雑で一瞬ずつ切り替わるため、そのまま使うと脚と体が震えて見える。
+  let sleeping=0, presence=0, motion=0, lowered=0;
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
   function update(t:number,lod:boolean,leaving=false){
     presence+=((leaving?0:1)-presence)*(leaving?.045:.08);
     root.scale.setScalar(g.size*growth(c)*Math.max(.001,presence));
     body.visible=!lod;distant.visible=lod;
+    motion+=((c.moving?1:0)-motion)*(c.moving?.18:.06);
     const sleep=c.action==='sleep'&&!c.moving;
     sleeping+=(Number(sleep)-sleeping)*.12;
     const pace=c.action==='hunt'||c.action==='flee'?11:7;
     const gait=t*pace+c.id;
     body.position.y=legLength+.17-sleeping*(legLength*.77)+Math.sin(t*2+c.id)*.023+
-      (c.moving?Math.abs(Math.sin(gait))*.075:0);
+      Math.abs(Math.sin(gait))*.075*motion;
     torso.scale.y=.41+Math.sin(t*2+c.id)*.017;
-    const lowering=!c.moving&&(c.action==='eat'||c.action==='drink');
-    head.rotation.x= (lowering?.48:0)+(lowering?.13:.04)*Math.sin(t*5+c.id);
+    lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'))-lowered)*.08;
+    head.rotation.x=lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id);
     tail.rotation.y=Math.sin(t*(c.action==='play'||c.action==='court'?9:3)+c.id)*.31;
     tailTip.rotation.y=Math.sin(t*3+c.id-.6)*.27;
     ears.forEach((ear,i)=>ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09+sleeping*.41));
     eyes.forEach(eye=>eye.visible=!sleep&&(t+c.id*.71)%4.3> .11);
     legs.forEach(({hip,knee},i)=>{
-      const wave=c.moving?Math.sin(gait+(i%2+Math.floor(i/2))*Math.PI):0;
+      const wave=Math.sin(gait+(i%2+Math.floor(i/2))*Math.PI)*motion;
       hip.rotation.x=wave*.58+(i<2?-.87:.82)*sleeping;
       knee.rotation.x=Math.max(0,-wave)*.48+sleeping*.85;
     });

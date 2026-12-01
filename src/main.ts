@@ -102,7 +102,7 @@ async function start(){
       const land=scene.build(randomSeed,settings);
       const world=ecosystem(randomSeed,land,settings);
       const now=Date.now();
-      const data:Snapshot={version:2,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
+      const data:Snapshot={version:3,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
       try{await save(data,true);}catch{
         notice('世界を保存できませんでした。別のタブやストレージを確認してください。');create.disabled=false;inputs.forEach(input=>input.disabled=false);return;
       }

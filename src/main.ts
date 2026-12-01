@@ -5,7 +5,7 @@ import { makeScene } from './scene';
 import { load, save, type Snapshot } from './save';
 
 function get<T extends HTMLElement>(id:string){return document.getElementById(id) as T;}
-const host=get('view'), setup=get('setup'), status=get('status'), hint=get('hint'), clock=get('clock'), event=get('event');
+const host=get('view'), setup=get('setup'), status=get('status'), hint=get('hint'), clock=get('clock'), event=get('event'), census=get('census');
 const biome=get<HTMLSelectElement>('biome'), settingsPanel=get('settings');
 const form=setup.querySelector('form')!;
 const create=form.querySelector('button')!;
@@ -57,6 +57,10 @@ function updateTime(now:number){
   get('age').textContent=`誕生から ${Math.max(0,Math.floor((now-snapshot.born)/86400000))} 日`;
   clock.style.setProperty('--shift',`${Math.floor(now/60000)%5*2}px`);
   clock.style.opacity=String(.67+daylight*.28);
+  census.style.opacity=String(.6+daylight*.3);
+  // 生命の数と最新の世代。観察のための表示で、操作は伴わない。
+  get('population').textContent=`生命 ${snapshot.state.creatures.length}`;
+  get('generation').textContent=`第${snapshot.state.history.generation}世代まで`;
   if(now>notifyUntil)event.textContent='';
 }
 async function start(){
@@ -74,7 +78,7 @@ async function start(){
     const land=scene.build(snapshot.seed,snapshot.settings);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
-    setup.hidden=true;hint.hidden=true;clock.hidden=false;
+    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;
     updateTime(Date.now());void keepAwake();
   }
   if(snapshot)observe();
@@ -106,7 +110,7 @@ async function start(){
       try{await save(data,true);}catch{
         notice('世界を保存できませんでした。別のタブやストレージを確認してください。');create.disabled=false;inputs.forEach(input=>input.disabled=false);return;
       }
-      snapshot=data;observe();notice('新しい生命が誕生しました');
+      snapshot=data;observe();notice('世界が誕生しました');
     });
   }
   function frame(now:number){

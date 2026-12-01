@@ -25,6 +25,8 @@ export type Creature = Point & {
   cooldown:number;
   /** 目的地へ近づけていない時間と、それまでの最短距離。一定を超えたら届かない場所として避ける。 */
   stuck?:number; best?:number;
+  /** 障害物をよける側（1 または -1）。同じ側へよけ続け、左右に揺れないようにする。 */
+  side?:number;
 };
 export type Food = Point & {amount:number};
 export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'};
@@ -228,10 +230,15 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
         const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'?.75:c.action==='hunt'||c.action==='court'?.45:0;
         if(blocked&&gap<reach+settle)arrived=true;
-        else for(const offset of [0,.6,-.6,1.2,-1.2,1.8,-1.8,2.5,-2.5,Math.PI]){
-          const angle=direction+offset, step=offset===0?stride:Math.min(dt*speed*.7,gap);
-          const x=c.x+Math.sin(angle)*step,z=c.z+Math.cos(angle)*step;
-          if(free(x,z)){c.x=x;c.z=z;c.angle=angle;c.moving=true;break;}
+        else{
+          // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
+          // 抜けられない場合は下の「3秒近づけない」処理で回り道をする。
+          const side=c.side??1;
+          for(const offset of [0,.6*side,-.6*side,1.2*side,-1.2*side,1.8*side,-1.8*side]){
+            const angle=direction+offset, step=offset===0?stride:Math.min(dt*speed*.7,gap);
+            const x=c.x+Math.sin(angle)*step,z=c.z+Math.cos(angle)*step;
+            if(free(x,z)){c.x=x;c.z=z;c.angle=angle;c.moving=true;if(offset)c.side=Math.sign(offset);break;}
+          }
         }
         // 3秒近づけない（行き止まりで往復している場合を含む）なら、その目的地を届かない場所として覚え、
         // 近くの通れる場所へ回り道してから考え直す。

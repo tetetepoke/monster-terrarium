@@ -294,7 +294,10 @@ export function makeScene(host:HTMLElement) {
     for(const a of [...animals.values()]){
       const c=a.creature;
       if(!a.leaving){
-        a.root.position.set(c.x,land.height(c.x,c.z),c.z);
+        // シミュレーションは約13回/秒で進むため、描画では位置を補間して段差のない動きにする。
+        const tx=c.x, tz=c.z, p=a.root.position;
+        if(Math.hypot(p.x-tx,p.z-tz)>2){p.x=tx;p.z=tz;}else{p.x+=(tx-p.x)*.3;p.z+=(tz-p.z)*.3;}
+        p.y=land.height(p.x,p.z);
         a.root.rotation.y+=Math.atan2(Math.sin(c.angle-a.root.rotation.y),Math.cos(c.angle-a.root.rotation.y))*.19;
       }
       const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving);

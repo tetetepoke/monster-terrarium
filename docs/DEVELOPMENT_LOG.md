@@ -20,9 +20,12 @@ Codexからの引き継ぎIssue #1に沿って、作業ブランチ `claude/phas
 - ヘッドレスChrome（SwiftShaderのWebGL、844×390のタッチ端末相当）でビルド版を確認：世界創造と通知、100秒で3体誕生、老いた個体の世界で死亡7・出生3の後も描画と自動保存が続くこと、再読み込みで続きから再開すること、版1セーブが版2へ移行され版1が直前の保存に残ること。コンソールエラーなし。
 - **未検証**：iPhone実機（Safari、タッチ、発熱、長時間）、実際のGPUでの描画負荷、GitHub Pages上での動作（Pages未有効化のため。下記）。
 
-### 未解決
+### 公開
 
-- GitHub Pagesの公開元をGitHub Actionsに設定する操作は、Claude Codeの環境からAPIが許可されず（HTTP 403）、オーナーの設定待ち。
+- オーナーがGitHub Pagesの公開元をGitHub Actionsに設定（Claude Codeの環境からはPages APIがHTTP 403で操作できなかった）。
+- PR #2（PR時の自動チェック）と PR #3 をオーナーの承認でマージし、`main`（41782c4）のPagesデプロイが成功。https://tetetepoke.github.io/monster-terrarium/
+- 公開サイトがPhase 3のビルド（`assets/index-X4tQ-izz.js`、手元のビルドと同じファイル名）を配信していることを、ログインなしの取得で確認。公開URLをブラウザで開いて3D表示を操作する確認は、この環境から `github.io` に接続できないため未実施。同じビルドのヘッドレスChrome確認は上記のとおり。
+- Codexによる PR #3 のレビューはマージ後に受ける。
 
 ## 2026-12-01 — Phase 1 / 2 基本試作
 

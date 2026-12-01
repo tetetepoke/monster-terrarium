@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101c18">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="icon" href="./icon-192.png" type="image/png">
+<title>MONSTER TERRARIUM</title>
+</head>
+<body>
+<main id="app">
+  <div id="view" aria-label="3Dテラリウム"></div>
+  <section id="setup" aria-labelledby="title" hidden>
+    <header><span class="mark">✦</span><span>MONSTER<br>TERRARIUM</span></header>
+    <h1 id="title">小さな世界を、<br>はじめよう。</h1>
+    <p>森を歩き、水辺で眠る生命たち。<br>あなただけの生態系を見守りましょう。</p>
+    <form>
+      <label for="biome">環境</label>
+      <select id="biome"></select>
+      <details><summary>詳細設定</summary><div id="settings"></div></details>
+      <button type="submit">世界を創造する <span aria-hidden="true">↗</span></button>
+    </form>
+    <small>創造後はカメラ操作で世界を観察できます。</small>
+  </section>
+  <div id="hint" hidden>ドラッグで回転 · ピンチで拡大 · 2本指で移動</div>
+  <section id="clock" aria-label="時計" hidden><time id="time"></time><div><span id="date"></span><span id="age"></span></div></section>
+  <output id="event" aria-live="polite"></output>
+  <div id="status" role="status">世界を読み込んでいます…</div>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

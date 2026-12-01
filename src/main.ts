@@ -1,0 +1,119 @@
+import './style.css';
+import { biomes, fields, preset } from './world';
+import { ecosystem } from './ecosystem';
+import { makeScene } from './scene';
+import { load, save, type Snapshot } from './save';
+
+function get<T extends HTMLElement>(id:string){return document.getElementById(id) as T;}
+const host=get('view'), setup=get('setup'), status=get('status'), hint=get('hint'), clock=get('clock'), event=get('event');
+const biome=get<HTMLSelectElement>('biome'), settingsPanel=get('settings');
+const form=setup.querySelector('form')!;
+const create=form.querySelector('button')!;
+const randomSeed=crypto.getRandomValues(new Uint32Array(1))[0];
+let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<typeof ecosystem>|undefined;
+let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
+let wake:WakeLockSentinel|undefined;
+function notice(message:string){
+  event.textContent=message;notifyUntil=Date.now()+5800;
+}
+async function keepAwake(){
+  if(!snapshot||document.hidden||wake&&!wake.released)return;
+  try{wake=await navigator.wakeLock?.request('screen');}catch{/* The platform may disable wake locks. */}
+}
+async function persist(){
+  if(!snapshot||saving)return;
+  saving=true;
+  snapshot.saved=Date.now();
+  try{await save(snapshot);}catch{notice('保存できませんでした。次の自動保存で再試行します。');}
+  finally{saving=false;}
+}
+const dates=new Intl.DateTimeFormat('ja-JP',{month:'long',day:'numeric',weekday:'short'});
+const times=new Intl.DateTimeFormat('ja-JP',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function updateTime(now:number){
+  const date=new Date(now);
+  const localHour=date.getHours()+date.getMinutes()/60;
+  const length=snapshot?.settings.day??24;
+  const hour=(localHour+(snapshot?(now-snapshot.born)/3600000*(24/length-1):0))%24;
+  const solar=Math.cos((hour-12)/24*Math.PI*2);
+  daylight=Math.max(0,Math.min(1,.25+solar*.9));
+  if(!snapshot)return;
+  get('time').textContent=times.format(date);
+  get('date').textContent=dates.format(date);
+  get('age').textContent=`誕生から ${Math.max(0,Math.floor((now-snapshot.born)/86400000))} 日`;
+  clock.style.setProperty('--shift',`${Math.floor(now/60000)%5*2}px`);
+  clock.style.opacity=String(.67+daylight*.28);
+  if(now>notifyUntil)event.textContent='';
+}
+async function start(){
+  let scene:ReturnType<typeof makeScene>;
+  try{scene=makeScene(host);}catch{status.textContent='このブラウザでは WebGL 2 を利用できません。';return;}
+  try{snapshot=await load();}catch{status.textContent='世界の保存データを読み込めません。ブラウザのストレージを確認してください。';return;}
+  status.textContent='';
+  let previewRequest=0;
+  function preview(){
+    cancelAnimationFrame(previewRequest);
+    previewRequest=requestAnimationFrame(()=>scene.build(randomSeed,settings));
+  }
+  function observe(){
+    if(!snapshot)return;
+    const land=scene.build(snapshot.seed,snapshot.settings);
+    sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
+    scene.observe(sim.state);scene.setPreview(false);
+    setup.hidden=true;hint.hidden=true;clock.hidden=false;
+    updateTime(Date.now());void keepAwake();
+  }
+  if(snapshot)observe();
+  else{
+    scene.build(randomSeed,settings);setup.hidden=false;hint.hidden=false;
+    biomes.forEach((name,i)=>biome.add(new Option(name,String(i))));
+    function renderSettings(){
+      settingsPanel.replaceChildren();
+      for(const [key,title,min,max,,unit] of fields){
+        const label=document.createElement('label'), span=document.createElement('span');
+        const value=document.createElement('span'), input=document.createElement('input');
+        span.textContent=title;value.textContent=settings[key]+unit;
+        input.type='range';input.min=String(min);input.max=String(max);input.value=String(settings[key]);input.setAttribute('aria-label',title);
+        input.addEventListener('input',()=>{settings[key]=Number(input.value);value.textContent=input.value+unit;preview();});
+        label.append(span,value,input);settingsPanel.append(label);
+      }
+    }
+    biome.addEventListener('change',()=>{settings=preset(Number(biome.value),randomSeed);renderSettings();preview();});
+    renderSettings();
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();create.disabled=true;
+      const inputs=form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select');
+      inputs.forEach(input=>input.disabled=true);
+      cancelAnimationFrame(previewRequest);
+      const land=scene.build(randomSeed,settings);
+      const world=ecosystem(randomSeed,land,settings);
+      const now=Date.now();
+      const data:Snapshot={version:1,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
+      try{await save(data,true);}catch{
+        notice('世界を保存できませんでした。別のタブやストレージを確認してください。');create.disabled=false;inputs.forEach(input=>input.disabled=false);return;
+      }
+      snapshot=data;observe();notice('新しい生命が誕生しました');
+    });
+  }
+  function frame(now:number){
+    requestAnimationFrame(frame);
+    const dt=Math.min(.3,(now-(last||now))/1000);last=now;
+    if(now-activity>800){activity=now;updateTime(Date.now());}
+    if(document.hidden)return;
+    accumulator+=dt;
+    while(accumulator>=.075){
+      sim?.step(.075,daylight);accumulator-=.075;
+    }
+    scene.draw(now,snapshot?daylight:.94);
+  }
+  requestAnimationFrame(frame);
+  setInterval(()=>{if(!document.hidden)void persist();},15000);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)void persist();
+    else{last=0;void keepAwake();}
+  });
+  window.addEventListener('pagehide',()=>void persist());
+}
+void start();
+if(import.meta.env.PROD&&'serviceWorker' in navigator){
+  window.addEventListener('load',()=>{void navigator.serviceWorker.register('./sw.js').catch(console.warn);});
+}

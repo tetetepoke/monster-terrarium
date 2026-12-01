@@ -103,7 +103,8 @@ try {
   assert.ok(readable(legacy)&&!valid(legacy));
   const migrated=migrate(legacy);
   assert.ok(valid(migrated),'Migrated snapshot must be valid');
-  assert.equal(migrated.version,2);
+  assert.equal(migrated.version,3);
+  assert.equal(migrated.settings.day,1,'Legacy worlds get the one-time 1-hour day');
   assert.equal(legacy.version,1,'Migration must not modify the original');
   assert.equal(migrated.state.creatures.length,old.creatures.length);
   migrated.state.creatures.forEach((c,i)=>{
@@ -119,5 +120,20 @@ try {
   for(let i=0;i<2*800;i++)continued.step(.075,.6);
   assert.ok(continued.state.creatures.length>0,'A migrated world must keep living');
   assert.ok(valid({...migrated,state:JSON.parse(JSON.stringify(continued.state))}));
-  console.log(`Phase 3 passed: reproducible inheritance, mutation counts ${rare}/${usual}/${frequent}, breeding and generations in all presets, population limit, legacy save migration.`);
+
+  // 版2 → 版3：昼夜の長さだけを1時間にする（2026-12-02 オーナー依頼の一度だけの例外）。生き物と記録はそのまま。
+  const v2={version:2,seed:777,settings:{...preset(6,777)},born:1764600000000,saved:1764640000000,
+    state:JSON.parse(JSON.stringify(continued.state))};
+  assert.equal(v2.settings.day,24);
+  assert.ok(readable(v2)&&!valid(v2));
+  const v3=migrate(v2);
+  assert.ok(valid(v3));
+  assert.equal(v3.version,3);assert.equal(v3.settings.day,1);
+  assert.deepEqual({...v3.settings,day:24},v2.settings,'Only the day length changes');
+  assert.deepEqual(v3.state,v2.state,'Creatures, generations and history are kept');
+  assert.equal(v2.version,2);assert.equal(v2.settings.day,24,'Migration must not modify the original');
+  assert.deepEqual(migrate(v3),v3,'The 1-hour day is applied only once');
+  const created={...v3,settings:{...v3.settings,day:24}};
+  assert.equal(migrate(created).settings.day,24,'Version 3 worlds keep their chosen day length');
+  console.log(`Phase 3 passed: reproducible inheritance, mutation counts ${rare}/${usual}/${frequent}, breeding and generations in all presets, population limit, legacy save migration, one-time 1-hour day for version 2.`);
 }finally{await server.close();}

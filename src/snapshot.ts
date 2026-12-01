@@ -2,8 +2,8 @@
 import { lifeOf, type Creature, type State } from './ecosystem';
 import { fields, type Settings } from './world';
 
-export const SNAPSHOT_VERSION = 2;
-export type Snapshot = { version: 2; seed: number; settings: Settings; born: number; saved: number; state: State };
+export const SNAPSHOT_VERSION = 3;
+export type Snapshot = { version: 3; seed: number; settings: Settings; born: number; saved: number; state: State };
 
 const finite = (...values: unknown[]) => values.every(Number.isFinite);
 
@@ -12,7 +12,7 @@ function validSettings(s: Settings | undefined) {
     fields.every(([key, , min, max]) => Number.isFinite(s[key]) && s[key] >= min && s[key] <= max);
 }
 
-/** 版1・版2の共通部分の検証。 */
+/** 版1〜版3の共通部分の検証。 */
 function validBase(v: unknown): v is { version: number; seed: number; born: number; saved: number; settings: Settings; state: State } {
   if (!v || typeof v !== 'object') return false;
   const s = v as Snapshot;
@@ -23,9 +23,9 @@ function validBase(v: unknown): v is { version: number; seed: number; born: numb
       c.genes?.hue, c.genes?.speed, c.genes?.lifespan, c.target?.x, c.target?.z) && !!c.memory);
 }
 
-/** 現在の形式（版2）として読み込めるか。 */
-export function valid(v: unknown): v is Snapshot {
-  if (!validBase(v) || v.version !== 2) return false;
+/** 版2以降の生態系（繁殖・世代）の項目がそろっているか。 */
+function validLife(v: unknown) {
+  if (!validBase(v)) return false;
   const s = v.state;
   return Number.isInteger(s.nextId) && !!s.history && finite(s.history.births, s.history.deaths, s.history.generation) &&
     Array.isArray(s.history.log) &&
@@ -33,19 +33,37 @@ export function valid(v: unknown): v is Snapshot {
       c.id < s.nextId);
 }
 
-/** 読み込めるか（版1は移行してから使う）。 */
-export function readable(v: unknown) {
-  return valid(v) || (validBase(v) && v.version === 1);
+/** 現在の形式（版3）として読み込めるか。 */
+export function valid(v: unknown): v is Snapshot {
+  return validLife(v) && (v as Snapshot).version === 3;
 }
 
+/** 読み込めるか（版1・版2は移行してから使う）。 */
+export function readable(v: unknown) {
+  return valid(v) || (validLife(v) && (v as { version: number }).version === 2) || (validBase(v) && v.version === 1);
+}
+
+/**
+ * 古い保存データを現在の形式（版3）へ移行する。元のデータは変更しない。
+ * - 版1 → 版2：Phase 3の繁殖・世代の項目を補う（migrateV1）。
+ * - 版2 → 版3：昼夜の長さを1時間にする。2026-12-02にオーナーの依頼で、既存の世界へ一度だけ適用する例外。
+ *   世界創造後に設定を変えない原則は維持し、操作やAPIは追加しない。版3以降の世界は創造時の設定のまま。
+ */
+export function migrate(v: unknown): Snapshot | undefined {
+  if (valid(v)) return v;
+  const v2 = validBase(v) && v.version === 1 ? migrateV1(v) : validLife(v) && (v as { version: number }).version === 2 ? v as unknown as V2 : undefined;
+  if (!v2) return undefined;
+  const copy = JSON.parse(JSON.stringify(v2)) as V2;
+  return { ...copy, version: 3, settings: { ...copy.settings, day: 1 } };
+}
+
+type V2 = Omit<Snapshot, 'version'> & { version: 2 };
 /**
  * 版1（Phase 2の試作）の保存データを版2へ移行する。元のデータは変更しない。
  * 版1の年齢は経過秒数そのもので、寿命の概念がなかった。そのまま使うと移行直後に全個体が老衰するため、
  * 各個体を若い成体の年齢へ置き換える。位置・遺伝子・欲求・記憶はそのまま残す。
  */
-export function migrate(v: unknown): Snapshot | undefined {
-  if (valid(v)) return v;
-  if (!validBase(v) || v.version !== 1) return undefined;
+function migrateV1(v: { version: number; seed: number; born: number; saved: number; settings: Settings; state: State }): V2 {
   const copy = JSON.parse(JSON.stringify(v)) as { seed: number; born: number; saved: number; settings: Settings; state: State };
   const creatures: Creature[] = copy.state.creatures.map(c => ({
     ...c,
@@ -58,7 +76,7 @@ export function migrate(v: unknown): Snapshot | undefined {
     cooldown: 20 + (c.id * 7) % 30,
   }));
   return {
-    version: 2, seed: copy.seed, settings: copy.settings, born: copy.born, saved: copy.saved,
+    version: 2 as const, seed: copy.seed, settings: copy.settings, born: copy.born, saved: copy.saved,
     state: {
       elapsed: copy.state.elapsed, food: copy.state.food, creatures,
       nextId: creatures.reduce((m, c) => Math.max(m, c.id + 1), 0),

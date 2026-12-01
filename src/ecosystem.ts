@@ -1,4 +1,5 @@
 import { random, type Point, type Terrain, type Settings } from './world';
+import { geneticDistance, inherit, mutationChance } from './genetics';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
@@ -6,17 +7,56 @@ export type Genome = {
   cold:number; heat:number; aquatic:number; diet:'plant'|'meat'|'mixed'; metabolism:number;
   intelligence:number; curiosity:number; aggression:number; social:number; fertility:number; lifespan:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee';
-type Memory = {food?:Point; danger?:Point; bed?:Point};
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court';
+type Memory = {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
-  stress:number; alert:number; loneliness:number; temperature:number; fertility:number;
+  stress:number; alert:number; loneliness:number; temperature:number;
+  /** 繁殖欲求（0〜1）。成体で体調が良いと高まる。 */
+  fertility:number;
   action:Action; angle:number; moving:boolean; memory:Memory; nocturnal:boolean; target:Point; peer?:number; rethink:number;
+  /** 世代番号。初期個体が1。 */
+  generation:number;
+  /** 両親のID。初期個体は空。 */
+  parents:number[];
+  /** 子の数。 */
+  offspring:number;
+  /** 次に繁殖できるまでの残り時間（シミュレーション秒）。 */
+  cooldown:number;
+  /** 目的地へ近づけていない時間と、それまでの最短距離。一定を超えたら届かない場所として避ける。 */
+  stuck?:number; best?:number;
 };
 export type Food = Point & {amount:number};
-export type State = { creatures:Creature[]; food:Food[]; elapsed:number };
+export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'};
+export type History = {births:number; deaths:number; generation:number; log:LifeEvent[]};
+export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:number; history:History };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
+
+/** 端末負荷のための絶対上限。通常は食料から求める収容力がこれより先に効く。 */
+export const MAX_POPULATION=40;
+const LOG_LIMIT=40;
+/** 寿命遺伝子からシミュレーション秒の寿命を求める。進化速度100%で約5〜22分（初期個体は7.5〜17.5分）。 */
+export const lifeOf=(g:Genome)=>g.lifespan*5;
+export const MATURITY=.22, ELDER=.8;
+/** 体の大きさの成長率（0.45〜1）。描画と移動速度に使う。 */
+export function growth(c:Creature){
+  const t=Math.min(1,c.age/(lifeOf(c.genes)*MATURITY));
+  return .45+.55*t*t*(3-2*t);
+}
+export const isAdult=(c:Creature)=>c.age>=lifeOf(c.genes)*MATURITY;
+/** 食料と水域から求める環境収容力。 */
+export function capacity(state:State, settings:Settings){
+  const food=state.food.reduce((s,f)=>s+f.amount,0);
+  return Math.max(14,Math.min(MAX_POPULATION,Math.round(8+food*.18+settings.water*.04)));
+}
+/** 体温調節の負担（0〜1）。耐寒・耐熱・体毛の遺伝子で軽くなる。 */
+export function climateStress(g:Genome, temperature:number){
+  const cold=Math.max(0,(12-temperature)/40)*(1-Math.min(1,g.cold*.75+g.fur*.35));
+  const heat=Math.max(0,(temperature-28)/26)*(1-Math.min(1,g.heat*.85+(1-g.fur)*.15));
+  return Math.min(1,cold+heat);
+}
+
 export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:State){
   const rng=random(seed ^ Math.floor(saved?.elapsed ?? 0));
   function place(free = (_x: number, _z: number) => true):Point {
@@ -37,96 +77,221 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       speed:.8+rng()*.7,strength:rng(),cold:rng(),heat:rng(),aquatic:rng(),
       diet:id%5===0?'meat':id%4===0?'mixed':'plant',metabolism:.75+rng()*.65,intelligence:rng(),
       curiosity:rng(),aggression:id%5===0?.6+rng()*.4:rng()*.25,social:rng(),fertility:rng(),lifespan:90+rng()*120};
+    // 初期個体は若い成体から始め、観察を始めて間もなく世代交代が見えるようにする。
+    const age=lifeOf(genes)*(.22+rng()*.22);
     founders.push({...place((x,z)=>founders.every(c=>Math.hypot(x-c.x,z-c.z)>1.2)),id,genes,hunger:.28+rng()*.47,thirst:rng()*.53,fatigue:rng()*.63,
-      age:0,health:1,stress:0,alert:0,loneliness:0,temperature:settings.temperature,fertility:0,
-      action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:id%4===0,target:place(),rethink:0});
+      age,health:1,stress:0,alert:0,loneliness:0,temperature:settings.temperature,fertility:0,
+      action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:id%4===0,target:place(),rethink:0,
+      generation:1,parents:[],offspring:0,cooldown:8+rng()*22});
   }
-  const state:State=saved??{elapsed:0,food,creatures:founders};
+  const state:State=saved??{elapsed:0,food,creatures:founders,nextId:founders.length,
+    history:{births:0,deaths:0,generation:1,log:[]}};
+  const chance=mutationChance(settings.mutation);
+  const aging=settings.evolution/100;
+  function record(event:LifeEvent){
+    state.history.log.push(event);
+    if(state.history.log.length>LOG_LIMIT)state.history.log.splice(0,state.history.log.length-LOG_LIMIT);
+  }
+  const avoid=(c:Creature)=>c.memory.avoid??[];
   function nearest<T extends Point>(from:Point, choices:T[]):T|undefined{
     let best:T|undefined, range=Infinity;
     for(const choice of choices){const d=distance(from,choice);if(d<range){range=d;best=choice;}}
     return best;
   }
+  /** 繁殖相手として成立するか。食性が同じで、遺伝的に離れすぎていない成体同士。 */
+  function compatible(a:Creature,b:Creature){
+    return a!==b&&isAdult(b)&&b.cooldown<=0&&b.health>.45&&b.hunger<.75&&
+      b.genes.diet===a.genes.diet&&geneticDistance(a.genes,b.genes)<.45;
+  }
+  function birth(a:Creature,b:Creature,born:Creature[]){
+    const population=state.creatures.length+born.length;
+    if(population>=MAX_POPULATION){a.cooldown=b.cooldown=30;a.fertility*=.4;return;}
+    let room=Math.min(1,1.15-population/capacity(state,settings));
+    // 肉食は獲物の数が支えられる範囲でしか増えない（捕食者が増えすぎて共倒れになるのを防ぐ）。
+    if(a.genes.diet==='meat'){
+      const all=[...state.creatures,...born];
+      const prey=all.filter(p=>p.genes.diet!=='meat').length, hunters=all.filter(p=>p.genes.diet==='meat').length;
+      room=Math.min(room,1-hunters/(prey*.25+1));
+    }
+    // 収容力に近いほど成功しにくい。失敗しても短い待ち時間のあと再び相手を探す。
+    if(room<=0||rng()>room*(.55+(a.genes.fertility+b.genes.fertility)*.22)){
+      a.cooldown=b.cooldown=25+rng()*20;a.fertility*=.4;return;
+    }
+    const litter=rng()<(a.genes.fertility+b.genes.fertility)*.18&&room>.35?2:1;
+    for(let n=0;n<litter;n++){
+      const {genes}=inherit(a.genes,b.genes,rng,chance);
+      let spot:Point|undefined;
+      for(let i=0;i<24&&!spot;i++){
+        const angle=rng()*Math.PI*2, r=.7+rng()*1.3;
+        const x=a.x+Math.cos(angle)*r, z=a.z+Math.sin(angle)*r;
+        if(land.walkable(x,z,genes.size*.43)&&[...state.creatures,...born].every(p=>Math.hypot(p.x-x,p.z-z)>(genes.size+p.genes.size)*.43))spot={x,z};
+      }
+      if(!spot)break;
+      const generation=Math.max(a.generation,b.generation)+1;
+      const child:Creature={...spot,id:state.nextId++,genes,hunger:.2,thirst:.2,fatigue:.3,age:0,health:1,
+        stress:0,alert:0,loneliness:0,temperature:a.temperature,fertility:0,action:'sleep',angle:rng()*6.28,
+        moving:false,memory:{bed:{...spot},food:a.memory.food},nocturnal:rng()<.5?a.nocturnal:b.nocturnal,
+        target:{...spot},rethink:1.5,generation,parents:[a.id,b.id],offspring:0,cooldown:0};
+      born.push(child);
+      a.offspring++;b.offspring++;
+      state.history.births++;
+      record({t:state.elapsed,type:'birth',id:child.id,generation});
+      if(generation>state.history.generation){
+        state.history.generation=generation;
+        record({t:state.elapsed,type:'generation',id:child.id,generation});
+      }
+    }
+    a.hunger=limit(a.hunger+.14);b.hunger=limit(b.hunger+.06);
+    a.fertility=b.fertility=0;
+    a.cooldown=b.cooldown=45+rng()*35;
+  }
   function step(dt:number, daylight:number){
     state.elapsed+=dt;
+    const born:Creature[]=[];
+    const living=state.creatures.length;
+    const crowd=living/capacity(state,settings);
     for(const f of state.food)f.amount=limit(f.amount+dt*.007*(.4+settings.humidity/80));
     for(const c of state.creatures){
+      if(c.health<=0)continue;
       const g=c.genes;
+      const life=lifeOf(g), adult=isAdult(c), elder=c.age>life*ELDER;
       const threat=nearest(c,state.creatures.filter(p=>p!==c&&p.action==='hunt'&&p.peer===c.id));
-      c.age+=dt;
-      c.hunger=limit(c.hunger+dt*.0046*g.metabolism);
-      c.thirst=limit(c.thirst+dt*(.004+Math.max(0,settings.temperature-20)*.0001));
+      c.age+=dt*aging;
+      c.cooldown=Math.max(0,c.cooldown-dt*aging);
+      const strain=climateStress(g,settings.temperature);
+      c.hunger=limit(c.hunger+dt*.0046*g.metabolism*(1+strain*1.1)*(adult?1:.8));
+      c.thirst=limit(c.thirst+dt*(.004+Math.max(0,settings.temperature-20)*.0001*(1.2-g.heat*.6)));
       c.fatigue=limit(c.fatigue+dt*(c.action==='hunt'?.014:.0045));
       c.stress=limit(c.stress+dt*(threat&&distance(c,threat)<7?.13:-.09));
       c.alert=c.stress;
       c.temperature+=(settings.temperature+daylight*4-c.temperature)*dt*.05;
+      const ready=adult&&!elder&&c.cooldown<=0&&c.hunger<.6&&c.thirst<.65&&c.health>.6;
+      c.fertility=limit(c.fertility+dt*(ready?.018*(.5+g.fertility)*(1.3-Math.min(1.2,crowd*.8))*(1-strain*.85):-.05));
       const close=nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet===g.diet&&p.action!=='sleep'));
       c.loneliness=limit(c.loneliness+dt*(close&&distance(c,close)<4?-.12:.027));
       c.rethink-=dt;
       if(c.rethink<=0){
-        const plant=nearest(c,state.food.filter(f=>f.amount>.13));
+        const avoid=c.memory.avoid??[];
+        const reachable=(p:Point)=>avoid.every(a=>distance(a,p)>1.2);
+        const plant=nearest(c,state.food.filter(f=>f.amount>.13&&reachable(f)));
         const rememberedFood=c.memory.food;
         const familiarFood=rememberedFood&&plant&&distance(c,rememberedFood)<distance(c,plant)+2
           ?state.food.find(f=>distance(f,rememberedFood)<.01&&f.amount>.15):undefined;
         const meal=familiarFood??plant;
-        const pond=nearest(c,shore);
-        const prey=nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13));
+        const pond=nearest(c,shore.filter(reachable));
+        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
+        const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         const rest=c.memory.bed??{x:c.x,z:c.z};
         const danger=threat??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
         const drift=place();
         const options:{action:Action; score:number; target:Point; peer?:number}[]=[
           {action:'walk',score:.16+rng()*.12,target:drift},
-          {action:'explore',score:.19+g.curiosity*.17+rng()*.12,target:drift},
-          {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22,target:rest},
+          {action:'explore',score:.19+g.curiosity*.17*(adult?1:.6)+rng()*.12,target:drift},
+          {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+(elder?.08:0),target:rest},
         ];
-        if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.4-Math.min(distance(c,meal),16)*.024),target:meal});
-        if(pond)options.push({action:'drink',score:c.thirst*1.39-distance(c,pond)*.013,target:pond});
-        if(close)options.push({action:'play',score:.26+g.social*.29+c.loneliness*.26-c.fatigue*.33-c.hunger*.25,target:close,peer:close.id});
+        if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(distance(c,meal),16)*.024),target:meal});
+        if(pond)options.push({action:'drink',score:c.thirst*1.52-distance(c,pond)*.013,target:pond});
+        if(close)options.push({action:'play',score:.26+g.social*.29+c.loneliness*.26-c.fatigue*.33-c.hunger*.25+(adult?0:.12),target:close,peer:close.id});
         if(prey&&g.diet!=='plant')options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
+        if(mate)options.push({action:'court',score:c.fertility*1.15+g.social*.12-distance(c,mate)*.02-c.hunger*.3,target:mate,peer:mate.id});
         if(danger&&distance(c,danger)<7){
           const a=Math.atan2(c.z-danger.z,c.x-danger.x);
           options.push({action:'flee',score:1.08+c.stress,target:{x:c.x+Math.cos(a)*6,z:c.z+Math.sin(a)*6}});
           c.memory.danger={x:danger.x,z:danger.z};
         }
+        // 行動の継続ボーナス。目的地に着く前や欲求が満たされる前に別の行動へ乗り換え続ける迷いを防ぐ。
+        const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger};
+        for(const o of options)if(o.action===c.action&&(need[o.action]??0)>.12)o.score+=.32;
         options.sort((a,b)=>b.score-a.score);
         const decision=options[0];
         c.action=decision.action;
         c.target={x:decision.target.x,z:decision.target.z};
         c.peer=decision.peer;
         c.rethink=c.action==='flee'?.75:2.2+rng()*2.2;
+        c.best=undefined;
       }
-      const peer=state.creatures.find(p=>p.id===c.peer);
+      const peer=state.creatures.find(p=>p.id===c.peer&&p.health>0);
       if(peer)c.target={x:peer.x,z:peer.z};
+      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'))c.rethink=0;
       const gap=distance(c,c.target);
-      const reach=c.action==='hunt'?1.12:c.action==='play'?1.6:.58;
+      const reach=c.action==='hunt'?1.12:c.action==='play'||c.action==='court'?1.6:.58;
       c.moving=false;
-      if(gap>reach){
-        const speed=g.speed*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'?1.55:1.18);
+      let arrived=gap<=reach+.02;
+      if(!arrived){
+        const pace=(adult?1:.85)*(elder?.8:1);
+        const speed=g.speed*pace*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'?1.55:1.18);
         const direction=Math.atan2(c.target.x-c.x,c.target.z-c.z);
-        for(const offset of [0,.6,-.6,1.2,-1.2,1.8,-1.8]){
-          const angle=direction+offset, stride=Math.min(dt*speed,gap-reach);
-          const x=c.x+Math.sin(angle)*stride,z=c.z+Math.cos(angle)*stride;
-          if(land.walkable(x,z,g.size*.43)&&state.creatures.every(p=>p===c||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43)){
-            c.x=x;c.z=z;c.angle=angle;c.moving=true;break;
-          }
+        const free=(x:number,z:number)=>land.walkable(x,z,g.size*.43)&&state.creatures.every(p=>p===c||p.health<=0||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43);
+        const stride=Math.min(dt*speed,gap-reach);
+        // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
+        // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
+        const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
+        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'?.75:c.action==='hunt'||c.action==='court'?.45:0;
+        if(blocked&&gap<reach+settle)arrived=true;
+        else for(const offset of [0,.6,-.6,1.2,-1.2,1.8,-1.8,2.5,-2.5,Math.PI]){
+          const angle=direction+offset, step=offset===0?stride:Math.min(dt*speed*.7,gap);
+          const x=c.x+Math.sin(angle)*step,z=c.z+Math.cos(angle)*step;
+          if(free(x,z)){c.x=x;c.z=z;c.angle=angle;c.moving=true;break;}
         }
+        // 3秒近づけない（行き止まりで往復している場合を含む）なら、その目的地を届かない場所として覚え、
+        // 近くの通れる場所へ回り道してから考え直す。
+        const now=distance(c,c.target);
+        if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt;
+        if(c.stuck>3){
+          if(c.action==='eat'||c.action==='drink'||c.action==='sleep'){
+            c.memory.avoid=[...avoid(c),{x:c.target.x,z:c.target.z}].slice(-6);
+            if(c.action==='sleep')c.memory.bed=undefined;
+          }
+          for(let i=0;i<20;i++){
+            const a=rng()*Math.PI*2, r=1.5+rng()*3.5, x=c.x+Math.cos(a)*r, z=c.z+Math.sin(a)*r;
+            if(land.walkable(x,z,g.size*.43)){c.action='walk';c.target={x,z};c.peer=undefined;c.rethink=1.6+rng();break;}
+          }
+          c.stuck=0;c.best=undefined;
+        }
+      }else{c.stuck=0;c.best=undefined;}
+      if(!arrived){
+        /* 移動中 */
       }else if(c.action==='sleep'){
         c.fatigue=limit(c.fatigue-dt*.14);c.memory.bed={x:c.x,z:c.z};
       }else if(c.action==='drink'){
         c.thirst=limit(c.thirst-dt*.28);
       }else if(c.action==='eat'){
         const f=nearest(c,state.food.filter(p=>p.amount>0));
-        if(f&&distance(c,f)<1){
+        if(f&&distance(c,f)<1.4){
           const bite=Math.min(f.amount,dt*.25);f.amount-=bite;c.hunger=limit(c.hunger-bite);
           c.memory.food={x:f.x,z:f.z};
         }
       }else if(c.action==='hunt'&&peer){
         c.hunger=limit(c.hunger-dt*.17);peer.stress=limit(peer.stress+dt*.42);
-        peer.health=limit(peer.health-dt*.08);
+        peer.health=limit(peer.health-dt*.13*(.6+g.strength*.6)/(.7+peer.genes.strength*.5));
+        if(peer.health<=0){
+          c.hunger=limit(c.hunger-.35);
+          record({t:state.elapsed,type:'death',id:peer.id,generation:peer.generation,cause:'predation'});
+        }
       }else if(c.action==='play'){
         c.stress=limit(c.stress-dt*.22);c.loneliness=limit(c.loneliness-dt*.25);
+      }else if(c.action==='court'&&peer&&compatible(c,peer)&&c.cooldown<=0){
+        birth(c,peer,born);
       }
-      c.health=limit(c.health+dt*.006);
+      // 体調の回復と衰え。飢え・渇き・気候の負担・老化が重なると体力が尽きる。
+      let drain=0;
+      if(c.hunger>.9)drain+=(c.hunger-.9)*.24;
+      if(c.thirst>.9)drain+=(c.thirst-.9)*.24;
+      drain+=strain*.009;
+      if(elder)drain+=.03*(c.age/life-ELDER)/(1-ELDER);
+      const recover=c.hunger<.7&&c.thirst<.7?.006:0;
+      c.health=limit(c.health+dt*(recover-drain));
+      if(c.health<=0||c.age>life*1.3){
+        c.health=0;
+        const cause=c.age>=life?'age':c.hunger>.9?'hunger':c.thirst>.9?'thirst':strain>.3?'climate':'age';
+        record({t:state.elapsed,type:'death',id:c.id,generation:c.generation,cause});
+      }
+    }
+    const dead=state.creatures.filter(c=>c.health<=0).length;
+    if(dead||born.length){
+      state.history.deaths+=dead;
+      state.creatures=state.creatures.filter(c=>c.health>0).concat(born);
+      if(!state.creatures.length&&living)record({t:state.elapsed,type:'extinct',id:-1,generation:state.history.generation});
     }
   }
   return {state,step};

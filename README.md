@@ -26,4 +26,4 @@ HTTPSで提供した本番ビルドでは、初回読み込み後にService Work
 
 ## 開発資料
 
-[設計指示書](docs/GAME_DESIGN.md) · [アーキテクチャ](docs/ARCHITECTURE.md) · [ロードマップ](docs/ROADMAP.md) · [開発ログ](docs/DEVELOPMENT_LOG.md)
+[設計指示書](docs/GAME_DESIGN.md) · [アーキテクチャ](docs/ARCHITECTURE.md) · [ロードマップ](docs/ROADMAP.md) · [開発ログ](docs/DEVELOPMENT_LOG.md) · [共同開発の進め方](docs/COLLABORATION.md)

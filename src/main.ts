@@ -13,6 +13,21 @@ const randomSeed=crypto.getRandomValues(new Uint32Array(1))[0];
 let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<typeof ecosystem>|undefined;
 let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
+let heard:{generation:number;births:number;empty:boolean}|undefined, quietUntil=0;
+/** 生態系の出来事のうち、観察者に伝える価値があるものだけを穏やかに通知する。 */
+function announce(){
+  if(!snapshot)return;
+  const {history,creatures}=snapshot.state;
+  const now={generation:history.generation,births:history.births,empty:creatures.length===0};
+  if(!heard){heard=now;return;}
+  if(Date.now()<quietUntil)return;
+  let message='';
+  if(now.empty&&!heard.empty)message='この世界から生命の姿が消えました';
+  else if(now.generation>heard.generation)message=`第${now.generation}世代の生命体が誕生しました`;
+  else if(now.births>0&&heard.births===0)message='新しい生命が誕生しました';
+  heard=now;
+  if(message){notice(message);quietUntil=Date.now()+12000;}
+}
 function notice(message:string){
   event.textContent=message;notifyUntil=Date.now()+5800;
 }
@@ -87,7 +102,7 @@ async function start(){
       const land=scene.build(randomSeed,settings);
       const world=ecosystem(randomSeed,land,settings);
       const now=Date.now();
-      const data:Snapshot={version:1,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
+      const data:Snapshot={version:2,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
       try{await save(data,true);}catch{
         notice('世界を保存できませんでした。別のタブやストレージを確認してください。');create.disabled=false;inputs.forEach(input=>input.disabled=false);return;
       }
@@ -97,7 +112,7 @@ async function start(){
   function frame(now:number){
     requestAnimationFrame(frame);
     const dt=Math.min(.3,(now-(last||now))/1000);last=now;
-    if(now-activity>800){activity=now;updateTime(Date.now());}
+    if(now-activity>800){activity=now;updateTime(Date.now());announce();}
     if(document.hidden)return;
     accumulator+=dt;
     while(accumulator>=.075){

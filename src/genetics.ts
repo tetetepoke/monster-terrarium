@@ -1,0 +1,77 @@
+// 遺伝子の伝達と突然変異。Three.js・DOM・IndexedDBに依存しない純粋な関数だけを置く。
+// 乱数は呼び出し側が渡すシード付き乱数のみを使い、同じ入力から同じ子を作る。
+import type { Genome } from './ecosystem';
+
+type Rng = () => number;
+type NumericGene = { [K in keyof Genome]: Genome[K] extends number ? K : never }[keyof Genome];
+
+// 連続値の遺伝子と、その取りうる範囲。突然変異の幅は範囲に比例させる。
+export const numericGenes: Record<Exclude<NumericGene, 'eyes' | 'legs' | 'wings'>, [number, number]> = {
+  head: [0, 1], body: [0, 1], size: [.45, 1.1], eyeSize: [0, 1], legLength: [0, 1], tail: [.2, 1],
+  horns: [0, 1], ears: [0, 1], fur: [0, 1], scales: [0, 1], shell: [0, 1], hue: [0, 1], pattern: [0, 1],
+  glow: [0, 1], speed: [.5, 2], strength: [0, 1], cold: [0, 1], heat: [0, 1], aquatic: [0, 1],
+  metabolism: [.5, 1.6], intelligence: [0, 1], curiosity: [0, 1], aggression: [0, 1], social: [0, 1],
+  fertility: [0, 1], lifespan: [60, 260],
+};
+const keys = Object.keys(numericGenes) as (keyof typeof numericGenes)[];
+const diets: Genome['diet'][] = ['plant', 'mixed', 'meat'];
+
+function gaussian(rng: Rng) {
+  const u = Math.max(1e-9, rng()), v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(Math.PI * 2 * v);
+}
+
+/** 初期設定「突然変異の発生率」(0〜100%) を、遺伝子1つあたりの変異確率へ変換する。 */
+export function mutationChance(setting: number) {
+  return .01 + Math.max(0, Math.min(100, setting)) / 100 * .5;
+}
+
+/**
+ * 両親の遺伝子から子の遺伝子を作る。
+ * 連続値は遺伝子ごとにどちらかの親から受け継ぎ（混ぜ合わせない）、わずかな揺らぎを加える。
+ * 混ぜ合わせると集団の個体差が数世代で消えるため、個体差が残る受け継ぎ方にしている。
+ * chance の確率で大きめの突然変異が起きる。翼・腕・ヒレは対応する骨格が未実装のため親の値をそのまま残す。
+ */
+export function inherit(a: Genome, b: Genome, rng: Rng, chance: number): { genes: Genome; mutations: number } {
+  const child = { ...a } as Genome;
+  let mutations = 0;
+  for (const key of keys) {
+    const [min, max] = numericGenes[key];
+    const span = max - min;
+    let value = (rng() < .5 ? a[key] : b[key]) + gaussian(rng) * span * .015;
+    if (rng() < chance) { value += gaussian(rng) * span * .14; mutations++; }
+    child[key] = key === 'hue' ? ((value % 1) + 1) % 1 : Math.max(min, Math.min(max, value));
+  }
+  child.eyes = rng() < .5 ? a.eyes : b.eyes;
+  child.legs = rng() < .5 ? a.legs : b.legs;
+  child.diet = rng() < .5 ? a.diet : b.diet;
+  child.arms = a.arms; child.wings = a.wings; child.fins = a.fins;
+  const rare = chance * .15;
+  if (rng() < rare) { child.eyes = child.eyes === 2 ? 4 : 2; mutations++; }
+  if (rng() < rare) { child.legs = child.legs === 4 ? 6 : 4; mutations++; }
+  if (rng() < rare * .5) {
+    const i = diets.indexOf(child.diet);
+    child.diet = diets[Math.max(0, Math.min(2, i + (rng() < .5 ? -1 : 1)))];
+    mutations++;
+  }
+  return { genes: child, mutations };
+}
+
+/** 2個体の遺伝的な違い（0〜1）。繁殖相手の相性判定と、将来の種族分岐の判定に使う。 */
+export function geneticDistance(a: Genome, b: Genome) {
+  let sum = 0;
+  for (const key of keys) {
+    const [min, max] = numericGenes[key];
+    let d = Math.abs(a[key] - b[key]) / (max - min);
+    if (key === 'hue') d = Math.min(d, 1 - d) * 2;
+    sum += d;
+  }
+  return sum / keys.length + (a.diet === b.diet ? 0 : .5);
+}
+
+/** 集団の遺伝子平均。開発ログやテストで世代ごとの変化を確かめるために使う。 */
+export function averageGenes(list: Genome[]) {
+  const out = {} as Record<keyof typeof numericGenes, number>;
+  for (const key of keys) out[key] = list.length ? list.reduce((s, g) => s + g[key], 0) / list.length : 0;
+  return out;
+}

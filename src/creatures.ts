@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Creature } from './ecosystem';
+import { growth, type Creature } from './ecosystem';
 const sphere=new T.SphereGeometry(1,14,10);
 const simple=new T.IcosahedronGeometry(1,0);
 const cone=new T.ConeGeometry(1,1,7);
@@ -10,7 +10,7 @@ function shape(p:T.Group, mat:T.Material, x:number,y:number,z:number, sx:number,
 }
 export function creatureView(c:Creature){
   const g=c.genes, root=new T.Group(), body=new T.Group();
-  root.add(body);root.scale.setScalar(g.size);
+  root.add(body);root.scale.setScalar(g.size*growth(c));
   const coat=new T.MeshStandardMaterial({color:new T.Color().setHSL(g.hue,.47,.36+g.fur*.19),roughness:.72});
   const trim=new T.MeshStandardMaterial({color:coat.color.clone().lerp(new T.Color(0xffdea5),.48),roughness:.78});
   const shell=new T.MeshStandardMaterial({color:coat.color.clone().multiplyScalar(.66),roughness:.56, flatShading:true});
@@ -63,8 +63,11 @@ export function creatureView(c:Creature){
   const distant=new T.Group();root.add(distant);
   shape(distant,coat,0,legLength+.2,0,.47,.45,.72,simple);
   shape(distant,trim,0,legLength+.37,.53,.33,.31,.34,simple);
-  let sleeping=0;
-  function update(t:number,lod:boolean){
+  let sleeping=0, presence=0;
+  /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
+  function update(t:number,lod:boolean,leaving=false){
+    presence+=((leaving?0:1)-presence)*(leaving?.045:.08);
+    root.scale.setScalar(g.size*growth(c)*Math.max(.001,presence));
     body.visible=!lod;distant.visible=lod;
     const sleep=c.action==='sleep'&&!c.moving;
     sleeping+=(Number(sleep)-sleeping)*.12;
@@ -75,7 +78,7 @@ export function creatureView(c:Creature){
     torso.scale.y=.41+Math.sin(t*2+c.id)*.017;
     const lowering=!c.moving&&(c.action==='eat'||c.action==='drink');
     head.rotation.x= (lowering?.48:0)+(lowering?.13:.04)*Math.sin(t*5+c.id);
-    tail.rotation.y=Math.sin(t*(c.action==='play'?9:3)+c.id)*.31;
+    tail.rotation.y=Math.sin(t*(c.action==='play'||c.action==='court'?9:3)+c.id)*.31;
     tailTip.rotation.y=Math.sin(t*3+c.id-.6)*.27;
     ears.forEach((ear,i)=>ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09+sleeping*.41));
     eyes.forEach(eye=>eye.visible=!sleep&&(t+c.id*.71)%4.3> .11);
@@ -84,6 +87,7 @@ export function creatureView(c:Creature){
       hip.rotation.x=wave*.58+(i<2?-.87:.82)*sleeping;
       knee.rotation.x=Math.max(0,-wave)*.48+sleeping*.85;
     });
+    return presence>.02;
   }
   return {root,update,dispose(){coat.dispose();trim.dispose();shell.dispose();}};
 }

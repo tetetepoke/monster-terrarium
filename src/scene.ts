@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { terrain, random, preset, type Settings } from './world';
-import type { State } from './ecosystem';
+import { MAX_POPULATION, type Creature, type State } from './ecosystem';
 import { creatureView } from './creatures';
 
 export function makeScene(host:HTMLElement) {
@@ -23,7 +23,8 @@ export function makeScene(host:HTMLElement) {
   const island=new T.Group();scene.add(island);
   let land=terrain(1,preset(0,1));
   let seed:number|undefined, config:Settings|undefined;
-  let animals:ReturnType<typeof creatureView>[]=[];
+  type View=ReturnType<typeof creatureView>&{creature:Creature;leaving:boolean};
+  let animals=new Map<number,View>();
   let state:State|undefined;
   let water:T.ShaderMaterial|undefined;
   let swaying:T.MeshStandardMaterial[]=[];
@@ -79,7 +80,7 @@ export function makeScene(host:HTMLElement) {
     e.preventDefault();lastTouch=performance.now();zoom=T.MathUtils.clamp(zoom*Math.exp(e.deltaY*.0012),.16,1.55);
   },{passive:false});
   function reset(){
-    animals.forEach(a=>{island.remove(a.root);a.dispose();});animals=[];state=undefined;contactShadows=undefined;animatedFocus=undefined;
+    animals.forEach(a=>{island.remove(a.root);a.dispose();});animals.clear();state=undefined;contactShadows=undefined;animatedFocus=undefined;
     const geometries=new Set<T.BufferGeometry>(), materials=new Set<T.Material>();
     island.traverse(o=>{
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
@@ -217,10 +218,26 @@ export function makeScene(host:HTMLElement) {
     return land;
   }
   function observe(next:State){
-    state=next;animals=state.creatures.map(c=>creatureView(c));animals.forEach(a=>island.add(a.root));
+    state=next;sync();
+    // 出生と死亡で個体数が変わるため、影は上限ぶん確保して表示数だけを切り替える。
     contactShadows=new T.InstancedMesh(new T.PlaneGeometry(2,2),
-      new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),animals.length);
+      new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),MAX_POPULATION+16);
+    contactShadows.count=0;
     contactShadows.frustumCulled=false;contactShadows.renderOrder=1;island.add(contactShadows);
+  }
+  /** 生態系の個体一覧と描画中のモデルを突き合わせる。新しい個体は追加し、いなくなった個体は消えていく状態にする。 */
+  function sync(){
+    if(!state)return;
+    const alive=new Set<number>();
+    for(const c of state.creatures){
+      alive.add(c.id);
+      const known=animals.get(c.id);
+      if(known){known.creature=c;continue;}
+      const view=Object.assign(creatureView(c),{creature:c,leaving:false});
+      view.root.position.set(c.x,land.height(c.x,c.z),c.z);view.root.rotation.y=c.angle;
+      animals.set(c.id,view);island.add(view.root);
+    }
+    for(const view of animals.values())if(!alive.has(view.creature.id))view.leaving=true;
   }
   const noon=new T.Color(0x89aaa1), night=new T.Color(0x112522), dusk=new T.Color(0x947c65);
   function draw(now:number,light:number){
@@ -238,7 +255,8 @@ export function makeScene(host:HTMLElement) {
     if(cruising){
       azimuth+=dt*.055;
       if(now>nextFocus && state){
-        const interesting=state.creatures.find(c=>c.moving&&(c.action==='hunt'||c.action==='play'));
+        const newest=state.creatures.reduce<Creature|undefined>((m,c)=>c.age<20&&(!m||c.id>m.id)?c:m,undefined);
+        const interesting=newest??state.creatures.find(c=>c.moving&&(c.action==='court'||c.action==='hunt'||c.action==='play'));
         if(interesting)animatedFocus={id:interesting.id,until:now+8500};
         nextFocus=now+20000;
       }
@@ -271,18 +289,24 @@ export function makeScene(host:HTMLElement) {
     sun.color.setRGB(1,.65+light*.28,.45+light*.45);
     if(water){water.uniforms.time.value=now*.001;water.uniforms.light.value=light;}
     for(const m of swaying)m.userData.time.value=now*.001;
-    state?.creatures.forEach((c,i)=>{
-      const a=animals[i];
-      a.root.position.set(c.x,land.height(c.x,c.z),c.z);
-      a.root.rotation.y+=Math.atan2(Math.sin(c.angle-a.root.rotation.y),Math.cos(c.angle-a.root.rotation.y))*.19;
-      a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1);
-      if(contactShadows){
-        shadowMatrix.position.set(c.x,a.root.position.y+.078,c.z);
-        shadowMatrix.scale.set(c.genes.size*.80,c.genes.size*1.16,1);
-        shadowMatrix.updateMatrix();contactShadows.setMatrixAt(i,shadowMatrix.matrix);
+    sync();
+    let shadows=0;
+    for(const a of [...animals.values()]){
+      const c=a.creature;
+      if(!a.leaving){
+        a.root.position.set(c.x,land.height(c.x,c.z),c.z);
+        a.root.rotation.y+=Math.atan2(Math.sin(c.angle-a.root.rotation.y),Math.cos(c.angle-a.root.rotation.y))*.19;
       }
-    });
-    if(contactShadows)contactShadows.instanceMatrix.needsUpdate=true;
+      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving);
+      if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
+      if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
+        const scale=a.root.scale.x/Math.max(.01,c.genes.size);
+        shadowMatrix.position.set(a.root.position.x,a.root.position.y+.078,a.root.position.z);
+        shadowMatrix.scale.set(c.genes.size*.80*scale,c.genes.size*1.16*scale,1);
+        shadowMatrix.updateMatrix();contactShadows.setMatrixAt(shadows++,shadowMatrix.matrix);
+      }
+    }
+    if(contactShadows){contactShadows.count=shadows;contactShadows.instanceMatrix.needsUpdate=true;}
     renderer.render(scene,camera);
   }
   return {build,observe,draw,setPreview(value:boolean){preview=value;}};

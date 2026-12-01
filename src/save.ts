@@ -1,33 +1,31 @@
-import type { State } from './ecosystem';
-import { fields, type Settings } from './world';
-export type Snapshot={version:1;seed:number;settings:Settings;born:number;saved:number;state:State};
+import { migrate, readable, valid, type Snapshot } from './snapshot';
+export type { Snapshot } from './snapshot';
 const prefix='monsterTerrarium.';
 const current=prefix+'current', previous=prefix+'previous';
-const db=new Promise<IDBDatabase>((resolve,reject)=>{
-  const req=indexedDB.open(prefix+'world',1);
-  req.onupgradeneeded=()=>req.result.createObjectStore('snapshots');
-  req.onsuccess=()=>resolve(req.result);
-  req.onerror=()=>reject(req.error);
-  req.onblocked=()=>reject(new Error('IndexedDB blocked'));
-});
-function valid(v:unknown):v is Snapshot{
-  if(!v||typeof v!=='object')return false;
-  const s=v as Snapshot;
-  return s.version===1&&Number.isInteger(s.seed)&&Number.isFinite(s.born)&&Number.isFinite(s.saved)&&
-    !!s.settings&&Number.isInteger(s.settings.biome)&&s.settings.biome>=0&&s.settings.biome<12&&
-    fields.every(([key,,min,max])=>Number.isFinite(s.settings[key])&&s.settings[key]>=min&&s.settings[key]<=max)&&
-    !!s.state&&Number.isFinite(s.state.elapsed)&&Array.isArray(s.state.food)&&Array.isArray(s.state.creatures)&&
-    s.state.food.every(f=>f&&[f.x,f.z,f.amount].every(Number.isFinite))&&
-    s.state.creatures.every(c=>c&&[c.x,c.z,c.id,c.hunger,c.thirst,c.fatigue,c.angle,c.genes?.size,
-      c.genes?.hue,c.genes?.speed,c.target?.x,c.target?.z].every(Number.isFinite)&&!!c.memory);
+let opened:Promise<IDBDatabase>|undefined;
+function db(){
+  opened??=new Promise<IDBDatabase>((resolve,reject)=>{
+    const req=indexedDB.open(prefix+'world',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('snapshots');
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+    req.onblocked=()=>reject(new Error('IndexedDB blocked'));
+  });
+  return opened;
 }
+/**
+ * 最新の保存を読み、壊れていれば直前の正常な保存を使う。
+ * 版1（Phase 2）の保存は版2へ移行して返す。移行結果は次の自動保存で書き込まれ、
+ * そのとき版1のデータは「直前の保存」として残る。
+ */
 export async function load(){
-  const store=(await db).transaction('snapshots').objectStore('snapshots');
+  const store=(await db()).transaction('snapshots').objectStore('snapshots');
   return new Promise<Snapshot|undefined>((resolve,reject)=>{
     const latest=store.get(current), fallback=store.get(previous);
     fallback.onsuccess=()=>{
-      if(valid(latest.result))resolve(latest.result);
-      else if(valid(fallback.result))resolve(fallback.result);
+      const chosen=readable(latest.result)?latest.result:readable(fallback.result)?fallback.result:undefined;
+      const result=chosen===undefined?undefined:migrate(chosen);
+      if(result)resolve(result);
       else if(latest.result!==undefined||fallback.result!==undefined)reject(new Error('Invalid snapshots'));
       else resolve(undefined);
     };
@@ -36,16 +34,17 @@ export async function load(){
 }
 export async function save(snapshot:Snapshot, create=false){
   const copy:Snapshot=JSON.parse(JSON.stringify(snapshot));
-  const tx=(await db).transaction('snapshots','readwrite');
+  if(!valid(copy))throw new Error('Refusing to save an invalid snapshot');
+  const tx=(await db()).transaction('snapshots','readwrite');
   const store=tx.objectStore('snapshots');
   return new Promise<void>((resolve,reject)=>{
     const get=store.get(current);
     get.onsuccess=()=>{
       if(create&&get.result!==undefined){tx.abort();return;}
-      if(!create&&valid(get.result)&&(get.result.seed!==copy.seed||get.result.saved>copy.saved)){
+      if(!create&&readable(get.result)&&(get.result.seed!==copy.seed||get.result.saved>copy.saved)){
         tx.abort();return;
       }
-      if(valid(get.result))store.put(get.result,previous);
+      if(readable(get.result))store.put(get.result,previous);
       store.put(copy,current);
     };
     tx.oncomplete=()=>resolve();

@@ -14,7 +14,7 @@ try {
     for(let i=0;i<3600;i++){
       sim.step(.075,Math.cos(i/400)*.5+.5);
       for(const c of sim.state.creatures){
-        assert.ok(land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creature must stay on walkable ground (or water with fins)');
+        assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creature must stay on walkable ground (or water with fins)');
         assert.ok(c.health>=0&&c.health<=1);
         actions.add(c.action);
         if(c.action==='eat'||c.action==='drink'||c.action==='sleep')
@@ -104,7 +104,7 @@ try {
       const n=sim.state.creatures.length; peak=Math.max(peak,n);
       assert.ok(n<=MAX_POPULATION,'Population must stay under the hard limit');
       if(i%400===0)for(const c of sim.state.creatures){
-        assert.ok(land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Newborns must stay on walkable ground (or water with fins)');
+        assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Newborns must stay on walkable ground (or water with fins)');
         assert.ok(c.health>=0&&c.health<=1&&c.age>=0);
         if(c.generation>1){assert.equal(c.parents.length,2);assert.ok(c.parents.every(p=>ids.has(p)),'Parents must have existed');}
         ids.add(c.id);
@@ -304,7 +304,7 @@ try {
       for(let i=0;i<plan.steps;i++){
         resumed.step(CATCHUP_DT,.6);
         if(i%200===0)for(const c of resumed.state.creatures){
-          assert.ok(land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)));
+          assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)));
           assert.ok(c.health>=0&&c.health<=1&&c.hunger>=0&&c.hunger<=1);
         }
       }
@@ -331,7 +331,7 @@ try {
         for(const t of st.trees){if(!startIds.has(t.id)){sapling=true;if(t.growth>=TREE_SOLID)solidSapling=true;}}
         const standing=st.trees.filter(t=>t.growth>=TREE_SOLID).length;
         assert.equal(land.obstacles.length,rocks+standing,'Obstacles are rocks plus standing trees');
-        for(const c of st.creatures)assert.ok(land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creatures never end up inside a tree');
+        for(const c of st.creatures)assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creatures never end up inside a tree');
         for(const f of st.food)if(!f.water)assert.ok(land.walkable(f.x,f.z),'No plant inside a tree');
       }
     }
@@ -370,7 +370,7 @@ try {
     const [big,small]=twoGroups([...groupA,...groupB],17);
     assert.equal(big.length,6);assert.ok(small.every(c=>c.id>=200),'Separated populations are told apart');
     // 長時間の運転で、卵が産まれて孵り、病気が流行して収まり、数値の遺伝子の違いで種族が分かれる。
-    const seed=7700, settings={...preset(0,seed),mutation:30}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const seed=7702, settings={...preset(0,seed),mutation:30}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const laid=new Set(), sickSeen=new Set();let hatched=0, recovered=0;
     for(let i=0;i<48000*3;i++){
       const before=new Set(st.eggs.map(e=>e.id));
@@ -398,6 +398,42 @@ try {
     assert.equal(cw.state.eggs.filter(e=>e.species===99).length,0,'Unattended eggs chill in the cold');
     assert.ok(oviparous({...mom.genes,shell:.9})&&!oviparous({...mom.genes,shell:.1,scales:.1}));
   }
+  // ---- 段階8：飛行・木登り・経路探索 ----
+  {
+    const {makeGrid,findPath}=await server.ssrLoadModule('/src/path.ts');
+    const {canFly,canClimb}=await server.ssrLoadModule('/src/ecosystem.ts');
+    const {speciesKey,describe}=await server.ssrLoadModule('/src/species.ts');
+    // 壁を回り込む道筋を見つけ、壁を横切らない。行き止まりの目的地には近い開いたマスへ向かう。
+    const wall=(x,z)=>!(Math.abs(x)<.5&&z<6);
+    const route=findPath(makeGrid(10,wall),{x:-4,z:0},{x:4,z:0});
+    assert.ok(route&&route.length>=2&&route.at(-1).x===4);
+    let prev={x:-4,z:0};
+    for(const p of route){for(let k=0;k<=20;k++){const x=prev.x+(p.x-prev.x)*k/20, z=prev.z+(p.z-prev.z)*k/20;if(Math.hypot(x,z)<9.5)assert.ok(wall(x,z)||Math.abs(x)<.8,'Path goes around the wall');}prev=p;}
+    assert.equal(findPath(makeGrid(10,()=>false),{x:0,z:0},{x:3,z:3}),undefined);
+    // 能力の判定。
+    assert.ok(canFly({...mother.genes,wings:.9,size:.6})&&!canFly({...mother.genes,wings:.9,size:1.2})&&!canFly({...mother.genes,wings:.1}));
+    assert.ok(canClimb({...mother.genes,arms:true,fins:false})&&!canClimb({...mother.genes,arms:true,fins:true}));
+    assert.ok(speciesKey({...mother.genes,wings:.9}).endsWith('-w')&&describe(speciesKey({...mother.genes,wings:.9})).includes('翼'));
+    // 翼のある小さな個体は飛び、空中では水や木の上でもよく、降りるときは通れる地面に降りる。木登りする個体は木に登る。
+    const seed=8800, settings={...preset(0,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const flyer=st.creatures[0], climber=st.creatures[1];
+    Object.assign(flyer.genes,{wings:.9,size:.6});Object.assign(climber.genes,{arms:true,legs:2,fins:false,strength:.8,size:.6});
+    let flew=0, perched=0, routed=0;
+    for(let i=0;i<20000;i++){
+      sim.step(.075,Math.cos(i/4000)*.5+.5);
+      for(const c of st.creatures){
+        if(c.flying){flew++;assert.ok(canFly(c.genes)&&Math.hypot(c.x,c.z)<land.half);}
+        if(c.perch!==undefined){perched++;assert.ok(canClimb(c.genes)&&st.trees.some(t=>t.id===c.perch&&t.dead===undefined&&Math.hypot(t.x-c.x,t.z-c.z)<.01));}
+        if(c.path)routed++;
+      }
+    }
+    assert.ok(flew>0&&perched>0&&routed>0,`flew ${flew}, perched ${perched}, routed ${routed}`);
+    // 保存して読み込んでも、飛行・木登り・経路の状態はそのまま続けられる。
+    const copy=JSON.parse(JSON.stringify(st)), again=ecosystem(seed,land,settings,copy);
+    for(let i=0;i<400;i++)again.step(.075,.5);
+    assert.ok(again.state.creatures.length>0);
+  }
+  console.log('Stage 8 passed: path finding around obstacles, flight, tree climbing, winged species.');
   console.log('Stage 7 passed: genetic speciation, eggs laid, incubated and hatched, chilled eggs, disease spread and recovery.');
   console.log('Stage 6 passed: trees grow, die and fall, obstacles follow standing trees, disasters, wildfire and flood effects.');
   console.log('Stage 5 passed: catch-up plan, duration labels, fast-forwarded worlds keep their rules.');

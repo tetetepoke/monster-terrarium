@@ -54,7 +54,9 @@ export function makeNature(land: Terrain, settings: Settings, state: State, rng:
   const treeCap = Math.max(12, Math.round(trees().length * 1.25 + 5));
 
   /** 立っている木（育ち具合が一定以上）を障害物にする。scene も同じ land を使うため、カメラの衝突判定にも反映される。 */
+  let version = 0;
   function syncObstacles() {
+    version++;
     land.obstacles.length = 0;
     land.obstacles.push(...rocks);
     for (const t of trees()) if (t.growth >= TREE_SOLID) {
@@ -177,7 +179,7 @@ export function makeNature(land: Terrain, settings: Settings, state: State, rng:
     if (changed) syncObstacles();
   }
 
-  return { tick, hazard, inDisaster, peak };
+  return { tick, hazard, inDisaster, peak, version: () => version };
 }
 export type Nature = ReturnType<typeof makeNature>;
 export type { Food, Nest };

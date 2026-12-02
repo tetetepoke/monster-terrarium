@@ -15,6 +15,8 @@ export type Species = {
   peak: number;
   /** 絶滅した時刻。生きている種族は undefined。 */
   extinct?: number;
+  /** 道具の使い方を見つけた時刻。まだなら undefined。 */
+  tools?: number;
 };
 
 export const speciesKey = (g: Genome) => `${g.diet}-${g.legs}-${g.fins ? 1 : 0}`;

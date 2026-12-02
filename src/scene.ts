@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { terrain, random, preset, type Settings } from './world';
-import { MAX_NESTS, MAX_PLANTS, MAX_POPULATION, type Creature, type State } from './ecosystem';
+import { MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
 import { creatureView } from './creatures';
@@ -35,7 +35,8 @@ export function makeScene(host:HTMLElement) {
   let groundMaterial:T.MeshStandardMaterial|undefined, crownMaterial:T.MeshStandardMaterial|undefined;
   let bushes:ReturnType<typeof plantBushes>|undefined, weather:ReturnType<typeof precipitation>|undefined;
   let flash=0, lastPlants=0;
-  let nests:T.InstancedMesh|undefined;
+  let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
+  const fireMaterial=new T.MeshBasicMaterial({color:0xffa24a});
   let nextFocus=0;
   const shadowMatrix=new T.Object3D();
   shadowMatrix.rotation.x=-Math.PI/2;
@@ -92,7 +93,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    weather?.dispose();weather=undefined;bushes=undefined;nests=undefined;groundMaterial=crownMaterial=undefined;
+    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=undefined;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   function build(worldSeed:number,settings:Settings){
@@ -229,6 +230,11 @@ export function makeScene(host:HTMLElement) {
     // 巣：小枝を丸く組んだ輪。強さ（使われ具合）で大きさが変わる。
     nests=new T.InstancedMesh(new T.TorusGeometry(1,.38,5,12),new T.MeshStandardMaterial({color:0x7a5a38,roughness:1,flatShading:true}),MAX_NESTS);
     nests.count=0;nests.frustumCulled=false;island.add(nests);
+    // 住居（丸い壁と円錐の屋根）と、集落の中心のたき火。
+    walls=new T.InstancedMesh(new T.CylinderGeometry(1,1.08,1,9),new T.MeshStandardMaterial({color:0x9c7d58,roughness:1,flatShading:true}),MAX_NESTS);
+    roofs=new T.InstancedMesh(new T.ConeGeometry(1,1,9),new T.MeshStandardMaterial({color:0x8a6a3e,roughness:1,flatShading:true}),MAX_NESTS);
+    fires=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,MAX_SETTLEMENTS);
+    for(const m of [walls,roofs,fires]){m.count=0;m.frustumCulled=false;island.add(m);}
     lastPlants=0;
     return land;
   }
@@ -316,17 +322,36 @@ export function makeScene(host:HTMLElement) {
       if(crownMaterial){crownMaterial.color.setRGB(1+env.autumn*.3,1-env.autumn*.18,1-env.autumn*.55);crownMaterial.emissive.setScalar(glow*.9);}
       if(bushes&&state&&now-lastPlants>400){
         lastPlants=now;bushes.update(state.food,land.height,env);
-        if(nests){
+        if(nests&&walls&&roofs){
           const list=state.nests.slice(0,MAX_NESTS);
-          list.forEach((n,i)=>{
-            const s=.32+.18*Math.sqrt(Math.max(0,n.strength));
-            shadowMatrix.position.set(n.x,land.height(n.x,n.z)+.06,n.z);shadowMatrix.scale.set(s,s,s*.6);
-            shadowMatrix.updateMatrix();nests!.setMatrixAt(i,shadowMatrix.matrix);
-          });
-          nests.count=list.length;nests.instanceMatrix.needsUpdate=true;
+          let n1=0,n2=0;
+          const hut=new T.Object3D();
+          for(const n of list){
+            const y=land.height(n.x,n.z);
+            if((n.level??1)>=2){
+              hut.position.set(n.x,y+.28,n.z);hut.scale.set(.5,.56,.5);hut.rotation.set(0,n.id,0);hut.updateMatrix();walls.setMatrixAt(n2,hut.matrix);
+              hut.position.set(n.x,y+.82,n.z);hut.scale.set(.66,.55,.66);hut.updateMatrix();roofs.setMatrixAt(n2,hut.matrix);n2++;
+            }else{
+              const s=.32+.18*Math.sqrt(Math.max(0,n.strength));
+              shadowMatrix.position.set(n.x,y+.06,n.z);shadowMatrix.scale.set(s,s,s*.6);
+              shadowMatrix.updateMatrix();nests.setMatrixAt(n1++,shadowMatrix.matrix);
+            }
+          }
+          nests.count=n1;walls.count=roofs.count=n2;
+          for(const m of [nests,walls,roofs])m.instanceMatrix.needsUpdate=true;
         }
       }
       weather?.update(env,now*.001,lit,renderer.getPixelRatio());
+      if(fires&&state){
+        const towns=(state.settlements??[]).filter(t=>t.abandoned===undefined).slice(0,MAX_SETTLEMENTS);
+        const flame=new T.Object3D();
+        towns.forEach((t,i)=>{
+          const flicker=1+Math.sin(now*.013+i*2)*.12+Math.sin(now*.031+i)*.08;
+          flame.position.set(t.x,land.height(t.x,t.z)+.18*flicker,t.z);flame.scale.set(.13,.36*flicker,.13);flame.updateMatrix();fires!.setMatrixAt(i,flame.matrix);
+        });
+        fires.count=towns.length;fires.instanceMatrix.needsUpdate=true;
+        fireMaterial.color.setRGB(1,.55+.1*Math.sin(now*.02),.25);
+      }
     }
     for(const m of swaying)m.userData.time.value=now*.001;
     sync();
@@ -340,7 +365,9 @@ export function makeScene(host:HTMLElement) {
         p.y=Math.max(land.height(p.x,p.z),-.02);
         a.root.rotation.y+=Math.atan2(Math.sin(c.angle-a.root.rotation.y),Math.cos(c.angle-a.root.rotation.y))*.19;
       }
-      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14);
+      const kind=state?.species.find(s=>s.id===c.species);
+      const holding=c.genes.arms&&c.genes.intelligence>.4&&kind?.tools!==undefined;
+      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14,holding);
       if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
       if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
         const scale=a.root.scale.x/Math.max(.01,c.genes.size);

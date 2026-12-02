@@ -5,6 +5,8 @@ const simple=new T.IcosahedronGeometry(1,0);
 const cone=new T.ConeGeometry(1,1,7);
 const dark=new T.MeshStandardMaterial({color:0x101a17,roughness:.33});
 const glint=new T.MeshBasicMaterial({color:0xfff5d6});
+const wood=new T.MeshStandardMaterial({color:0x7b5b3a,roughness:.9});
+const stick=new T.CylinderGeometry(1,1,1,5);
 function shape(p:T.Group, mat:T.Material, x:number,y:number,z:number, sx:number,sy:number,sz:number, geo:T.BufferGeometry=sphere){
   const m=new T.Mesh(geo,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);p.add(m);return m;
 }
@@ -70,10 +72,13 @@ export function creatureView(c:Creature){
   }
   // 腕（2本脚の個体のみ）：肩から下がり、歩くと脚と逆に振れる。
   const arms:T.Group[]=[];
+  let tool:T.Mesh|undefined;
   if(g.arms)for(const side of [-1,1]){
     const shoulder=new T.Group();shoulder.position.set(side*.36,.6,.16);body.add(shoulder);
     shape(shoulder,coat,0,-.2,0,.1,.24,.11);
     shape(shoulder,trim,0,-.44,.02,.09,.08,.1);
+    // 道具（木の棒）。種族が道具を使うようになると右手に持つ。
+    if(side===1){tool=shape(shoulder,wood,0,-.5,.18,.035,.035,.38,stick);tool.rotation.x=Math.PI/2.4;tool.visible=false;}
     arms.push(shoulder);
   }
   const tail=new T.Group(); tail.position.set(0,biped?-.1:.02,biped?-.3:-.52);body.add(tail);
@@ -88,7 +93,8 @@ export function creatureView(c:Creature){
   // motion は歩き具合（0〜1）。移動フラグは混雑で一瞬ずつ切り替わるため、そのまま使うと脚と体が震えて見える。
   let sleeping=0, presence=0, motion=0, lowered=0, swim=0;
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
-  function update(t:number,lod:boolean,leaving=false,swimming=false){
+  function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false){
+    if(tool)tool.visible=holding;
     presence+=((leaving?0:1)-presence)*(leaving?.045:.08);
     root.scale.setScalar(g.size*growth(c)*Math.max(.001,presence));
     body.visible=!lod;distant.visible=lod;

@@ -214,7 +214,8 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
     motion+=((c.moving?1:0)-motion)*(c.moving?.18:.06);
     const sleep=c.action==='sleep'&&!c.moving;
     sleeping+=(Number(sleep)-sleeping)*.12;
-    const pace=c.action==='hunt'||c.action==='flee'?11:7;
+    const fighting=c.action==='contest';
+    const pace=c.action==='hunt'||c.action==='flee'||fighting?11:7;
     const gait=t*pace+c.id;
     swim+=((swimming?1:0)-swim)*.1;
     // 泳いでいるときは水面に体を浮かべ、脚を小さくかく。
@@ -230,7 +231,7 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
     wings.forEach((w,i)=>{const side=i?1:-1;w.rotation.z=side*(-(1-fly)*1.15+fly*Math.sin(t*14+c.id)*.75);});
     torso.scale.y=torsoHeight+Math.sin(t*2+c.id)*.017;
     lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'))-lowered)*.08;
-    head.rotation.x=(bird?upright*.85:0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id);
+    head.rotation.x=(bird?upright*.85:0)+(fighting?.22+.18*Math.sin(t*12):0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id);
     tail.rotation.y=Math.sin(t*(fish?7:c.action==='play'||c.action==='court'?9:3)+c.id)*(fish?.53:.31);
     ears.forEach((ear,i)=>ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09+sleeping*.41));
     eyes.forEach(eye=>eye.visible=!sleep&&(t+c.id*.71)%4.3> .11);

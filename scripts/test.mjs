@@ -55,10 +55,44 @@ try {
   assert.ok(roundTrip.speciesArchive.some(entry=>entry.id===400&&entry.extinct===45));
   console.log('Species guide records seed from legacy state and retain extinct entries and IDs.');
 
+  // Scarcity-driven relocations retain their old nest, which another species may claim.
+  const {foodRegrowth}=await server.ssrLoadModule('/src/territory.ts');
+  assert.ok(foodRegrowth({amount:.05},1)<foodRegrowth({amount:.5},1));
+  assert.ok(foodRegrowth({amount:.5},1)<.0042);
+  const territorySettings=preset(0,19);
+  const territoryLand=terrain(19,territorySettings);
+  const territory=ecosystem(19,territoryLand,territorySettings);
+  const [host, guest]=[territory.state.creatures[0],territory.state.creatures.find(c=>c.species!==territory.state.creatures[0].species)];
+  assert.ok(guest);
+  const oldSite={x:host.x,z:host.z};
+  const freshSite=territory.state.creatures.find(c=>Math.hypot(c.x-host.x,c.z-host.z)>7&&territoryLand.walkable(c.x,c.z,.5));
+  assert.ok(freshSite);
+  const oldNest={...oldSite,id:0,species:host.species,built:0,strength:1,scarcity:60};
+  territory.state.nests=[oldNest];
+  territory.state.nextNest=1;
+  territory.state.creatures=[host,guest];
+  Object.assign(host,{x:freshSite.x,z:freshSite.z,action:'relocate',movingNest:0,target:{x:freshSite.x,z:freshSite.z},rethink:10});
+  Object.assign(guest,{...oldSite,action:'sleep',target:oldSite,rethink:10});
+  territory.step(.075,1);
+  assert.ok(territory.state.history.log.some(e=>e.type==='relocation'&&e.id===host.id));
+  assert.ok(territory.state.history.log.some(e=>e.type==='nestReuse'&&e.species===guest.species));
+  assert.equal(oldNest.species,guest.species);
+  assert.ok(territory.state.nests.some(n=>n.id===1&&n.species===host.species));
+  const restoredNests=JSON.parse(JSON.stringify(territory.state)).nests;
+  assert.equal(restoredNests[0].species,guest.species);
+
+  Object.assign(host,{x:oldNest.x+.9,z:oldNest.z,action:'contest',peer:guest.id,rethink:10});
+  Object.assign(guest,{health:.001,action:'sleep',rethink:10});
+  territory.step(.075,1);
+  assert.equal(territory.state.history.log.filter(e=>e.type==='death'&&e.id===guest.id&&e.cause==='territory').length,1);
+  assert.equal(territory.state.history.deaths,1);
+  assert.ok(!territory.state.creatures.some(c=>c.id===guest.id));
+  console.log('Wild nests relocate and transfer ownership; a fatal contest is recorded once; food regrows more slowly.');
+
   // ---- Phase 3: 遺伝・突然変異・繁殖・世代交代・個体数の上限・旧セーブの移行 ----
   const {random}=await server.ssrLoadModule('/src/world.ts');
   const {inherit,mutationChance,numericGenes,geneticDistance}=await server.ssrLoadModule('/src/genetics.ts');
-  const {MAX_POPULATION,lifeOf,capacity}=await server.ssrLoadModule('/src/ecosystem.ts');
+  const {populationLimit,lifeOf,capacity}=await server.ssrLoadModule('/src/ecosystem.ts');
   const {migrate,valid,readable}=await server.ssrLoadModule('/src/snapshot.ts');
   const founders=ecosystem(77,terrain(77,preset(0,77)),preset(0,77)).state.creatures;
   const [mother,father]=founders.filter(c=>c.genes.diet==='plant');
@@ -122,7 +156,7 @@ try {
     for(let i=0;i<20*800;i++){
       sim.step(.075,Math.cos(i/4000)*.5+.5);
       const n=sim.state.creatures.length; peak=Math.max(peak,n);
-      assert.ok(n<=MAX_POPULATION,'Population must stay under the hard limit');
+      assert.ok(n<=populationLimit(sim.state),'Population must stay under the current island limit');
       if(i%400===0)for(const c of sim.state.creatures){
         assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Newborns must stay on walkable ground (or water with fins)');
         assert.ok(c.health>=0&&c.health<=1&&c.age>=0);
@@ -303,7 +337,7 @@ try {
     assert.ok(towns.length>=1,'A settlement forms around clustered dwellings');
     for(const t of towns)assert.ok(st.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&Math.hypot(n.x-t.x,n.z-t.z)<9).length>=2);
     assert.ok(st.food.filter(f=>!f.water&&towns.some(t=>Math.hypot(f.x-t.x,f.z-t.z)<6.5)).length>0,'Plants grow around the settlement');
-    assert.ok(st.creatures.length<=40);
+    assert.ok(st.creatures.length<=populationLimit(st));
     // 住む者がいなくなった集落は無人になる。
     st.creatures=[];
     sim.step(.075,.5);
@@ -336,7 +370,7 @@ try {
       }
       assert.ok(Math.abs(resumed.state.elapsed-before-plan.steps*CATCHUP_DT)<1e-6);
       assert.ok(resumed.state.history.births>birthsBefore,'Life goes on while away');
-      assert.ok(resumed.state.creatures.length<=40);
+      assert.ok(resumed.state.creatures.length<=populationLimit(resumed.state));
     }
   }
   // ---- 段階6：木の成長と枯死・災害 ----
@@ -408,7 +442,7 @@ try {
         if(c.immune&&sickSeen.has(c.id))recovered++;
         assert.ok(c.genes.immunity>=0&&c.genes.immunity<=1);
       }
-      assert.ok(st.creatures.length+st.eggs.length<=40);
+      assert.ok(st.creatures.length+st.eggs.length<=populationLimit(st));
     }
     assert.ok(laid.size>0&&hatched>0,`eggs laid ${laid.size}, hatched ${hatched}`);
     assert.ok([...laid].every(id=>id<st.nextId),'Eggs reserve unique ids');

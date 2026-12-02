@@ -14,6 +14,8 @@ export function animalMotif(g:BodyPlan){
 const scale={fish:1,bird:1,lion:1,deer:.85,beetle:.46};
 const demand={fish:1,bird:1,lion:1,deer:.90,beetle:.70};
 
+/** 水の中だけで暮らす体（ヒレがあり脚のない魚・ウナギ・タコ・クラゲなど）。陸には上がらない。 */
+export const waterOnly=(g:{fins:boolean;legs:number})=>!!g.fins&&g.legs===0;
 export const bodySize=(g:BodyPlan&Pick<Genome,'size'>)=>g.size*(archetype(g.form)?.scale??scale[animalMotif(g)]);
 export const bodyRadius=(g:BodyPlan&Pick<Genome,'size'>)=>bodySize(g)*.43;
 export const foodDemand=(g:BodyPlan)=>archetype(g.form)?.demand??demand[animalMotif(g)];

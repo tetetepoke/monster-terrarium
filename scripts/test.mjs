@@ -99,11 +99,11 @@ try {
   const oldSettings=preset(0,555), oldLand=terrain(555,oldSettings);
   const old=ecosystem(555,oldLand,oldSettings).state;
   const legacy={version:1,seed:555,settings:oldSettings,born:1764600000000,saved:1764607200000,state:{
-    elapsed:7200,food:old.food,creatures:old.creatures.map(({generation,parents,offspring,cooldown,stuck,best,...c})=>({...c,age:7200,fertility:0}))}};
+    elapsed:7200,food:old.food,creatures:old.creatures.map(({generation,parents,offspring,cooldown,stuck,best,species,...c})=>({...c,age:7200,fertility:0}))}};
   assert.ok(readable(legacy)&&!valid(legacy));
   const migrated=migrate(legacy);
   assert.ok(valid(migrated),'Migrated snapshot must be valid');
-  assert.equal(migrated.version,3);
+  assert.equal(migrated.version,4);
   assert.equal(migrated.settings.day,1,'Legacy worlds get the one-time 1-hour day');
   assert.equal(legacy.version,1,'Migration must not modify the original');
   assert.equal(migrated.state.creatures.length,old.creatures.length);
@@ -121,20 +121,23 @@ try {
   assert.ok(continued.state.creatures.length>0,'A migrated world must keep living');
   assert.ok(valid({...migrated,state:JSON.parse(JSON.stringify(continued.state))}));
 
-  // 版2 → 版3：昼夜の長さだけを1時間にする（2026-12-02 オーナー依頼の一度だけの例外）。生き物と記録はそのまま。
+  // 版2 → 版4：昼夜の長さだけを1時間にし（2026-12-02 オーナー依頼の一度だけの例外）、種族を割り当てる。生き物と記録はそのまま。
+  const strip=(st)=>{const {species,nests,nextNest,...rest}=st;return {...rest,creatures:rest.creatures.map(({species,...c})=>c)};};
   const v2={version:2,seed:777,settings:{...preset(6,777)},born:1764600000000,saved:1764640000000,
-    state:JSON.parse(JSON.stringify(continued.state))};
+    state:strip(JSON.parse(JSON.stringify(continued.state)))};
   assert.equal(v2.settings.day,24);
   assert.ok(readable(v2)&&!valid(v2));
-  const v3=migrate(v2);
-  assert.ok(valid(v3));
-  assert.equal(v3.version,3);assert.equal(v3.settings.day,1);
-  assert.deepEqual({...v3.settings,day:24},v2.settings,'Only the day length changes');
-  assert.deepEqual(v3.state,v2.state,'Creatures, generations and history are kept');
+  const v4=migrate(v2);
+  assert.ok(valid(v4));
+  assert.equal(v4.version,4);assert.equal(v4.settings.day,1);
+  assert.deepEqual({...v4.settings,day:24},v2.settings,'Only the day length changes');
+  assert.deepEqual(strip(v4.state),v2.state,'Creatures, generations and history are kept');
+  assert.ok(v4.state.species.length>0&&v4.state.nests.length===0);
   assert.equal(v2.version,2);assert.equal(v2.settings.day,24,'Migration must not modify the original');
-  assert.deepEqual(migrate(v3),v3,'The 1-hour day is applied only once');
-  const created={...v3,settings:{...v3.settings,day:24}};
-  assert.equal(migrate(created).settings.day,24,'Version 3 worlds keep their chosen day length');
+  assert.deepEqual(migrate(v4),v4,'The 1-hour day is applied only once');
+  const v3={...v2,version:3,settings:{...v2.settings,day:24}};
+  assert.equal(migrate(v3).settings.day,24,'Version 3 worlds keep their chosen day length');
+  assert.ok(valid(migrate(v3)));
   // ---- 段階1：季節・天候・植物の生活環 ----
   const {environment,yearLength,weatherSpan,seasonalTemperature}=await server.ssrLoadModule('/src/environment.ts');
   const {PLANT_LIFE}=await server.ssrLoadModule('/src/ecosystem.ts');
@@ -191,6 +194,35 @@ try {
     assert.ok(swum,'Finned creatures should swim');
     assert.ok(sim.state.food.some(f=>f.water),'Algae must grow in the water');
   }
+  // ---- 段階3：種族・巣・子育て ----
+  {
+    const {speciesKey,speciesName,describe}=await server.ssrLoadModule('/src/species.ts');
+    assert.equal(speciesName(3,99),speciesName(3,99),'Species names are reproducible');
+    assert.equal(describe('plant-2-1'),'2本脚・草食・ヒレ');
+    const seed=5306, settings=preset(6,seed), land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+    const st=sim.state;
+    assert.ok(st.creatures.every(c=>st.species.find(x=>x.id===c.species)?.key===speciesKey(c.genes)),'Founders belong to the species of their body plan');
+    let sawFollow=false, sawNest=false, sawSpecies=false, sawExtinct=false, peakNests=0;
+    for(let i=0;i<48000*2;i++){
+      sim.step(.075,Math.cos(i/4000)*.5+.5);
+      if(i%300===0){
+        for(const c of st.creatures){
+          const sp=st.species.find(x=>x.id===c.species);
+          assert.ok(sp&&sp.extinct===undefined&&sp.key===speciesKey(c.genes),'Every creature belongs to a living species of its body plan');
+          if(c.action==='follow'){sawFollow=true;assert.ok(c.parents.includes(c.peer),'Juveniles follow their own parent');}
+        }
+        peakNests=Math.max(peakNests,st.nests.length);
+      }
+    }
+    sawNest=peakNests>0;
+    sawSpecies=st.species.some(x=>x.born>0);
+    sawExtinct=st.species.some(x=>x.extinct!==undefined);
+    assert.ok(sawFollow&&sawNest&&sawSpecies&&sawExtinct,`follow ${sawFollow}, nests ${peakNests}, new species ${sawSpecies}, extinct species ${sawExtinct}`);
+    assert.ok(peakNests<=24&&st.nests.every(n=>land.walkable(n.x,n.z)&&n.strength>0&&n.strength<=1));
+    assert.ok(st.species.filter(x=>x.born>0).every(x=>x.ancestor!==null),'New species record their ancestor');
+    const ids=st.species.map(x=>x.id);assert.equal(new Set(ids).size,ids.length);
+  }
+  console.log('Stage 3 passed: species by body plan, branching and extinction, nests, juveniles following parents.');
   console.log('Stage 2 passed: two-legged bodies with arms, fins in water-adapted lineages, swimming and algae.');
   console.log('Stage 1 passed: reproducible seasons and weather, climate-appropriate weather, plant growth, seeding and withering.');
   console.log(`Phase 3 passed: reproducible inheritance, mutation counts ${rare}/${usual}/${frequent}, breeding and generations in all presets, population limit, legacy save migration, one-time 1-hour day for version 2.`);

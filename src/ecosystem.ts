@@ -1,6 +1,7 @@
 import { random, type Point, type Terrain, type Settings } from './world';
 import { geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
+import { speciesKey, speciesName, type Species } from './species';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
@@ -8,7 +9,7 @@ export type Genome = {
   cold:number; heat:number; aquatic:number; diet:'plant'|'meat'|'mixed'; metabolism:number;
   intelligence:number; curiosity:number; aggression:number; social:number; fertility:number; lifespan:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court';
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow';
 type Memory = {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
@@ -28,15 +29,20 @@ export type Creature = Point & {
   stuck?:number; best?:number;
   /** 障害物をよける側（1 または -1）。同じ側へよけ続け、左右に揺れないようにする。 */
   side?:number;
+  /** 種族ID。 */
+  species:number;
 };
 /** 食料になる植物。amount は実りの量（0〜1）。age は芽生えからの時間、bare は食べ尽くされた状態が続いた時間。 */
 export type Food = Point & {amount:number; age?:number; bare?:number; water?:boolean};
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
 export const MAX_PLANTS=320;
-export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'};
+export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'; species?:number};
+/** 巣。子を産んだ親が作り、家族が眠る。使われないと朽ちて消える。 */
+export type Nest = Point & {id:number; species:number; strength:number; built:number};
+export const MAX_NESTS=24;
 export type History = {births:number; deaths:number; generation:number; log:LifeEvent[]};
-export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:number; history:History };
+export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:number; history:History; species:Species[]; nests:Nest[]; nextNest:number };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
@@ -91,10 +97,17 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     founders.push({...place((x,z)=>founders.every(c=>Math.hypot(x-c.x,z-c.z)>1.2)),id,genes,hunger:.28+rng()*.47,thirst:rng()*.53,fatigue:rng()*.63,
       age,health:1,stress:0,alert:0,loneliness:0,temperature:settings.temperature,fertility:0,
       action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:id%4===0,target:place(),rethink:0,
-      generation:1,parents:[],offspring:0,cooldown:8+rng()*22});
+      generation:1,parents:[],offspring:0,cooldown:8+rng()*22,species:-1});
+  }
+  const species:Species[]=[];
+  for(const c of founders){
+    const key=speciesKey(c.genes);
+    let s=species.find(x=>x.key===key);
+    if(!s){s={id:species.length,key,name:speciesName(species.length,seed),born:0,ancestor:null,peak:0};species.push(s);}
+    c.species=s.id;s.peak++;
   }
   const state:State=saved??{elapsed:0,food,creatures:founders,nextId:founders.length,
-    history:{births:0,deaths:0,generation:1,log:[]}};
+    history:{births:0,deaths:0,generation:1,log:[]},species,nests:[],nextNest:0};
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   const plantCap=Math.min(MAX_PLANTS,Math.round(land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z)).length*settings.food/100*1.4)+10);
   const chance=mutationChance(settings.mutation);
@@ -116,6 +129,28 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   function compatible(a:Creature,b:Creature){
     return a!==b&&isAdult(b)&&b.cooldown<=0&&b.health>.45&&b.hunger<.75&&
       b.genes.diet===a.genes.diet&&geneticDistance(a.genes,b.genes)<.45;
+  }
+  /** 子の種族を決める。親と同じ体の基本形なら親の種族、新しい体型なら新しい種族の誕生として記録する。 */
+  function assignSpecies(child:Creature,a:Creature,b:Creature){
+    const key=speciesKey(child.genes);
+    const parent=[a,b].map(p=>state.species.find(s=>s.id===p.species)).find(s=>s&&s.key===key&&s.extinct===undefined);
+    const living=parent??state.species.find(s=>s.key===key&&s.extinct===undefined);
+    if(living){child.species=living.id;return;}
+    const id=state.species.reduce((m,s)=>Math.max(m,s.id+1),0);
+    state.species.push({id,key,name:speciesName(id,seed),born:state.elapsed,ancestor:a.species,peak:1});
+    child.species=id;
+    record({t:state.elapsed,type:'species',id:child.id,generation:child.generation,species:id});
+    // 記録は直近の40種族まで（絶滅した古い種族から消す）。
+    while(state.species.length>40){const old=state.species.findIndex(s=>s.extinct!==undefined);if(old<0)break;state.species.splice(old,1);}
+  }
+  /** 出産した親が巣を作る。近くに同じ種族の巣があればそれを使う。 */
+  function nestFor(parent:Creature){
+    const near=state.nests.find(n=>n.species===parent.species&&distance(n,parent)<4);
+    if(near){near.strength=1;return near;}
+    if(state.nests.length>=MAX_NESTS||!land.walkable(parent.x,parent.z))return undefined;
+    const nest:Nest={x:parent.x,z:parent.z,id:state.nextNest++,species:parent.species,strength:1,built:state.elapsed};
+    state.nests.push(nest);
+    return nest;
   }
   function birth(a:Creature,b:Creature,born:Creature[]){
     const population=state.creatures.length+born.length;
@@ -147,7 +182,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const child:Creature={...spot,id:state.nextId++,genes,hunger:.2,thirst:.2,fatigue:.3,age:0,health:1,
         stress:0,alert:0,loneliness:0,temperature:a.temperature,fertility:0,action:'sleep',angle:rng()*6.28,
         moving:false,memory:{bed:{...spot},food:a.memory.food},nocturnal:rng()<.5?a.nocturnal:b.nocturnal,
-        target:{...spot},rethink:1.5,generation,parents:[a.id,b.id],offspring:0,cooldown:0};
+        target:{...spot},rethink:1.5,generation,parents:[a.id,b.id],offspring:0,cooldown:0,species:a.species};
+      assignSpecies(child,a,b);
+      const nest=nestFor(a);
+      if(nest){child.memory.bed={x:nest.x,z:nest.z};a.memory.bed={x:nest.x,z:nest.z};}
       born.push(child);
       a.offspring++;b.offspring++;
       state.history.births++;
@@ -214,6 +252,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const living=state.creatures.length;
     const crowd=living/capacity(state,settings);
     plants(dt,env.growth,env.temperature,env.rain);
+    // 巣は使われないと少しずつ朽ちる（約30分で消える）。
+    for(const n of state.nests)n.strength-=dt/1800;
+    if(state.nests.some(n=>n.strength<=0))state.nests=state.nests.filter(n=>n.strength>0);
     for(const c of state.creatures){
       if(c.health<=0)continue;
       const g=c.genes;
@@ -245,9 +286,19 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const pond=nearest(c,shore.filter(reachable));
         const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
-        const rest=c.memory.bed??{x:c.x,z:c.z};
+        // 同じ種族の巣が近くにあれば、そこで眠る。
+        const home=nearest(c,state.nests.filter(n=>n.species===c.species&&distance(n,c)<14&&reachable(n)));
+        const rest=home??c.memory.bed??{x:c.x,z:c.z};
         const danger=threat??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
-        const drift=place();
+        // 群れ：社交的な個体は、同じ種族の仲間の近くを歩き回る。
+        const kin=state.creatures.filter(p=>p!==c&&p.species===c.species&&distance(c,p)<11);
+        let drift=place();
+        if(g.social>.45&&kin.length>=2){
+          const cx=kin.reduce((s,p)=>s+p.x,0)/kin.length, cz=kin.reduce((s,p)=>s+p.z,0)/kin.length;
+          for(let i=0;i<8;i++){const x=cx+(rng()*2-1)*2.5, z=cz+(rng()*2-1)*2.5;if(passable(g,x,z)){drift={x,z};break;}}
+        }
+        // 子育て：幼い子は親についていく。
+        const parent=!adult?state.creatures.find(p=>p.id===c.parents[0]&&p.health>0)??state.creatures.find(p=>p.id===c.parents[1]&&p.health>0):undefined;
         const options:{action:Action; score:number; target:Point; peer?:number}[]=[
           {action:'walk',score:.16+rng()*.12,target:drift},
           {action:'explore',score:.19+g.curiosity*.17*(adult?1:.6)+rng()*.12,target:drift},
@@ -257,6 +308,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         if(pond)options.push({action:'drink',score:c.thirst*1.52-distance(c,pond)*.013,target:pond});
         if(close)options.push({action:'play',score:.26+g.social*.29+c.loneliness*.26-c.fatigue*.33-c.hunger*.25+(adult?0:.12),target:close,peer:close.id});
         if(prey&&g.diet!=='plant')options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
+        if(parent&&distance(c,parent)>2.2&&c.age<lifeOf(g)*MATURITY*.7)options.push({action:'follow',score:.55+(1-c.age/(lifeOf(g)*MATURITY))*.3-c.fatigue*.3,target:parent,peer:parent.id});
         if(mate)options.push({action:'court',score:c.fertility*1.15+g.social*.12-distance(c,mate)*.02-c.hunger*.3,target:mate,peer:mate.id});
         if(danger&&distance(c,danger)<7){
           const a=Math.atan2(c.z-danger.z,c.x-danger.x);
@@ -276,16 +328,16 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }
       const peer=state.creatures.find(p=>p.id===c.peer&&p.health>0);
       if(peer)c.target={x:peer.x,z:peer.z};
-      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'))c.rethink=0;
+      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'))c.rethink=0;
       const gap=distance(c,c.target);
-      const reach=c.action==='hunt'?1.12:c.action==='play'||c.action==='court'?1.6:.58;
+      const reach=c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.6:.58;
       c.moving=false;
       let arrived=gap<=reach+.02;
       if(!arrived){
         const pace=(adult?1:.85)*(elder?.8:1);
         // 体型による速さ：2本脚は少し遅い。ヒレを持つ個体は水中で速く、陸で遅い。
         const body=(g.legs===2?.88:1)*(g.fins?(inWater(c)?1+g.aquatic*.45:1-g.aquatic*.35):1);
-        const speed=g.speed*pace*body*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'?1.55:1.18);
+        const speed=g.speed*pace*body*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
         const direction=Math.atan2(c.target.x-c.x,c.target.z-c.z);
         const free=(x:number,z:number)=>passable(g,x,z)&&state.creatures.every(p=>p===c||p.health<=0||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43);
         const stride=Math.min(dt*speed,gap-reach);
@@ -324,6 +376,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         /* 移動中 */
       }else if(c.action==='sleep'){
         c.fatigue=limit(c.fatigue-dt*.14);c.memory.bed={x:c.x,z:c.z};
+        const nest=state.nests.find(n=>n.species===c.species&&distance(n,c)<1.6);
+        if(nest)nest.strength=1;
       }else if(c.action==='drink'){
         c.thirst=limit(c.thirst-dt*.28);
       }else if(c.action==='eat'){
@@ -345,6 +399,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }else if(c.action==='court'&&peer&&compatible(c,peer)&&c.cooldown<=0){
         birth(c,peer,born);
       }
+      // 子育て：親のそばにいる幼い子は、親から食べ物を分けてもらえる（親は少し空腹になる）。
+      if(!adult){
+        const keeper=state.creatures.find(p=>c.parents.includes(p.id)&&p.health>0&&distance(p,c)<2&&p.hunger<.65);
+        if(keeper&&c.hunger>.2){c.hunger=limit(c.hunger-dt*.02);keeper.hunger=limit(keeper.hunger+dt*.008);}
+      }
       // 体調の回復と衰え。飢え・渇き・気候の負担・老化が重なると体力が尽きる。
       let drain=0;
       if(c.hunger>.9)drain+=(c.hunger-.9)*.24;
@@ -364,6 +423,15 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       state.history.deaths+=dead;
       state.creatures=state.creatures.filter(c=>c.health>0).concat(born);
       if(!state.creatures.length&&living)record({t:state.elapsed,type:'extinct',id:-1,generation:state.history.generation});
+      // 種族ごとの個体数を数え、最大数の更新と絶滅を記録する。
+      const counts=new Map<number,number>();
+      for(const c of state.creatures)counts.set(c.species,(counts.get(c.species)??0)+1);
+      for(const sp of state.species){
+        if(sp.extinct!==undefined)continue;
+        const n=counts.get(sp.id)??0;
+        sp.peak=Math.max(sp.peak,n);
+        if(n===0){sp.extinct=state.elapsed;record({t:state.elapsed,type:'speciesExtinct',id:-1,generation:state.history.generation,species:sp.id});}
+      }
     }
   }
   return {state,step};

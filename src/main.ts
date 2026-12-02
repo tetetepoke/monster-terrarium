@@ -157,18 +157,21 @@ async function start(){
     previewRequest=requestAnimationFrame(()=>scene.build(randomSeed,settings));
   }
   let builtFrontier=0;
+  let builtMarks:Snapshot['state']['landMarks'];
   /** 開拓で島が広がったら、地形の描画を作り直す（段階10）。 */
   function regrow(){
-    if(!sim||!snapshot||(sim.state.frontier??0)===builtFrontier)return;
-    builtFrontier=sim.state.frontier??0;
-    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier);
-    sim=ecosystem(snapshot.seed,land,snapshot.settings,sim.state);
+    if(!sim||!snapshot)return;
+    const expanded=(sim.state.frontier??0)!==builtFrontier;
+    if(!expanded&&sim.state.landMarks===builtMarks)return;
+    builtFrontier=sim.state.frontier??0;builtMarks=sim.state.landMarks;
+    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks);
+    if(expanded)sim=ecosystem(snapshot.seed,land,snapshot.settings,sim.state);
     scene.observe(sim.state);
   }
   function observe(){
     if(!snapshot)return;
-    builtFrontier=snapshot.state.frontier??0;
-    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier);
+    builtFrontier=snapshot.state.frontier??0;builtMarks=snapshot.state.landMarks;
+    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     startCatchUp(Date.now()-snapshot.saved);

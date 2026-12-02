@@ -8,6 +8,7 @@ import { MAX_FRONTIER, terrain } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
 import { bodyRadius, foodDemand } from './animal-shape';
+import type { TerrainMark } from './weathering';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
@@ -109,7 +110,7 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   /** 開拓で広がった土地（m、段階10）と、混み合いが続いた時間。 */
   frontier?:number; crowded?:number;
   /** 洞穴（段階10）。 */
-  caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[] };
+  caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
@@ -196,7 +197,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   // 開拓した土地（段階10）：保存された広さに地形を合わせる（同じ地形オブジェクトを描画と共有するため、その場で書き換える）。
-  if((state.frontier??0)!==land.half-land.base)Object.assign(land,terrain(seed,settings,state.frontier??0));
+  if((state.frontier??0)!==land.half-land.base)Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks));
   const grassland=land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z)).length;
   /** 開拓した土地の分だけ、植物の上限を増やす（元の島の草花の密度で）。 */
   const newGround=()=>Math.round(grassland/(Math.PI*land.base**2)*Math.PI*(land.half**2-land.base**2)*settings.food/100*1.4);
@@ -628,7 +629,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     state.crowded=0;
     const before=land.half;
     state.frontier=Math.min(MAX_FRONTIER,(state.frontier??0)+2);
-    Object.assign(land,terrain(seed,settings,state.frontier));
+    Object.assign(land,terrain(seed,settings,state.frontier,state.landMarks));
     nature.resync();survey();
     plantCap=Math.min(320,Math.round(grassland*settings.food/100*1.4)+10)+Math.min(MAX_PLANTS-320,newGround());
     // 新しい土地には草花の種が届き、苗木も少し根づく。

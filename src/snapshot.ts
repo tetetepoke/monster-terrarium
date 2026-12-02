@@ -2,6 +2,7 @@
 import { lifeOf, type Creature, type State } from './ecosystem';
 import { speciesKey, speciesName, type Species } from './species';
 import { fields, type Settings } from './world';
+import { MAX_TERRAIN_MARKS } from './weathering';
 
 export const SNAPSHOT_VERSION = 4;
 export type Snapshot = { version: 4; seed: number; settings: Settings; born: number; saved: number; state: State };
@@ -46,7 +47,13 @@ export function valid(v: unknown): v is Snapshot {
     entry&&Number.isInteger(entry.id)&&typeof entry.key==='string'&&typeof entry.name==='string'&&
     finite(entry.born)&&(entry.ancestor===null||Number.isInteger(entry.ancestor))&&
     (entry.extinct===undefined||finite(entry.extinct)));
-  return archiveValid && Array.isArray(s.species) && Array.isArray(s.nests) && Number.isInteger(s.nextNest) &&
+  const marks=s.landMarks;
+  const landscapeValid=(marks===undefined||Array.isArray(marks)&&marks.length<=MAX_TERRAIN_MARKS&&marks.every(mark=>
+    mark&&['erosion','silt','lava','char'].includes(mark.kind)&&
+    finite(mark.x,mark.z,mark.angle,mark.length,mark.width,mark.rise)&&mark.length>0&&mark.width>0))&&
+    (s.packedSnow===undefined||finite(s.packedSnow)&&s.packedSnow>=0&&s.packedSnow<=1)&&
+    (s.rainRunoff===undefined||finite(s.rainRunoff)&&s.rainRunoff>=0);
+  return landscapeValid && archiveValid && Array.isArray(s.species) && Array.isArray(s.nests) && Number.isInteger(s.nextNest) &&
     s.species.every(x => x && Number.isInteger(x.id) && typeof x.key === 'string') &&
     s.nests.every(n => n && finite(n.x, n.z, n.strength, n.species)) &&
     s.creatures.every(c => Number.isInteger(c.species) && s.species.some(x => x.id === c.species));

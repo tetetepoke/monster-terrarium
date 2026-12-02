@@ -6,6 +6,9 @@ import { plantBushes, precipitation } from './weather-view';
 import { creatureView, setNightGlow } from './creatures';
 import { makeRig } from './camera-rig';
 
+import { markInfluence, type TerrainMark } from './weathering';
+import { SNAG_TIME } from './nature';
+
 export function makeScene(host:HTMLElement) {
   const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.45));
@@ -38,7 +41,7 @@ export function makeScene(host:HTMLElement) {
   let groundMaterial:T.MeshStandardMaterial|undefined, crownMaterial:T.MeshStandardMaterial|undefined;
   let bushes:ReturnType<typeof plantBushes>|undefined, weather:ReturnType<typeof precipitation>|undefined;
   let flash=0, lastPlants=0;
-  let drawTrees:((list:(Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean})[])=>void)|undefined, lake:T.Mesh|undefined, flood=0;
+  let drawTrees:((list:(Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean})[],autumn?:number,snow?:number,elapsed?:number)=>void)|undefined, lake:T.Mesh|undefined, flood=0;
   let blaze:T.InstancedMesh|undefined, eggMesh:T.InstancedMesh|undefined;
   let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
   let poles:T.InstancedMesh|undefined, flags:T.InstancedMesh|undefined, stones:T.InstancedMesh|undefined;
@@ -111,14 +114,16 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
+    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
-  let builtExtra=0;
-  function build(worldSeed:number,settings:Settings,extra=0){
-    if(seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra)return land;
-    seed=worldSeed;config={...settings};builtExtra=extra;reset();
-    land=terrain(worldSeed,settings,extra);
+  let builtExtra=0, builtMarks:readonly TerrainMark[]|undefined;
+  function build(worldSeed:number,settings:Settings,extra=0,marks?:readonly TerrainMark[]){
+    const sameWorld=seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra;
+    if(sameWorld&&builtMarks===marks)return land;
+    seed=worldSeed;config={...settings};builtExtra=extra;builtMarks=marks;reset();
+    if(sameWorld)land.setMarks(marks??[]);
+    else land=terrain(worldSeed,settings,extra,marks);
     const rng=random(worldSeed^8129), r=land.half;
     const colors = [
       [0x53743d,0x9eac65,0x284e35], [0x84a46f,0xb8bf85,0x3a7767],
@@ -133,6 +138,8 @@ export function makeScene(host:HTMLElement) {
     geo.rotateX(-Math.PI/2);
     const pos=geo.attributes.position, rgb=[];
     const shade=new T.Color();
+    const markColors={erosion:new T.Color(0x84643d),silt:new T.Color(0xc3a878),
+      lava:new T.Color(0x54413b),char:new T.Color(0x3d342a)};
     for(let i=0;i<pos.count;i++){
       let x=pos.getX(i),z=pos.getZ(i);
       const u=x/r,v=z/r;
@@ -142,10 +149,25 @@ export function makeScene(host:HTMLElement) {
       const ripple=Math.sin(x*.71+z*.48)*Math.cos(z*.86)+rng()*.28;
       if(h<.31)shade.set(h<-.3?0x4b796a:0xa9ab76);
       else shade.set(soil).lerp(new T.Color(grass),T.MathUtils.clamp(.32+ripple*.23+(h-1)*.063,0,1));
+      for(const mark of marks??[])shade.lerp(markColors[mark.kind],markInfluence(mark,x,z)*.9);
       rgb.push(shade.r,shade.g,shade.b);
     }
     geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3));geo.computeVertexNormals();
     groundMaterial=new T.MeshStandardMaterial({vertexColors:true,roughness:1,side:T.DoubleSide});
+    // Blend snow on exposed patches instead of brightening the entire island uniformly.
+    const snow={value:0};groundMaterial.userData.snow=snow;
+    groundMaterial.onBeforeCompile=shader=>{
+      shader.uniforms.landscapeSnow=snow;
+      shader.vertexShader='varying vec3 snowPosition;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nsnowPosition=position;');
+      shader.fragmentShader='uniform float landscapeSnow; varying vec3 snowPosition;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+        #include <color_fragment>
+        float snowPattern=.50+.25*sin(snowPosition.x*1.4+snowPosition.z*.7)+.19*cos(snowPosition.z*1.92-snowPosition.x*.33);
+        float dry=smoothstep(-.02,.55,snowPosition.y);
+        float cover=smoothstep(.12,.70,landscapeSnow*1.32-snowPattern*.38)*dry;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.78,.86,.91),cover*.88);
+      `);
+    };
     island.add(new T.Mesh(geo,groundMaterial));
     const sides=[], count=160;
     for(let i=0;i<count;i++){
@@ -262,18 +284,27 @@ export function makeScene(host:HTMLElement) {
     treeShadows.renderOrder=1;island.add(treeShadows);
     for(const m of [trunkMesh,crownMesh,treeShadows])m.frustumCulled=false;
     type TreeLook=Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean};
-    drawTrees=(list:TreeLook[])=>{
+    const ochre=new T.Color(0xdaa153), scarlet=new T.Color(0xb34e30), frost=new T.Color(0xe6f4fa);
+    drawTrees=(list:TreeLook[],autumn=0,snow=0,elapsed=0)=>{
       const dummy=new T.Object3D();let n=0,k=0;
       for(const t of list.slice(0,treeCap)){
         const h=t.height*(.18+.82*(t.growth??1)), y=land.height(t.x,t.z);
         shadowMatrix.position.set(t.x,y+.10,t.z);shadowMatrix.scale.set(1+h*.24,1+h*.24,1);shadowMatrix.updateMatrix();treeShadows.setMatrixAt(n,shadowMatrix.matrix);
-        dummy.position.set(t.x,y+h*.30,t.z);dummy.scale.set(.22+h*.029,h*.68,.22+h*.029);dummy.rotation.set(0,t.yaw,0);dummy.updateMatrix();
-        trunkMesh.setMatrixAt(n,dummy.matrix);trunkMesh.setColorAt(n,t.burnt?charred:bark);n++;
-        if(t.burnt)continue;
+        const fall=t.dead===undefined?0:T.MathUtils.smoothstep(elapsed-t.dead,SNAG_TIME*.78,SNAG_TIME);
+        const lean=fall*Math.PI*.48, fallX=Math.sin(t.yaw)*Math.sin(lean), fallZ=Math.cos(t.yaw)*Math.sin(lean);
+        dummy.position.set(t.x+fallX*h*.30,y+Math.cos(lean)*h*.30,t.z+fallZ*h*.30);
+        dummy.scale.set(.22+h*.029,h*.68,.22+h*.029);
+        dummy.rotation.set(lean,t.yaw,0,'YXZ');dummy.updateMatrix();
+        trunkMesh.setMatrixAt(n,dummy.matrix);trunkMesh.setColorAt(n,t.burnt?charred:t.dead!==undefined?snag:bark);n++;
+        if(t.dead!==undefined)continue;
         for(let j=0;j<3;j++){
-          const w=h*(.245-j*.056)*(t.dead!==undefined?.55:1);
+          const evergreen=pine(t.tint);
+          const color=leafColor(t.tint,j);
+          const turn=evergreen?0:T.MathUtils.smoothstep(autumn,.04+t.tint*.18,.43+t.tint*.23);
+          color.lerp(t.tint>.78?scarlet:ochre,turn*.92).lerp(frost,snow*(.18+j*.16));
+          const w=h*(.245-j*.056)*(1-turn*.16);
           dummy.position.set(t.x+Math.sin(t.yaw)*j*.07,y+h*(.50+j*.19),t.z);dummy.scale.set(w,pine(t.tint)?h*.52:h*.32,w);dummy.rotation.set(0,t.yaw+j,0);dummy.updateMatrix();
-          crownMesh.setMatrixAt(k,dummy.matrix);crownMesh.setColorAt(k,t.dead!==undefined?snag:leafColor(t.tint,j));k++;
+          crownMesh.setMatrixAt(k,dummy.matrix);crownMesh.setColorAt(k,color);k++;
         }
       }
       trunkMesh.count=treeShadows.count=n;crownMesh.count=k;
@@ -406,12 +437,12 @@ export function makeScene(host:HTMLElement) {
     sun.color.setRGB(1,.65+lit*.28,.45+lit*.45);
     if(water){water.uniforms.time.value=now*.001;water.uniforms.light.value=lit;}
     if(env){
-      const glow=env.snowCover*(.1+.32*lit);
-      if(groundMaterial)groundMaterial.emissive.setScalar(glow);
-      if(crownMaterial){crownMaterial.color.setRGB(1+env.autumn*.3,1-env.autumn*.18,1-env.autumn*.55);crownMaterial.emissive.setScalar(glow*.9);}
+      const settledSnow=Math.max(env.snowCover*.50,state?.packedSnow??0);
+      if(groundMaterial)groundMaterial.userData.snow.value=settledSnow;
+      if(crownMaterial)crownMaterial.emissive.setScalar(settledSnow*.07*lit);
       if(bushes&&state&&now-lastPlants>400){
         lastPlants=now;bushes.update(state.food,land.height,env);
-        if(state.trees&&drawTrees)drawTrees(state.trees);
+        if(state.trees&&drawTrees)drawTrees(state.trees,env.autumn,settledSnow,state.elapsed);
         if(eggMesh){
           const list=(state.eggs??[]).slice(0,MAX_EGGS), dummy=new T.Object3D(), tint=new T.Color();
           list.forEach((e,i)=>{

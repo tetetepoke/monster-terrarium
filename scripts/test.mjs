@@ -199,7 +199,8 @@ try {
     const {speciesKey,speciesName,describe}=await server.ssrLoadModule('/src/species.ts');
     assert.equal(speciesName(3,99),speciesName(3,99),'Species names are reproducible');
     assert.equal(describe('plant-2-1'),'2本脚・草食・ヒレ');
-    const seed=5306, settings=preset(6,seed), land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+    // 新しい種族は突然変異しだいなので、突然変異率を高めた世界で確かめる。
+    const seed=5306, settings={...preset(6,seed),mutation:60}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
     const st=sim.state;
     assert.ok(st.creatures.every(c=>st.species.find(x=>x.id===c.species)?.key===speciesKey(c.genes)),'Founders belong to the species of their body plan');
     let sawFollow=false, sawNest=false, sawSpecies=false, sawExtinct=false, peakNests=0;
@@ -284,6 +285,49 @@ try {
       assert.ok(resumed.state.creatures.length<=40);
     }
   }
+  // ---- 段階6：木の成長と枯死・災害 ----
+  {
+    const {TREE_SOLID,SNAG_TIME}=await server.ssrLoadModule('/src/nature.ts');
+    const seed=6600, settings={...preset(0,seed),disasters:100}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const rocks=land.features.filter(f=>f.type==='rock').length;
+    const startIds=new Set(st.trees.map(t=>t.id));
+    assert.equal(st.trees.length,land.features.filter(f=>f.type==='tree').length,'Trees start from the terrain');
+    // 一部の木を寿命間近にして、枯れて倒れることを確かめる。
+    st.trees.slice(0,3).forEach(t=>{t.age=t.life-30;});
+    const old=st.trees.slice(0,3).map(t=>t.id);
+    const kinds=new Set();let sapling=false,solidSapling=false;
+    for(let i=0;i<48000*2.5;i++){
+      sim.step(.075,Math.cos(i/4000)*.5+.5);
+      if(i%500===0){
+        for(const e of st.history.log)if(e.type==='disaster')kinds.add(e.disaster);
+        for(const t of st.trees){if(!startIds.has(t.id)){sapling=true;if(t.growth>=TREE_SOLID)solidSapling=true;}}
+        const standing=st.trees.filter(t=>t.growth>=TREE_SOLID).length;
+        assert.equal(land.obstacles.length,rocks+standing,'Obstacles are rocks plus standing trees');
+        for(const c of st.creatures)assert.ok(land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creatures never end up inside a tree');
+        for(const f of st.food)if(!f.water)assert.ok(land.walkable(f.x,f.z),'No plant inside a tree');
+      }
+    }
+    assert.ok(old.every(id=>!st.trees.some(t=>t.id===id)),'Old trees die and fall');
+    assert.ok(sapling&&solidSapling,'Saplings sprout and grow into trees');
+    assert.ok(kinds.size>=1,`disasters ${[...kinds]}`);
+    assert.ok(st.trees.every(t=>t.dead===undefined||st.elapsed-t.dead<SNAG_TIME+2));
+    // 山火事は周りの木を焼き、雨で消える。洪水は低い土地の植物を傷める。
+    const s2={...preset(0,6601),disasters:0}, l2=terrain(6601,s2), w2=ecosystem(6601,l2,s2), st2=w2.state;
+    const target=st2.trees.find(t=>t.growth>=1);
+    st2.disaster={kind:'wildfire',x:target.x,z:target.z,radius:1,started:st2.elapsed,until:st2.elapsed+300};
+    for(let i=0;i<1600;i++)w2.step(.075,.6);
+    assert.ok(st2.trees.some(t=>t.burnt),'Wildfire burns trees');
+    const lows=st2.food.filter(f=>!f.water&&l2.height(f.x,f.z)<.5);
+    st2.disaster={kind:'flood',x:0,z:0,radius:l2.half,started:st2.elapsed,until:st2.elapsed+600};
+    lows.forEach(f=>f.amount=1);
+    for(let i=0;i<1600;i++)w2.step(.075,.6);
+    assert.ok(lows.length===0||lows.some(f=>f.amount<.95),'Floods damage plants on low ground');
+    // 災害の頻度0では起きない。
+    const calm=ecosystem(6602,terrain(6602,{...preset(4,6602),disasters:0}),{...preset(4,6602),disasters:0});
+    for(let i=0;i<20000;i++)calm.step(.075,.6);
+    assert.ok(!calm.state.history.log.some(e=>e.type==='disaster')&&!calm.state.disaster);
+  }
+  console.log('Stage 6 passed: trees grow, die and fall, obstacles follow standing trees, disasters, wildfire and flood effects.');
   console.log('Stage 5 passed: catch-up plan, duration labels, fast-forwarded worlds keep their rules.');
   console.log('Stage 4 passed: tool discovery, dwellings, settlements with sowing, abandonment; none without tool users.');
   console.log('Stage 3 passed: species by body plan, branching and extinction, nests, juveniles following parents.');

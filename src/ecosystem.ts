@@ -2,6 +2,7 @@ import { random, type Point, type Terrain, type Settings } from './world';
 import { geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
 import { speciesKey, speciesName, type Species } from './species';
+import { makeNature, type Disaster, type DisasterKind, type Tree } from './nature';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
@@ -37,7 +38,7 @@ export type Food = Point & {amount:number; age?:number; bare?:number; water?:boo
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
 export const MAX_PLANTS=320;
-export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'; species?:number};
+export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'; species?:number; disaster?:DisasterKind};
 /** 巣。子を産んだ親が作り、家族が眠る。使われないと朽ちて消える。level 2 は道具を使う種族が建てた住居。 */
 export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number};
 /** 集落。同じ種族の住居が近くに3軒以上集まると生まれる。 */
@@ -45,7 +46,11 @@ export type Settlement = Point & {id:number; species:number; founded:number; aba
 export const MAX_SETTLEMENTS=8;
 export const MAX_NESTS=24;
 export type History = {births:number; deaths:number; generation:number; log:LifeEvent[]};
-export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:number; history:History; species:Species[]; nests:Nest[]; nextNest:number; settlements?:Settlement[] };
+export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:number; history:History; species:Species[]; nests:Nest[]; nextNest:number; settlements?:Settlement[];
+  /** 木（段階6）。旧データにはなく、読み込み時に地形の木から作る。 */
+  trees?:Tree[]; nextTree?:number;
+  /** 進行中の災害。 */
+  disaster?:Disaster|null };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
@@ -121,6 +126,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   const speciesOf=(c:Creature)=>state.species.find(s=>s.id===c.species);
   /** 道具を使えるか：腕があり、知能が一定以上で、その種族が道具の使い方を知っている。 */
   const usesTools=(c:Creature)=>c.genes.arms&&c.genes.intelligence>.4&&speciesOf(c)?.tools!==undefined;
+  const nature=makeNature(land,settings,state,rng,e=>record(e));
   const aging=settings.evolution/100;
   function record(event:LifeEvent){
     state.history.log.push(event);
@@ -262,6 +268,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const living=state.creatures.length;
     const crowd=living/capacity(state,settings);
     plants(dt,env.growth,env.temperature,env.rain);
+    nature.tick(dt,env);
     // 巣は使われないと少しずつ朽ちる（約30分で消える）。
     for(const n of state.nests)n.strength-=dt/((n.level??1)>=2?7200:1800);
     if(state.nests.some(n=>n.strength<=0))state.nests=state.nests.filter(n=>n.strength>0);
@@ -306,7 +313,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 同じ種族の巣が近くにあれば、そこで眠る。
         const home=nearest(c,state.nests.filter(n=>n.species===c.species&&distance(n,c)<14&&reachable(n)));
         const rest=home??c.memory.bed??{x:c.x,z:c.z};
-        const danger=threat??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
+        const danger=threat??nature.hazard(c)??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
         // 群れ：社交的な個体は、同じ種族の仲間の近くを歩き回る。
         const kin=state.creatures.filter(p=>p!==c&&p.species===c.species&&distance(c,p)<11);
         let drift=place();
@@ -476,7 +483,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       c.health=limit(c.health+dt*(recover-drain));
       if(c.health<=0||c.age>life*1.3){
         c.health=0;
-        const cause=c.age>=life?'age':c.hunger>.9?'hunger':c.thirst>.9?'thirst':strain>.3?'climate':'age';
+        const cause=c.age>=life?'age':c.hunger>.9?'hunger':c.thirst>.9?'thirst':strain>.3?'climate':state.disaster&&nature.inDisaster(c)?'disaster':'age';
         record({t:state.elapsed,type:'death',id:c.id,generation:c.generation,cause});
       }
     }

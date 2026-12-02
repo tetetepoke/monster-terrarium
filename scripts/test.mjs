@@ -254,6 +254,37 @@ try {
     sim.step(.075,.5);
     assert.ok((st.settlements??[]).every(t=>t.abandoned!==undefined),'Settlements without people are abandoned');
   }
+  // ---- 段階5：閉じていた間の時間経過 ----
+  {
+    const {catchUpPlan,CATCHUP_DT,CATCHUP_MAX,duration}=await server.ssrLoadModule('/src/catchup.ts');
+    assert.deepEqual(catchUpPlan(5000),{seconds:0,steps:0,skipped:0},'Short absences are not fast-forwarded');
+    const half=catchUpPlan(30*60*1000);
+    assert.equal(half.seconds,1800);assert.equal(half.steps,Math.ceil(1800/CATCHUP_DT));assert.equal(half.skipped,0);
+    const long=catchUpPlan(9*3600*1000);
+    assert.equal(long.seconds,CATCHUP_MAX);assert.equal(long.skipped,9*3600-CATCHUP_MAX);
+    assert.deepEqual(catchUpPlan(NaN),{seconds:0,steps:0,skipped:0});assert.deepEqual(catchUpPlan(-1000),{seconds:0,steps:0,skipped:0});
+    assert.equal(duration(4800),'1時間20分');assert.equal(duration(3600),'1時間');assert.equal(duration(20),'1分');
+    // 保存した世界を早送りしても、生態系の決まりは保たれる。
+    for(const b of [0,1,3]){
+      const seed=9300+b, settings=preset(b,seed), land=terrain(seed,settings), first=ecosystem(seed,land,settings);
+      for(let i=0;i<4000;i++)first.step(.075,.6);
+      const saved=JSON.parse(JSON.stringify(first.state));
+      const resumed=ecosystem(seed,land,settings,saved);
+      const plan=catchUpPlan(3600*1000);
+      const before=saved.elapsed, birthsBefore=saved.history.births;
+      for(let i=0;i<plan.steps;i++){
+        resumed.step(CATCHUP_DT,.6);
+        if(i%200===0)for(const c of resumed.state.creatures){
+          assert.ok(land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)));
+          assert.ok(c.health>=0&&c.health<=1&&c.hunger>=0&&c.hunger<=1);
+        }
+      }
+      assert.ok(Math.abs(resumed.state.elapsed-before-plan.steps*CATCHUP_DT)<1e-6);
+      assert.ok(resumed.state.history.births>birthsBefore,'Life goes on while away');
+      assert.ok(resumed.state.creatures.length<=40);
+    }
+  }
+  console.log('Stage 5 passed: catch-up plan, duration labels, fast-forwarded worlds keep their rules.');
   console.log('Stage 4 passed: tool discovery, dwellings, settlements with sowing, abandonment; none without tool users.');
   console.log('Stage 3 passed: species by body plan, branching and extinction, nests, juveniles following parents.');
   console.log('Stage 2 passed: two-legged bodies with arms, fins in water-adapted lineages, swimming and algae.');

@@ -8,7 +8,7 @@ import { makeRig } from './camera-rig';
 
 import { markInfluence, type TerrainMark } from './weathering';
 import { islandFogDensity, overviewWeight } from './weather-visibility';
-import { SNAG_TIME } from './nature';
+import { MAX_FRUIT, SNAG_TIME } from './nature';
 
 export function makeScene(host:HTMLElement) {
   const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});
@@ -99,6 +99,10 @@ export function makeScene(host:HTMLElement) {
     onActivity(){lastTouch=performance.now();},
   });
   // 動作確認用（URLに ?camtest があるときだけ）：画面に見えている動物の位置を返す。
+  if(location.search.includes('camtest'))(window as unknown as {__project:(x:number,y:number,z:number)=>number[]}).__project=(x,y,z)=>{
+    const rect=canvas.getBoundingClientRect();projected.set(x,y,z).project(camera);
+    return [rect.left+(projected.x+1)/2*rect.width,rect.top+(1-projected.y)/2*rect.height];
+  };
   if(location.search.includes('camtest'))(window as unknown as {__animalScreen:()=>number[]|undefined}).__animalScreen=()=>{
     const rect=canvas.getBoundingClientRect();
     for(const a of [...animals.values()].sort((m,n)=>m.root.position.distanceTo(camera.position)-n.root.position.distanceTo(camera.position))){
@@ -118,6 +122,7 @@ export function makeScene(host:HTMLElement) {
     lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
+  let treePine=(tint:number)=>tint<.53;
   let builtExtra=0, builtMarks:readonly TerrainMark[]|undefined;
   function build(worldSeed:number,settings:Settings,extra=0,marks?:readonly TerrainMark[]){
     const sameWorld=seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra;
@@ -277,6 +282,7 @@ export function makeScene(host:HTMLElement) {
     // 木：育ち具合・枯れ・焼けを反映して描き直せるよう、上限ぶんの枠を確保する。
     const treeCount=land.features.filter(f=>f.type==='tree').length, treeCap=Math.round(treeCount*1.3)+16;
     const pine=(tint:number)=>settings.biome===1||settings.biome===3||tint<.53;
+    treePine=pine;
     const leafColor=(tint:number,j:number)=>new T.Color(leaves).lerp(new T.Color(grass),.12+j*.13+tint*.20);
     const snag=new T.Color(0x7a6d5c), charred=new T.Color(0x2a2522), bark=new T.Color(0x6a543a);
     instances([],new T.CylinderGeometry(.63,1,1,7),0,treeCap,true);const trunkMesh=lastInstanced!;
@@ -284,10 +290,13 @@ export function makeScene(host:HTMLElement) {
     const treeShadows=new T.InstancedMesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),treeCap);
     treeShadows.renderOrder=1;island.add(treeShadows);
     for(const m of [trunkMesh,crownMesh,treeShadows])m.frustumCulled=false;
-    type TreeLook=Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean};
+    type TreeLook=Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean;fruit?:number};
+    // 木の実（赤い実）：葉の茂みの外側に、実っている数だけ描く。
+    const fruitMesh=new T.InstancedMesh(new T.IcosahedronGeometry(1,1),new T.MeshStandardMaterial({color:0xd8402a,roughness:.45}),treeCap*MAX_FRUIT);
+    fruitMesh.count=0;fruitMesh.frustumCulled=false;island.add(fruitMesh);
     const ochre=new T.Color(0xdaa153), scarlet=new T.Color(0xb34e30), frost=new T.Color(0xe6f4fa);
     drawTrees=(list:TreeLook[],autumn=0,snow=0,elapsed=0)=>{
-      const dummy=new T.Object3D();let n=0,k=0;
+      const dummy=new T.Object3D();let n=0,k=0,f=0;
       for(const t of list.slice(0,treeCap)){
         const h=t.height*(.18+.82*(t.growth??1)), y=land.height(t.x,t.z);
         shadowMatrix.position.set(t.x,y+.10,t.z);shadowMatrix.scale.set(1+h*.24,1+h*.24,1);shadowMatrix.updateMatrix();treeShadows.setMatrixAt(n,shadowMatrix.matrix);
@@ -307,8 +316,14 @@ export function makeScene(host:HTMLElement) {
           dummy.position.set(t.x+Math.sin(t.yaw)*j*.07,y+h*(.50+j*.19),t.z);dummy.scale.set(w,pine(t.tint)?h*.52:h*.32,w);dummy.rotation.set(0,t.yaw+j,0);dummy.updateMatrix();
           crownMesh.setMatrixAt(k,dummy.matrix);crownMesh.setColorAt(k,color);k++;
         }
+        const ripe=Math.floor(t.fruit??0);
+        if(ripe>0&&!pine(t.tint))for(let j=0;j<ripe;j++){
+          const a=t.yaw*3+j*Math.PI*.5+.4, w=h*.2;
+          dummy.position.set(t.x+Math.cos(a)*w*.92,y+h*(.62+(j%2)*.14),t.z+Math.sin(a)*w*.92);dummy.scale.setScalar(.09+h*.006);dummy.rotation.set(0,0,0);dummy.updateMatrix();
+          fruitMesh.setMatrixAt(f++,dummy.matrix);
+        }
       }
-      trunkMesh.count=treeShadows.count=n;crownMesh.count=k;
+      trunkMesh.count=treeShadows.count=n;crownMesh.count=k;fruitMesh.count=f;fruitMesh.instanceMatrix.needsUpdate=true;
       for(const m of [trunkMesh,crownMesh,treeShadows]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true;}
     };
     drawTrees(land.features.filter(f=>f.type==='tree'));
@@ -556,7 +571,9 @@ export function makeScene(host:HTMLElement) {
         if(Math.hypot(p.x-tx,p.z-tz)>2){p.x=tx;p.z=tz;}else{p.x+=(tx-p.x)*.3;p.z+=(tz-p.z)*.3;}
         // 飛んでいる個体は空中に、木に登った個体は木の上に描く。
         const tree=c.perch!==undefined?state?.trees?.find(t=>t.id===c.perch):undefined;
-        const lift=c.flying?1.6:tree?tree.height*tree.growth*.55:0;
+        // 木の上の個体は、葉の茂みの中に隠れないよう、てっぺんに座らせる。
+        const crown=tree?tree.height*(.18+.82*tree.growth):0;
+        const lift=c.flying?1.6:tree?crown*(treePine(tree.tint)?1.12:1.18):0;
         a.lift+=(lift-a.lift)*.08;
         p.y=Math.max(land.height(p.x,p.z),-.02)+a.lift;
         a.root.rotation.y+=Math.atan2(Math.sin(c.angle-a.root.rotation.y),Math.cos(c.angle-a.root.rotation.y))*.19;

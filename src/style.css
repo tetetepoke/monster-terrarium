@@ -28,3 +28,30 @@ select,button{font:inherit;width:100%;border-radius:11px;padding:12px 14px}selec
 @media (max-width:720px) and (orientation:portrait){
   #setup{bottom:calc(env(safe-area-inset-bottom) + 26px)}
 }
+
+#meteor-button {
+  position:absolute;
+  right:calc(env(safe-area-inset-right) + 10px);
+  bottom:calc(env(safe-area-inset-bottom) + 27px);
+  width:auto;
+  margin:0;
+  padding:8px 12px;
+  border:1px solid #e9b09b55;
+  border-radius:20px;
+  background:#1f2420ba;
+  color:#f6d6c7;
+  font-size:12px;
+  font-weight:500;
+}
+#meteor-button:focus-visible {outline:2px solid #f2b792;outline-offset:2px}
+#game-over {
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-content:center;
+  justify-items:center;
+  gap:.6rem;
+  background:#111a17ed;
+}
+#game-over strong {font-size:clamp(26px,7vw,64px);font-weight:500}
+#game-over span {color:#c9cfc4;font-size:14px}

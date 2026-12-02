@@ -5,13 +5,15 @@ import { describe } from './species';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { ecosystem } from './ecosystem';
 import { makeScene } from './scene';
-import { load, save, type Snapshot } from './save';
+import { load, retire, save, type Snapshot } from './save';
 
 function get<T extends HTMLElement>(id:string){return document.getElementById(id) as T;}
 const host=get('view'), setup=get('setup'), status=get('status'), hint=get('hint'), clock=get('clock'), event=get('event'), census=get('census');
 const biome=get<HTMLSelectElement>('biome'), settingsPanel=get('settings');
 const form=setup.querySelector('form')!;
 const create=form.querySelector('button')!;
+const meteorButton=get<HTMLButtonElement>('meteor-button'), gameOver=get('game-over');
+let ending=false;
 const randomSeed=crypto.getRandomValues(new Uint32Array(1))[0];
 let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<typeof ecosystem>|undefined;
 let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
@@ -75,7 +77,7 @@ async function keepAwake(){
 }
 async function persist(){
   // 早送りの途中では保存しない（閉じても次回、元の時刻から早送りをやり直せるように）。
-  if(!snapshot||saving||catching)return;
+  if(!snapshot||saving||catching||ending)return;
   saving=true;
   snapshot.saved=Date.now();
   try{await save(snapshot);}catch{notice('保存できませんでした。次の自動保存で再試行します。');}
@@ -122,7 +124,7 @@ async function start(){
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     startCatchUp(Date.now()-snapshot.saved);
-    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;
+    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;
     updateTime(Date.now());void keepAwake();
   }
   if(snapshot)observe();
@@ -157,11 +159,42 @@ async function start(){
       snapshot=data;observe();notice('世界が誕生しました');
     });
   }
+  const fallSeconds=2.6, impactSeconds=.9;
+  let endingElapsed=0;
+  async function finishWorld(active:Snapshot){
+    try{await retire(active);}catch{
+      ending=false;
+      clock.hidden=false;census.hidden=false;meteorButton.hidden=false;
+      scene.clearMeteor();
+      notice('世界を退避保存できませんでした。再読み込みしてからお試しください。');
+      return;
+    }
+    snapshot=undefined;sim=undefined;
+    gameOver.hidden=false;
+    window.setTimeout(()=>location.reload(),2400);
+  }
+  meteorButton.addEventListener('click',()=>{
+    if(!snapshot||ending||catching)return;
+    if(!window.confirm('隕石を落として、この世界を終わらせますか？\n最後の状態を退避保存したあと、新しい世界の初期設定に戻ります。'))return;
+    ending=true;endingElapsed=0;
+    meteorButton.hidden=true;clock.hidden=true;census.hidden=true;event.textContent='';
+    scene.startMeteor();
+  });
   function frame(now:number){
     requestAnimationFrame(frame);
     const dt=Math.min(.3,(now-(last||now))/1000);last=now;
+    if(ending){
+      if(document.hidden)return;
+      if(endingElapsed<fallSeconds+impactSeconds){
+        endingElapsed+=dt;
+        scene.draw(now,daylight,Math.min(1,endingElapsed/fallSeconds),Math.max(0,(endingElapsed-fallSeconds)/impactSeconds));
+        if(endingElapsed>=fallSeconds+impactSeconds&&snapshot)void finishWorld(snapshot);
+      }
+      return;
+    }
     if(now-activity>800){activity=now;updateTime(Date.now());if(!catching)announce();}
     if(document.hidden)return;
+    meteorButton.disabled=Boolean(catching);
     if(catching&&sim&&snapshot){
       // 早送り：1フレームあたり約25ミリ秒ぶん計算し、残りの時間で描画する。
       const until=performance.now()+25;
@@ -186,7 +219,7 @@ async function start(){
   setInterval(()=>{if(!document.hidden)void persist();},15000);
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){hiddenAt=Date.now();void persist();}
-    else{last=0;void keepAwake();if(hiddenAt&&!catching)startCatchUp(Date.now()-hiddenAt);hiddenAt=0;}
+    else{last=0;void keepAwake();if(hiddenAt&&!catching&&!ending)startCatchUp(Date.now()-hiddenAt);hiddenAt=0;}
   });
   window.addEventListener('pagehide',()=>void persist());
 }

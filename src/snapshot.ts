@@ -48,7 +48,7 @@ export function valid(v: unknown): v is Snapshot {
 }
 
 /** 読み込めるか（版1〜版3は移行してから使う）。 */
-export function readable(v: unknown) {
+export function readable(v: unknown): v is Pick<Snapshot, 'seed' | 'born' | 'saved'> {
   const version = (v as { version?: number } | undefined)?.version;
   return valid(v) || (validLife(v) && (version === 2 || version === 3)) || (validBase(v) && version === 1);
 }

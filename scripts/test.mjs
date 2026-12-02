@@ -167,10 +167,16 @@ try {
   assert.equal(migrate(v3).settings.day,24,'Version 3 worlds keep their chosen day length');
   assert.ok(valid(migrate(v3)));
   // ---- 段階1：季節・天候・植物の生活環 ----
-  const {environment,yearLength,weatherSpan,seasonalTemperature}=await server.ssrLoadModule('/src/environment.ts');
+  const {environment,yearLength,weatherSpan,seasonalTemperature,worldAge}=await server.ssrLoadModule('/src/environment.ts');
   const {PLANT_LIFE}=await server.ssrLoadModule('/src/ecosystem.ts');
   const forest={...preset(0,51),day:1};
   assert.deepEqual(environment(51,forest,12345),environment(51,forest,12345),'Weather must be reproducible');
+  const shortDay={...forest,day:1};
+  assert.deepEqual(worldAge(shortDay,0),{days:0,hours:0,minutes:0});
+  assert.deepEqual(worldAge(shortDay,1800),{days:0,hours:12,minutes:0});
+  assert.deepEqual(worldAge(shortDay,3599),{days:0,hours:23,minutes:59});
+  assert.deepEqual(worldAge(shortDay,3600),{days:1,hours:0,minutes:0});
+  assert.deepEqual(worldAge({...forest,day:24},90000),{days:1,hours:1,minutes:0});
   const year=yearLength(forest);
   assert.equal(year,16*3600);
   const summer=seasonalTemperature(forest,year*.375), winter=seasonalTemperature(forest,year*.875);

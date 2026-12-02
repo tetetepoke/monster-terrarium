@@ -23,10 +23,18 @@ export type Environment = {
 
 export const weatherNames: Record<Weather, string> = { clear: '晴れ', cloudy: 'くもり', rain: '雨', storm: '雷雨', snow: '雪', fog: '霧' };
 
+const daySeconds = (s: Settings) => s.day * 3600;
+
+/** 経過したシミュレーション時間を、世界内の日・時・分に換算する。 */
+export function worldAge(s: Settings, elapsed: number) {
+  const minutes = Math.floor(Math.max(0, elapsed) / daySeconds(s) * 1440);
+  return { days: Math.floor(minutes / 1440), hours: Math.floor(minutes / 60) % 24, minutes: minutes % 60 };
+}
+
 /** 1年の長さ（シミュレーション秒）。昼夜の長さの16倍。昼夜1時間なら16時間で四季が一巡する。 */
-export const yearLength = (s: Settings) => s.day * 3600 * 16;
+export const yearLength = (s: Settings) => daySeconds(s) * 16;
 /** 1つの天候が続く長さ（シミュレーション秒）。 */
-export const weatherSpan = (s: Settings) => Math.max(180, s.day * 3600 / 12);
+export const weatherSpan = (s: Settings) => Math.max(180, daySeconds(s) / 12);
 
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 

@@ -21,7 +21,12 @@ export type Tree = Point & {
   dead?: number;
   /** 火事や噴火で焼けた。 */
   burnt?: boolean;
+  /** 実っている木の実の数（0〜4、小数は育ちかけ）。 */
+  fruit?: number;
 };
+/** 実のなる木：広葉樹（海洋・氷雪の世界と針葉樹には実らない）。描画の針葉樹の判定と同じ。 */
+export const fruitTree = (t: Pick<Tree, 'tint'>, biome: number) => biome !== 1 && biome !== 3 && t.tint >= .53;
+export const MAX_FRUIT = 4;
 export type DisasterKind = 'flood' | 'eruption' | 'wildfire';
 export type Disaster = { kind: DisasterKind; x: number; z: number; radius: number; started: number; until: number };
 

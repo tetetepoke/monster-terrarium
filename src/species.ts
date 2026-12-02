@@ -23,6 +23,8 @@ export type Species = {
   weapons?: number;
   /** 火で肉を焼いて食べるようになった時刻（段階10）。 */
   cooking?: number;
+  /** 島の外からやってきた時刻（祖先のいない新しい種族、段階11）。 */
+  arrived?: number;
   /** 病気が流行中か。 */
   epidemic?: boolean;
 };

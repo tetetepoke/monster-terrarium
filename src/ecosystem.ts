@@ -2,7 +2,7 @@ import { random, type Point, type Terrain, type Settings } from './world';
 import { averageGenes, geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
 import { SPECIATION, speciesKey, speciesName, twoGroups, type Species } from './species';
-import { makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
+import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, type Grid } from './path';
 import { applyForm, archetype, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
 import { MAX_FRONTIER, terrain } from './world';
@@ -63,7 +63,12 @@ export type Creature = Point & {
 /** 飛べるか：十分な翼があり、体が小さめ。 */
 export const canFly=(g:Genome)=>(g.wings??0)>.5&&g.size<.85;
 /** 木に登れるか：腕がある、または力が強く体が小さい。ヒレのある体は登れない。 */
-export const canClimb=(g:Genome)=>!g.fins&&(g.arms||(g.strength>.55&&g.size<.75));
+export const canClimb=(g:Genome)=>{
+  // 図鑑の型を持つ個体は、サルと類人猿（猿のなかま）だけが木に登る。
+  const form=archetype(g.form);
+  if(form)return (form.primate??0)>=1&&(form.primate??0)<=2;
+  return !g.fins&&(g.arms||(g.strength>.55&&g.size<.75));
+};
 /** 卵。甲羅や鱗の発達した系統が産む。巣で温められて孵る。 */
 export type Egg = Point & {id:number; genes:Genome; parents:number[]; generation:number; species:number; laid:number; hatch:number; warmth:number; nocturnal:boolean};
 export const MAX_EGGS=24;
@@ -474,6 +479,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const nest=nestFor(a), base:Point=nest??a;
         let spot:Point={x:base.x,z:base.z};
         for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if(waterOnly(genes)?land.swimmable(x,z):land.walkable(x,z,.1)){spot={x,z};break;}}
+        // 水の中だけで暮らす子（親が水辺の生き物で、型が魚へ変わった場合など）の卵は、水の中でしか育たない。
+        if(waterOnly(genes)&&!land.swimmable(spot.x,spot.z))continue;
         const generation=Math.max(a.generation,b.generation)+1;
         const egg:Egg={...spot,id:state.nextId++,genes,parents:[a.id,b.id],generation,species:a.species,laid:state.elapsed,
           hatch:state.elapsed+INCUBATION*(.8+rng()*.4)/aging,warmth:1,nocturnal:rng()<.5?a.nocturnal:b.nocturnal};
@@ -607,7 +614,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const first=place((x,z)=>Math.hypot(x,z)>land.half*.55&&fits(x,z));
     if(!fits(first.x,first.z))return;
     const id=nextSpeciesId(archive);
-    addSpecies({id,key:speciesKey(pair[0]),name:speciesName(id,seed),born:state.elapsed,ancestor:null,peak:2},pair[0]);
+    addSpecies({id,key:speciesKey(pair[0]),name:speciesName(id,seed),born:state.elapsed,ancestor:null,peak:2,arrived:state.elapsed},pair[0]);
     pair.forEach((genes,k)=>{
       const at={x:first.x+(k?.9:0),z:first.z+(k?.4:0)}, spot=fits(at.x,at.z)?at:first;
       state.creatures.push({...spot,id:state.nextId++,genes,hunger:.3,thirst:.3,fatigue:.2,age:lifeOf(genes)*.25,health:1,stress:0,alert:0,loneliness:0,
@@ -751,6 +758,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const c of state.creatures)counts.set(c.species,(counts.get(c.species)??0)+1);
     plants(dt,env.growth,env.temperature,env.rain);
     nature.tick(dt,env);
+    // 木の実：育ちきった広葉樹に、草木の育つ季節ほど早く実る（1つ約8分）。
+    for(const t of state.trees??[])if(t.dead===undefined&&t.growth>.8&&fruitTree(t,settings.biome)&&(t.fruit??0)<MAX_FRUIT)
+      t.fruit=Math.min(MAX_FRUIT,(t.fruit??0)+dt/480*Math.max(.15,env.growth));
     incubate(dt,env.temperature,born);
     disease(dt);
     speciate(dt);
@@ -844,10 +854,18 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const danger=threat??nature.hazard(c)??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
         // 群れ：社交的な個体は、同じ種族の仲間の近くを歩き回る。
         const kin=state.creatures.filter(p=>p!==c&&p.species===c.species&&distance(c,p)<11);
-        let drift=place();
-        if(g.social>.45&&kin.length>=2){
+        // 散策先は、いくつかの候補のうち混み合っていない場所を選ぶ（みんなが一か所に集まり続けないように）。
+        const crowdAt=(p:Point,r=3.5)=>state.creatures.reduce((n,o)=>o!==c&&Math.hypot(o.x-p.x,o.z-p.z)<r?n+1:n,0);
+        let drift=place(), driftCrowd=crowdAt(drift);
+        for(let i=0;i<3;i++){const p=place(), n=crowdAt(p);if(n<driftCrowd){drift=p;driftCrowd=n;}}
+        // 群れで暮らす種族は仲間の近くを歩くが、仲間がすでに大勢いるところへは寄らない。
+        // 道具を使う種族（人間への系統など）は、住居のまわりに集まって暮らす。
+        if(g.social>.45&&kin.length>=2&&usesTools(c)){
           const cx=kin.reduce((s,p)=>s+p.x,0)/kin.length, cz=kin.reduce((s,p)=>s+p.z,0)/kin.length;
           for(let i=0;i<8;i++){const x=cx+(rng()*2-1)*2.5, z=cz+(rng()*2-1)*2.5;if(passable(g,x,z)){drift={x,z};break;}}
+        }else if(g.social>.45&&kin.length>=2&&kin.length<6){
+          const cx=kin.reduce((s,p)=>s+p.x,0)/kin.length, cz=kin.reduce((s,p)=>s+p.z,0)/kin.length;
+          for(let i=0;i<8;i++){const x=cx+(rng()*2-1)*4, z=cz+(rng()*2-1)*4;if(passable(g,x,z)&&crowdAt({x,z})<5){drift={x,z};break;}}
         }
         // A resident ordinarily explores near its resting site. Occasional long trips
         // remain possible, and hunger, thirst and courtship can take it elsewhere.
@@ -875,7 +893,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 知能の高い個体は、遠くの食べ物でも迷わず目指す。
         if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(foodCost(meal),16)*.024*(1.25-g.intelligence*.5)),target:meal});
         if(pond)options.push({action:'drink',score:c.thirst*1.52-distance(c,pond)*.013,target:pond});
-        if(close)options.push({action:'play',score:.26+g.social*.29+c.loneliness*.26-c.fatigue*.33-c.hunger*.25+(adult?0:.12),target:close,peer:close.id});
+        // 遊び：同じ種族の仲間と。さびしいときや子どものうちに多く、すでに混み合っている相手のところへは行かない。
+        if(close&&close.species===c.species&&(c.loneliness>.15||!adult)){
+          const around=state.creatures.reduce((n,o)=>o!==c&&o!==close&&distance(o,close)<3.5?n+1:n,0);
+          if(around<5)options.push({action:'play',score:.1+g.social*.2+c.loneliness*.38-c.fatigue*.33-c.hunger*.25+(adult?0:.12)-around*.04,target:close,peer:close.id});
+        }
         // 卵：肉食・雑食の成体は、ほかの種族の守られていない卵を食べることがある。
         const clutch=adult&&g.diet!=='plant'&&c.hunger>.35?nearest(c,state.eggs!.filter(e=>e.species!==c.species&&distance(c,e)<10&&
           !state.creatures.some(p=>p.species===e.species&&isAdult(p)&&distance(p,e)<2))):undefined;
@@ -930,6 +952,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         if(mate)options.push({action:'court',score:c.fertility*1.15+g.social*.12-distance(c,mate)*.02-c.hunger*.3,target:mate,peer:mate.id});
         // 木登り：登れる個体は、危険が迫ると近くの木に逃げ、眠るときも木の上を選ぶことがある。
         const roost=canClimb(g)&&c.perch===undefined&&!c.flying?nearest(c,standingTrees().filter(t=>distance(c,t)<6&&reachable(t))):undefined;
+        // 猿のなかまは、お腹がすくと実のなった木に登って木の実を食べる。
+        const orchard=canClimb(g)&&g.diet!=='meat'&&c.perch===undefined&&!c.flying&&c.hunger>.28?
+          nearest(c,standingTrees().filter(t=>(t.fruit??0)>=1&&distance(c,t)<14&&reachable(t))):undefined;
+        if(orchard)options.push({action:'climb',score:c.hunger*1.6+.08-distance(c,orchard)*.012,target:orchard});
         if(roost&&danger&&distance(c,danger)<7)options.push({action:'climb',score:1.15+c.stress,target:roost});
         else if(roost&&c.fatigue>.45)options.push({action:'climb',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+.04,target:roost});
         if(danger&&distance(c,danger)<7){
@@ -982,9 +1008,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         else{
           perched=true;c.x=tree.x;c.z=tree.z;c.target={x:c.x,z:c.z};c.flying=false;
           const hunted=state.creatures.some(p=>p.genes.diet!=='plant'&&p.action==='hunt'&&distance(p,c)<8);
-          if(c.fatigue>.15){c.action='sleep';c.fatigue=limit(c.fatigue-dt*.14);}else c.action='climb';
+          // 木の実があれば食べる（1つでお腹が0.35ほど満ちる）。
+          const picking=g.diet!=='meat'&&(tree.fruit??0)>=.3&&c.hunger>.06;
+          if(picking){
+            c.action='eat';const bite=Math.min(dt*.12,c.hunger);c.hunger=limit(c.hunger-bite);tree.fruit=Math.max(0,(tree.fruit??0)-bite/.35);
+          }else if(c.fatigue>.15){c.action='sleep';c.fatigue=limit(c.fatigue-dt*.14);}else c.action='climb';
           c.stress=limit(c.stress-dt*.1);
-          if(!hunted&&(c.fatigue<.12||c.hunger>.6||c.thirst>.6)&&descend(c,tree))perched=false;
+          if(!hunted&&!picking&&(c.fatigue<.12||c.hunger>.6||c.thirst>.6)&&descend(c,tree))perched=false;
         }
       }
       const gap=distance(c,c.target);

@@ -3,7 +3,7 @@ import { biomes, fields, preset } from './world';
 import { environment, weatherNames, worldAge } from './environment';
 import { describe } from './species';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
-import { ecosystem } from './ecosystem';
+import { customNames, ecosystem } from './ecosystem';
 import { makeScene } from './scene';
 import { load, retire, save, type Snapshot } from './save';
 
@@ -38,8 +38,15 @@ function announce(){
   const born=species.find(s=>alive.has(s.id)&&!heard!.species.has(s.id));
   const lost=species.find(s=>heard!.species.has(s.id)&&!alive.has(s.id));
   // 文明の出来事（道具・最初の住居・集落）。記録の時刻で新しいものだけを拾う。
-  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
+  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||e.type==='trade'||e.type==='friendship'||e.type==='raid'||e.type==='custom'||e.type==='festival'||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
   const nameOf=(id?:number)=>species.find(s=>s.id===id)?.name??'ある種族';
+  // 集落の呼び名：種族名＋その種族の何番目の集落か（例「アムゴの第2集落」）。
+  const townOf=(id?:number)=>{
+    const town=snapshot!.state.settlements?.find(t=>t.id===id);
+    if(!town)return 'ある集落';
+    const order=(snapshot!.state.settlements??[]).filter(t=>t.species===town.species&&t.id<=town.id).length;
+    return `${nameOf(town.species)}の第${order}集落`;
+  };
   let message='', told:'born'|'lost'|'civic'|'other'='other';
   if(now.empty&&!heard.empty)message='この世界から生命の姿が消えました';
   else if(civic){
@@ -49,7 +56,13 @@ function announce(){
       civic.type==='disaster'?(civic.disaster==='flood'?'洪水が起きました':civic.disaster==='eruption'?'火山が噴火しました':'山火事が起きました'):
       civic.type==='tools'?`種族「${nameOf(civic.species)}」が道具を使い始めました`:
       civic.type==='dwelling'?`種族「${nameOf(civic.species)}」が住居を建てました`:
-      civic.type==='settlement'?`種族「${nameOf(civic.species)}」の集落が生まれました`:`「${nameOf(civic.species)}」の集落が無人になりました`;
+      civic.type==='settlement'?`種族「${nameOf(civic.species)}」の集落が生まれました`:
+      civic.type==='trade'?`「${townOf(civic.id)}」と「${townOf(civic.other)}」のあいだで交流が始まりました`:
+      civic.type==='friendship'?`「${townOf(civic.id)}」と「${townOf(civic.other)}」が親しくなりました`:
+      civic.type==='raid'?`「${townOf(civic.id)}」の者が「${townOf(civic.other)}」の蓄えを奪いました`:
+      civic.type==='custom'?`「${townOf(civic.other)}」の${customNames[civic.custom!]}が「${townOf(civic.id)}」に伝わりました`:
+      civic.type==='festival'?`「${townOf(civic.id)}」で${customNames[civic.custom??'dance']}の祭りが始まりました`:
+      `「${nameOf(civic.species)}」の集落が無人になりました`;
   }
   else if(born){
     told='born';

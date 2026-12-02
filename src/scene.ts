@@ -38,6 +38,7 @@ export function makeScene(host:HTMLElement) {
   let drawTrees:((list:(Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean})[])=>void)|undefined, lake:T.Mesh|undefined, flood=0;
   let blaze:T.InstancedMesh|undefined, eggMesh:T.InstancedMesh|undefined;
   let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
+  let poles:T.InstancedMesh|undefined, flags:T.InstancedMesh|undefined, stones:T.InstancedMesh|undefined;
   const fireMaterial=new T.MeshBasicMaterial({color:0xffa24a});
   let nextFocus=0;
   const shadowMatrix=new T.Object3D();
@@ -95,7 +96,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
+    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   function build(worldSeed:number,settings:Settings){
@@ -259,7 +260,11 @@ export function makeScene(host:HTMLElement) {
     walls=new T.InstancedMesh(new T.CylinderGeometry(1,1.08,1,9),new T.MeshStandardMaterial({color:0x9c7d58,roughness:1,flatShading:true}),MAX_NESTS);
     roofs=new T.InstancedMesh(new T.ConeGeometry(1,1,9),new T.MeshStandardMaterial({color:0x8a6a3e,roughness:1,flatShading:true}),MAX_NESTS);
     fires=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,MAX_SETTLEMENTS);
-    for(const m of [walls,roofs,fires]){m.count=0;m.frustumCulled=false;island.add(m);}
+    // 集落の文化（段階9）：飾りの色の旗、風習が「旗」なら旗を増やし、「石の輪」なら火を石で囲む。
+    poles=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,5),new T.MeshStandardMaterial({color:0x6b5032,roughness:1}),MAX_SETTLEMENTS*4);
+    flags=new T.InstancedMesh(new T.PlaneGeometry(1,1),new T.MeshStandardMaterial({roughness:.8,side:T.DoubleSide}),MAX_SETTLEMENTS*4);
+    stones=new T.InstancedMesh(new T.DodecahedronGeometry(1,0),new T.MeshStandardMaterial({color:0x8d8a80,roughness:1,flatShading:true}),MAX_SETTLEMENTS*8);
+    for(const m of [walls,roofs,fires,poles,flags,stones]){m.count=0;m.frustumCulled=false;island.add(m);}
     // 災害の炎（噴火口・山火事）。
     blaze=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,24);blaze.count=0;blaze.frustumCulled=false;island.add(blaze);
     // 卵：親の毛色を淡くした楕円。
@@ -429,6 +434,29 @@ export function makeScene(host:HTMLElement) {
           flame.position.set(t.x,land.height(t.x,t.z)+.18*flicker,t.z);flame.scale.set(.13,.36*flicker,.13);flame.updateMatrix();fires!.setMatrixAt(i,flame.matrix);
         });
         fires.count=towns.length;fires.instanceMatrix.needsUpdate=true;
+        if(poles&&flags&&stones){
+          let p=0, k=0;
+          const color=new T.Color();
+          for(const t of towns){
+            color.setHSL(t.motif??0,.62,.52);
+            const count=t.custom==='banners'?4:1;
+            for(let j=0;j<count;j++){
+              const a=j/count*Math.PI*2+.6+t.id, r=count>1?2.1:1.1, x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r, y=land.height(x,z);
+              flame.rotation.set(0,0,0);flame.position.set(x,y+.6,z);flame.scale.set(.03,1.2,.03);flame.updateMatrix();poles.setMatrixAt(p,flame.matrix);
+              // 旗は風に揺れる。
+              flame.position.set(x+.2,y+1.02,z);flame.rotation.set(0,Math.sin(now*.002+j+t.id)*.4,0);flame.scale.set(.4,.26,1);flame.updateMatrix();
+              flags.setMatrixAt(p,flame.matrix);flags.setColorAt(p,color);p++;
+            }
+            if(t.custom==='stones')for(let j=0;j<8;j++){
+              const a=j/8*Math.PI*2, x=t.x+Math.cos(a)*.75, z=t.z+Math.sin(a)*.75;
+              flame.rotation.set(j,j*2,0);flame.position.set(x,land.height(x,z)+.04,z);flame.scale.setScalar(.1);flame.updateMatrix();stones.setMatrixAt(k++,flame.matrix);
+            }
+          }
+          flame.rotation.set(0,0,0);
+          poles.count=flags.count=p;stones.count=k;
+          poles.instanceMatrix.needsUpdate=flags.instanceMatrix.needsUpdate=stones.instanceMatrix.needsUpdate=true;
+          if(flags.instanceColor)flags.instanceColor.needsUpdate=true;
+        }
         fireMaterial.color.setRGB(1,.55+.1*Math.sin(now*.02),.25);
       }
     }

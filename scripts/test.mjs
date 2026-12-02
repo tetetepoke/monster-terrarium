@@ -439,6 +439,43 @@ try {
     for(let i=0;i<400;i++)again.step(.075,.5);
     assert.ok(again.state.creatures.length>0);
   }
+  // ---- 段階9：集落どうしの交流と文化 ----
+  {
+    const {tie,CUSTOMS}=await server.ssrLoadModule('/src/ecosystem.ts');
+    const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
+    const seed=9900, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    // 2つの種族の集落を離れた場所に置く。片方（雑食・攻撃的）は蓄えがない。
+    const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
+    const A=spots.reduce((b,p)=>p.x+p.z<b.x+b.z?p:b), B=spots.filter(p=>Math.hypot(p.x-A.x,p.z-A.z)>12&&Math.hypot(p.x-A.x,p.z-A.z)<20).sort((a,b)=>b.x+b.z-(a.x+a.z))[0];
+    st.creatures.forEach((c,i)=>{
+      const side=i%2;Object.assign(c.genes,{legs:2,arms:true,intelligence:.85,social:.8,curiosity:.8,diet:side?'mixed':'plant',aggression:side?.9:.2,fins:false,wings:0});c.species=side;
+      const home=side?B:A, p=spots.filter(q=>Math.hypot(q.x-home.x,q.z-home.z)<5&&Math.hypot(q.x-home.x,q.z-home.z)>1.2)[i%7*3]??home;
+      c.x=p.x+.3;c.z=p.z+.3;c.hunger=.1;c.thirst=.1;c.fatigue=.1;
+    });
+    st.species=[0,1].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,tools:0}));
+    st.nests=[];let nid=0;
+    for(const [t,sp] of [[A,0],[B,1]])for(let j=0;j<3;j++)st.nests.push({id:nid++,species:sp,x:t.x+Math.cos(j*2.1)*2.5,z:t.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:2});
+    st.nextNest=nid;
+    st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.9,motif:.1,custom:'dance',festival:150},{id:1,species:1,x:B.x,z:B.z,founded:0,store:0,motif:.6,custom:'stones'});
+    let celebrated=0, minTie=0, maxTie=0;
+    for(let i=0;i<24000;i++){
+      sim.step(.075,.2);
+      for(const c of st.creatures){if(c.action==='celebrate')celebrated++;assert.ok(c.visit===undefined||st.settlements.some(t=>t.id===c.visit));}
+      const [a,b]=st.settlements, v=tie(a,b);minTie=Math.min(minTie,v);maxTie=Math.max(maxTie,v);
+      assert.equal(v,tie(b,a),'Relations are symmetric');
+      for(const t of st.settlements)assert.ok((t.store??0)>=0&&(t.store??0)<=1&&CUSTOMS.includes(t.custom));
+    }
+    const [a,b]=st.settlements;
+    assert.ok(celebrated>0,'Residents join their festival');
+    assert.ok(minTie<0,'A raid sours relations');
+    assert.ok(maxTie>0&&(a.trades??0)>0,'Gifts bring settlements together');
+    assert.ok(a.custom!=='dance'||b.custom!=='stones','A custom spreads between settlements');
+    // 保存して読み込んでも、関係と文化は続く。
+    const copy=JSON.parse(JSON.stringify(st)), again=ecosystem(seed,land,settings,copy);
+    for(let i=0;i<400;i++)again.step(.075,.2);
+    assert.equal(again.state.settlements[0].custom,a.custom);
+  }
+  console.log('Stage 9 passed: settlement stores, gifts and trade, raids, friendship, spreading customs, festivals.');
   console.log('Stage 8 passed: path finding around obstacles, flight, tree climbing, winged species.');
   console.log('Stage 7 passed: genetic speciation, eggs laid, incubated and hatched, chilled eggs, disease spread and recovery.');
   console.log('Stage 6 passed: trees grow, die and fall, obstacles follow standing trees, disasters, wildfire and flood effects.');

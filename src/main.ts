@@ -1,6 +1,6 @@
 import './style.css';
 import { biomes, fields, preset } from './world';
-import { environment, weatherNames } from './environment';
+import { environment, weatherNames, worldAge } from './environment';
 import { describe } from './species';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { ecosystem } from './ecosystem';
@@ -94,7 +94,8 @@ function updateTime(now:number){
   get('time').textContent=times.format(date);
   const env=environment(snapshot.seed,snapshot.settings,snapshot.state.elapsed);
   get('date').textContent=`${dates.format(date)}　${env.season}・${weatherNames[env.weather]} ${Math.round(env.temperature)}℃`;
-  get('age').textContent=`誕生から ${Math.max(0,Math.floor((now-snapshot.born)/86400000))} 日`;
+  const age=worldAge(snapshot.settings,snapshot.state.elapsed);
+  get('age').textContent=`世界の経過 ${age.days}日${age.hours}時間${age.minutes}分`;
   clock.style.setProperty('--shift',`${Math.floor(now/60000)%5*2}px`);
   clock.style.opacity=String(.67+daylight*.28);
   census.style.opacity=String(.6+daylight*.3);

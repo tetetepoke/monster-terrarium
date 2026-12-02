@@ -1,5 +1,6 @@
 // 木の生活環と自然災害（洪水・噴火・山火事）。生態系（ecosystem.ts）から1秒ごとに呼ばれる。
 // 木は地形の障害物でもあるため、立っている木が変わるたびに land.obstacles を作り直す。
+import { bodyRadius } from './animal-shape';
 import type { Feature, Point, Settings, Terrain } from './world';
 import type { Environment } from './environment';
 import type { Creature, Food, LifeEvent, Nest, State } from './ecosystem';
@@ -125,7 +126,7 @@ export function makeNature(land: Terrain, settings: Settings, state: State, rng:
       if (t.growth < 1) {
         const next = Math.min(1, t.growth + d / TREE_GROW * (.3 + env.growth * .7));
         if (t.growth < TREE_SOLID && next >= TREE_SOLID) {
-          const blocked = state.creatures.some(c => distance(c, t) < TREE_RADIUS + c.genes.size * .43 + .15) ||
+          const blocked = state.creatures.some(c => distance(c, t) < TREE_RADIUS + bodyRadius(c.genes) + .15) ||
             state.nests.some(n => distance(n, t) < 1);
           if (blocked) continue;
           state.food = state.food.filter(f => f.water || distance(f, t) > TREE_RADIUS + .4);

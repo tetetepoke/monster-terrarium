@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { animalMotif, creatureView } from './creatures';
+import { creatureView } from './creatures';
+import { animalMotif } from './animal-shape';
 import { lifeOf, type Genome, type State } from './ecosystem';
 import { worldAge } from './environment';
 import { describe } from './species';
@@ -49,7 +50,10 @@ export function speciesGuide(dialog:HTMLDialogElement, opener:HTMLButtonElement)
         view.root.rotation.y=.68;
         scene.add(view.root);
         scene.updateMatrixWorld(true);
-        const center=new T.Box3().setFromObject(view.root).getCenter(new T.Vector3());
+        const bounds=new T.Box3().setFromObject(view.root);
+        const center=bounds.getCenter(new T.Vector3());
+        camera.zoom=Math.min(2.3,1.9/Math.max(...bounds.getSize(new T.Vector3()).toArray()));
+        camera.updateProjectionMatrix();
         camera.position.copy(center).add(new T.Vector3(2,1.5,4));
         camera.lookAt(center);
         renderer.render(scene,camera);

@@ -1,3 +1,4 @@
+import { bodySize } from './animal-shape';
 import type { Creature, Food, Nest } from './ecosystem';
 
 export const NEST_HUNGER_SECONDS=55;
@@ -9,7 +10,7 @@ export function foodRegrowth(food:Food, growth:number){
 }
 
 export function contestDamage(attacker:Creature, rival:Creature){
-  const power=(c:Creature)=>.35+c.genes.strength*.48+c.genes.size*.17;
+  const power=(c:Creature)=>.35+c.genes.strength*.48+bodySize(c.genes)*.17;
   return .11*power(attacker)/power(rival);
 }
 

@@ -3,6 +3,16 @@ import { createServer } from 'vite';
 const server=await createServer({server:{middlewareMode:true,ws:false},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
 try {
   const {terrain,preset,biomes}=await server.ssrLoadModule('/src/world.ts');
+  const {islandFogDensity,overviewWeight}=await server.ssrLoadModule('/src/weather-visibility.ts');
+  const worstWeather={fog:1,rain:1,snow:1};
+  assert.ok(islandFogDensity(9,8,worstWeather)>islandFogDensity(90,25,worstWeather));
+  for(const radius of [12,28,36])for(const distance of [radius,3*radius,6*radius]){
+    const density=islandFogDensity(distance,radius,worstWeather);
+    assert.ok(Math.exp(-((density*(distance+radius*1.25))**2))>=1/3-1e-12);
+  }
+  assert.equal(islandFogDensity(8,12),.010);
+  assert.equal(overviewWeight(7,17),0);
+  assert.equal(overviewWeight(80,17),1);
   const {ecosystem}=await server.ssrLoadModule('/src/ecosystem.ts');
   const {bodySize,bodyRadius,foodDemand}=await server.ssrLoadModule('/src/animal-shape.ts');
   const lion={diet:'meat',legs:4,fins:false,size:1};

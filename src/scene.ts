@@ -7,6 +7,7 @@ import { creatureView, setNightGlow } from './creatures';
 import { makeRig } from './camera-rig';
 
 import { markInfluence, type TerrainMark } from './weathering';
+import { islandFogDensity, overviewWeight } from './weather-visibility';
 import { SNAG_TIME } from './nature';
 
 export function makeScene(host:HTMLElement) {
@@ -417,22 +418,25 @@ export function makeScene(host:HTMLElement) {
     }
     // 季節と天候。世界を観察中だけ反映し、創造前のプレビューは晴れの見た目にする。
     const env:Environment|undefined=state&&config&&seed!==undefined?environment(seed,config,state.elapsed):undefined;
+    const distanceFromIsland=camera.position.length();
+    const overview=overviewWeight(distanceFromIsland,r);
     const cloud=env?Math.min(1,(env.weather==='cloudy'?env.intensity*.55:0)+env.rain*.8+env.snow*.45+env.fog*.5+env.storm*.3):0;
     if(env&&env.storm>.3&&Math.random()<dt*.22*env.storm)flash=1;
     flash*=Math.exp(-dt*8);
-    const lit=light*(1-cloud*.38);
+    const shadeCloud=cloud*(1-overview*.30);
+    const lit=light*(1-shadeCloud*.38);
     const disaster=state?.disaster??null;
     const heat=disaster&&disaster.kind!=='flood'?Math.min(1,(state!.elapsed-disaster.started)/30,(disaster.until-state!.elapsed)/30):0;
     sky.copy(night).lerp(dusk,Math.min(lit*2.8,1)).lerp(noon,lit).lerp(storm,cloud*.45).lerp(lightning,flash*.6)
       .lerp(ember,heat*(disaster?.kind==='eruption'?.55:.22));
     const fog=scene.fog as T.FogExp2;
-    fog.color.copy(sky);fog.density=.010+(env?env.fog*.045+env.rain*.01+env.snow*.014:0);
+    fog.color.copy(sky);fog.density=islandFogDensity(distanceFromIsland,r,env);
     // 夜の深さ（0〜1）。月明かりは雲で弱まる。
     const dark=Math.max(0,1-light*1.6);
-    moon.intensity=dark*1.25*(1-cloud*.5);
+    moon.intensity=dark*1.25*(1-shadeCloud*.5);
     hemisphere.color.set(0xfff6cf).lerp(moonSky,dark*.7);
     hemisphere.groundColor.set(0x536b5e).lerp(moonGround,dark*.6);
-    hemisphere.intensity=.61+dark*.42+lit*1.45+flash*2.2+(meteor?Math.sin(impact*Math.PI)*1.45:0);sun.intensity=(.21+lit*1.88)*(1-cloud*.55);
+    hemisphere.intensity=.61+dark*.42+lit*1.45+flash*2.2+(meteor?Math.sin(impact*Math.PI)*1.45:0);sun.intensity=(.21+lit*1.88)*(1-shadeCloud*.55);
     setNightGlow(dark*(1-cloud*.4));
     sun.color.setRGB(1,.65+lit*.28,.45+lit*.45);
     if(water){water.uniforms.time.value=now*.001;water.uniforms.light.value=lit;}

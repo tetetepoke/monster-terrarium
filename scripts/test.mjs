@@ -92,7 +92,7 @@ try {
   // ---- Phase 3: 遺伝・突然変異・繁殖・世代交代・個体数の上限・旧セーブの移行 ----
   const {random}=await server.ssrLoadModule('/src/world.ts');
   const {inherit,mutationChance,numericGenes,geneticDistance}=await server.ssrLoadModule('/src/genetics.ts');
-  const {MAX_POPULATION,lifeOf,capacity}=await server.ssrLoadModule('/src/ecosystem.ts');
+  const {populationLimit,lifeOf,capacity}=await server.ssrLoadModule('/src/ecosystem.ts');
   const {migrate,valid,readable}=await server.ssrLoadModule('/src/snapshot.ts');
   const founders=ecosystem(77,terrain(77,preset(0,77)),preset(0,77)).state.creatures;
   const [mother,father]=founders.filter(c=>c.genes.diet==='plant');
@@ -156,7 +156,7 @@ try {
     for(let i=0;i<20*800;i++){
       sim.step(.075,Math.cos(i/4000)*.5+.5);
       const n=sim.state.creatures.length; peak=Math.max(peak,n);
-      assert.ok(n<=MAX_POPULATION,'Population must stay under the hard limit');
+      assert.ok(n<=populationLimit(sim.state),'Population must stay under the current island limit');
       if(i%400===0)for(const c of sim.state.creatures){
         assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Newborns must stay on walkable ground (or water with fins)');
         assert.ok(c.health>=0&&c.health<=1&&c.age>=0);
@@ -337,7 +337,7 @@ try {
     assert.ok(towns.length>=1,'A settlement forms around clustered dwellings');
     for(const t of towns)assert.ok(st.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&Math.hypot(n.x-t.x,n.z-t.z)<9).length>=2);
     assert.ok(st.food.filter(f=>!f.water&&towns.some(t=>Math.hypot(f.x-t.x,f.z-t.z)<6.5)).length>0,'Plants grow around the settlement');
-    assert.ok(st.creatures.length<=40);
+    assert.ok(st.creatures.length<=populationLimit(st));
     // 住む者がいなくなった集落は無人になる。
     st.creatures=[];
     sim.step(.075,.5);
@@ -370,7 +370,7 @@ try {
       }
       assert.ok(Math.abs(resumed.state.elapsed-before-plan.steps*CATCHUP_DT)<1e-6);
       assert.ok(resumed.state.history.births>birthsBefore,'Life goes on while away');
-      assert.ok(resumed.state.creatures.length<=40);
+      assert.ok(resumed.state.creatures.length<=populationLimit(resumed.state));
     }
   }
   // ---- 段階6：木の成長と枯死・災害 ----
@@ -442,7 +442,7 @@ try {
         if(c.immune&&sickSeen.has(c.id))recovered++;
         assert.ok(c.genes.immunity>=0&&c.genes.immunity<=1);
       }
-      assert.ok(st.creatures.length+st.eggs.length<=40);
+      assert.ok(st.creatures.length+st.eggs.length<=populationLimit(st));
     }
     assert.ok(laid.size>0&&hatched>0,`eggs laid ${laid.size}, hatched ${hatched}`);
     assert.ok([...laid].every(id=>id<st.nextId),'Eggs reserve unique ids');

@@ -430,9 +430,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 卵で産む系統は、少し多めに産む（卵のうちに失われることがあるため）。
     const laying=oviparous(a.genes), clutch=laying?litter+(rng()<.35?1:0):litter;
     for(let n=0;n<clutch;n++){
+      if(state.creatures.length+born.length+eggs.length>=populationLimit(state))break;
       const {genes}=inherit(a.genes,b.genes,rng,chance);
       if(laying){
-        if(eggs.length>=MAX_EGGS||state.creatures.length+born.length+eggs.length>=populationLimit(state))break;
+        if(eggs.length>=MAX_EGGS)break;
         const nest=nestFor(a), base:Point=nest??a;
         let spot:Point={x:base.x,z:base.z};
         for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if(land.walkable(x,z,.1)){spot={x,z};break;}}

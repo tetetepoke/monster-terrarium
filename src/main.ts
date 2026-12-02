@@ -2,6 +2,7 @@ import './style.css';
 import { biomes, fields, preset } from './world';
 import { environment, weatherNames } from './environment';
 import { describe } from './species';
+import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { ecosystem } from './ecosystem';
 import { makeScene } from './scene';
 import { load, save, type Snapshot } from './save';
@@ -15,6 +16,14 @@ const randomSeed=crypto.getRandomValues(new Uint32Array(1))[0];
 let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<typeof ecosystem>|undefined;
 let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
+/** 閉じていた間の早送りの進み具合。 */
+let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
+function startCatchUp(gapMs:number){
+  const plan=catchUpPlan(gapMs);
+  if(!plan.steps||!sim||!snapshot)return;
+  const {births,deaths}=snapshot.state.history;
+  catching={left:plan.steps,total:plan.steps,seconds:plan.seconds,births,deaths};
+}
 let heard:{generation:number;births:number;empty:boolean;species:Set<number>}|undefined, quietUntil=0, lastCivic=-1;
 /** 生態系の出来事のうち、観察者に伝える価値があるものだけを穏やかに通知する。 */
 function announce(){
@@ -58,7 +67,8 @@ async function keepAwake(){
   try{wake=await navigator.wakeLock?.request('screen');}catch{/* The platform may disable wake locks. */}
 }
 async function persist(){
-  if(!snapshot||saving)return;
+  // 早送りの途中では保存しない（閉じても次回、元の時刻から早送りをやり直せるように）。
+  if(!snapshot||saving||catching)return;
   saving=true;
   snapshot.saved=Date.now();
   try{await save(snapshot);}catch{notice('保存できませんでした。次の自動保存で再試行します。');}
@@ -103,6 +113,7 @@ async function start(){
     const land=scene.build(snapshot.seed,snapshot.settings);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
+    startCatchUp(Date.now()-snapshot.saved);
     setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;
     updateTime(Date.now());void keepAwake();
   }
@@ -141,8 +152,22 @@ async function start(){
   function frame(now:number){
     requestAnimationFrame(frame);
     const dt=Math.min(.3,(now-(last||now))/1000);last=now;
-    if(now-activity>800){activity=now;updateTime(Date.now());announce();}
+    if(now-activity>800){activity=now;updateTime(Date.now());if(!catching)announce();}
     if(document.hidden)return;
+    if(catching&&sim&&snapshot){
+      // 早送り：1フレームあたり約25ミリ秒ぶん計算し、残りの時間で描画する。
+      const until=performance.now()+25;
+      while(catching.left>0&&performance.now()<until){sim.step(CATCHUP_DT,daylight);catching.left--;}
+      status.textContent=`留守のあいだの時間を進めています… ${Math.floor((1-catching.left/catching.total)*100)}%`;
+      if(catching.left<=0){
+        const {history}=snapshot.state, born=history.births-catching.births, ended=history.deaths-catching.deaths;
+        status.textContent='';
+        notice(born||ended?`留守のあいだ（${duration(catching.seconds)}）に ${born}体が生まれ、${ended}体が生涯を終えました`:`留守のあいだの${duration(catching.seconds)}が過ぎました`);
+        quietUntil=Date.now()+8000;catching=undefined;accumulator=0;void persist();
+      }
+      scene.draw(now,daylight);
+      return;
+    }
     accumulator+=dt;
     while(accumulator>=.075){
       sim?.step(.075,daylight);accumulator-=.075;
@@ -152,8 +177,8 @@ async function start(){
   requestAnimationFrame(frame);
   setInterval(()=>{if(!document.hidden)void persist();},15000);
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden)void persist();
-    else{last=0;void keepAwake();}
+    if(document.hidden){hiddenAt=Date.now();void persist();}
+    else{last=0;void keepAwake();if(hiddenAt&&!catching)startCatchUp(Date.now()-hiddenAt);hiddenAt=0;}
   });
   window.addEventListener('pagehide',()=>void persist());
 }

@@ -178,8 +178,9 @@ export const stageNames = ['', 'サル', '類人猿', '原人', '初期人類', 
  * 文明の段階で使える力（段階11）。図鑑の型を持たない個体（テストなどで体を直接決めた個体）はこれまでどおりすべて使える。
  * 道具：類人猿から。武器：原人から。火で焼く・住居・集落：初期人類から。種まき（農耕）：人類から。交易・祭り：文明人から。
  */
-export type Skill = 'tools' | 'weapons' | 'fire' | 'farming' | 'trade';
-const skillStage: Record<Skill, number> = { tools: 2, weapons: 3, fire: 4, farming: 5, trade: 6 };
+export type Skill = 'tools' | 'weapons' | 'fishing' | 'fire' | 'fence' | 'farming' | 'house' | 'trade';
+/** 釣り：原人から。柵：初期人類から。大きな家：人類から（段階12）。 */
+const skillStage: Record<Skill, number> = { tools: 2, weapons: 3, fishing: 3, fire: 4, fence: 4, farming: 5, house: 5, trade: 6 };
 export function canUse(genes: Pick<Genome, 'form'>, skill: Skill) {
   const form = archetype(genes.form);
   if (!form) return true;

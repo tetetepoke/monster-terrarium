@@ -87,3 +87,6 @@ export function speciesName(id: number, seed: number) {
   const take = (list: string[]) => { const v = list[n % list.length]; n = Math.floor(n / list.length) ^ (n >>> 7); return v; };
   return take(first) + take(middle) + take(last);
 }
+
+/** 個体の名前（群れのリーダーなど、段階12）。種族名と同じ音の組み合わせから、個体のIDで決める。 */
+export const personName = (id: number, seed: number) => speciesName(id * 31 + 7, (seed ^ 0x5bd1e995) >>> 0);

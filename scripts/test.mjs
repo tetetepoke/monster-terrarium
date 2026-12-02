@@ -390,10 +390,11 @@ try {
     assert.ok(st.species[0].tools!==undefined,'A clever two-legged species discovers tools');
     const homes=st.nests.filter(n=>(n.level??1)>=2);
     assert.ok(homes.length>=3,`dwellings ${homes.length}`);
+    // 集落は住人が減ると無人になることもあるため、1時間のうちに生まれたことと、残っている集落の状態を確かめる。
     const towns=(st.settlements??[]).filter(t=>t.abandoned===undefined);
-    assert.ok(towns.length>=1,'A settlement forms around clustered dwellings');
+    assert.ok((st.settlements??[]).length>=1,'A settlement forms around clustered dwellings');
     for(const t of towns)assert.ok(st.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&Math.hypot(n.x-t.x,n.z-t.z)<9).length>=2);
-    assert.ok(st.food.filter(f=>!f.water&&towns.some(t=>Math.hypot(f.x-t.x,f.z-t.z)<6.5)).length>0,'Plants grow around the settlement');
+    assert.ok(st.food.filter(f=>!f.water&&st.settlements.some(t=>Math.hypot(f.x-t.x,f.z-t.z)<6.5)).length>0,'Plants grow around the settlement');
     assert.ok(st.creatures.length<=populationLimit(st));
     // 住む者がいなくなった集落は無人になる。
     st.creatures=[];
@@ -833,6 +834,49 @@ try {
     assert.equal(perchedOthers,0,'Only monkeys climb');
     assert.ok(picked>0,'Monkeys climb trees and eat fruit');
   }
+  // ---- 段階12：群れのリーダーと指示（狩り・家作り・釣り・柵・大きな家） ----
+  {
+    const {FENCE_RADIUS,orderNames}=await server.ssrLoadModule('/src/ecosystem.ts');
+    const {canUse,bestiary}=await server.ssrLoadModule('/src/bestiary.ts');
+    const {speciesKey,speciesName,personName}=await server.ssrLoadModule('/src/species.ts');
+    const by=n=>({form:bestiary.find(a=>a.name===n).id});
+    assert.ok(!canUse(by('チンパンジー'),'fishing')&&canUse(by('原人'),'fishing')&&!canUse(by('原人'),'fence')&&canUse(by('初期人類'),'fence')&&!canUse(by('初期人類'),'house')&&canUse(by('人類'),'house'));
+    assert.ok(personName(5,1)!==personName(6,1)&&personName(5,1)===personName(5,1));
+    const seed=12105, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
+    const shore=spots.filter(p=>[0,1,2,3,4,5,6,7].some(k=>land.swimmable(p.x+Math.cos(k)*5,p.z+Math.sin(k)*5)));
+    const A=(shore.length?shore:spots)[0];
+    st.creatures.forEach((c,i)=>{
+      const human=i<9;
+      Object.assign(c.genes,{form:undefined},human?{legs:2,arms:true,intelligence:.85,social:.8,diet:'mixed',aggression:.6,fins:false,wings:0,strength:.7}:{diet:i===13?'meat':'plant',legs:4,arms:false,intelligence:.3,wings:0,fins:false});
+      c.species=human?0:1+(i===13?1:0);c.hunger=.45;
+      if(human){const p=spots.filter(q=>Math.hypot(q.x-A.x,q.z-A.z)<5&&Math.hypot(q.x-A.x,q.z-A.z)>1.2)[i*2]??A;c.x=p.x+.3;c.z=p.z+.3;}
+    });
+    st.species=[0,1,2].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0}:{})}));
+    st.nests=[];for(let j=0;j<3;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*2.1)*2.5,z:A.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:2});st.nextNest=3;
+    st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.2,motif:.1,custom:'dance'});
+    const orders=new Set(), seen=new Set();let fished=0, entered=0, leaders=0;
+    const before=new Map();
+    for(let i=0;i<48000;i++){
+      sim.step(.075,.6);
+      const t=st.settlements[0];
+      for(const e of st.history.log)if(e.t>st.elapsed-.075&&!seen.has(e)){seen.add(e);if(e.type==='order')orders.add(e.order);if(e.type==='leader')leaders++;if(e.type==='house')orders.add('built-house');if(e.type==='fenced')orders.add('fenced');}
+      for(const c of st.creatures){
+        if(c.action==='fish')fished++;
+        const d=Math.hypot(c.x-t.x,c.z-t.z), was=before.get(c.id);
+        if(t.abandoned===undefined&&(t.fence??0)>=1&&c.species!==t.species&&!c.flying&&!c.genes.fins&&was!==undefined&&was>=FENCE_RADIUS&&d<FENCE_RADIUS-.3)entered++;
+        before.set(c.id,d);
+      }
+      // リーダーはその集落の種族の個体（亡くなった直後の1歩だけは、次の見直しまで残る）。
+      if(t.leader!==undefined&&t.abandoned===undefined)assert.ok(st.creatures.some(c=>c.id===t.leader&&c.species===t.species)||st.history.log.some(e=>e.type==='death'&&e.id===t.leader),'The leader is a living member');
+      if(t.order)assert.ok(orderNames[t.order.kind]&&t.order.until>st.elapsed-1);
+    }
+    assert.ok(leaders>=1,'A leader emerges');
+    for(const kind of ['hunt','fish','fence','build','house','built-house','fenced'])assert.ok(orders.has(kind),`order ${kind} (${[...orders]})`);
+    assert.ok(fished>0,'Members go fishing');
+    assert.equal(entered,0,'Other animals do not get through the fence');
+  }
+  console.log('Stage 12 passed: leaders, orders for hunting, building, fishing, fences and bigger houses, fences keep animals out.');
   console.log('Stage 11 passed: 100 creature types, founders by habitat, type evolution, human lineage to civilization, stage skills, legacy saves, arrivals.');
   console.log('Stage 10 passed: land grows outward with plants and saplings, caves on hillsides, weapons, roasting prey by the fire.');
   console.log('Stage 9 passed: settlement stores, gifts and trade, raids, friendship, spreading customs, festivals.');

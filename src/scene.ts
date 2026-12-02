@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { terrain, random, preset, type Point, type Settings } from './world';
-import { MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
+import { FENCE_RADIUS, MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
+/** 柵1周の杭の数。 */
+const FENCE_POSTS=36;
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
 import { creatureView, setNightGlow } from './creatures';
@@ -46,7 +48,7 @@ export function makeScene(host:HTMLElement) {
   let blaze:T.InstancedMesh|undefined, eggMesh:T.InstancedMesh|undefined;
   let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
   let poles:T.InstancedMesh|undefined, flags:T.InstancedMesh|undefined, stones:T.InstancedMesh|undefined;
-  let mounds:T.InstancedMesh|undefined, holes:T.InstancedMesh|undefined, roasts:T.InstancedMesh|undefined;
+  let mounds:T.InstancedMesh|undefined, holes:T.InstancedMesh|undefined, roasts:T.InstancedMesh|undefined, posts:T.InstancedMesh|undefined, rails:T.InstancedMesh|undefined;
   const fireMaterial=new T.MeshBasicMaterial({color:0xffa24a});
   let nextFocus=0;
   const shadowMatrix=new T.Object3D();
@@ -119,7 +121,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
+    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=posts=rails=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   let treePine=(tint:number)=>tint<.53;
@@ -355,7 +357,10 @@ export function makeScene(host:HTMLElement) {
     mounds=new T.InstancedMesh(new T.SphereGeometry(1,10,6,0,Math.PI*2,0,Math.PI/2),new T.MeshStandardMaterial({color:0x6e5a43,roughness:1,flatShading:true}),MAX_CAVES);
     holes=new T.InstancedMesh(new T.CircleGeometry(1,12,0,Math.PI),new T.MeshBasicMaterial({color:0x0d0b09,side:T.DoubleSide}),MAX_CAVES);
     roasts=new T.InstancedMesh(new T.SphereGeometry(1,8,6),new T.MeshStandardMaterial({color:0x8a3f22,roughness:.7}),MAX_SETTLEMENTS);
-    for(const m of [walls,roofs,fires,poles,flags,stones,mounds,holes,roasts]){m.count=0;m.frustumCulled=false;island.add(m);}
+    const fenceWood=new T.MeshStandardMaterial({color:0x7a5a38,roughness:1,flatShading:true});
+    posts=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,5),fenceWood,MAX_SETTLEMENTS*FENCE_POSTS);
+    rails=new T.InstancedMesh(new T.BoxGeometry(1,1,1),fenceWood,MAX_SETTLEMENTS*FENCE_POSTS*2);
+    for(const m of [walls,roofs,fires,poles,flags,stones,mounds,holes,roasts,posts,rails]){m.count=0;m.frustumCulled=false;island.add(m);}
     // 災害の炎（噴火口・山火事）。
     blaze=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,24);blaze.count=0;blaze.frustumCulled=false;island.add(blaze);
     // 卵：親の毛色を淡くした楕円。
@@ -476,7 +481,11 @@ export function makeScene(host:HTMLElement) {
           const hut=new T.Object3D();
           for(const n of list){
             const y=land.height(n.x,n.z);
-            if((n.level??1)>=2){
+            if((n.level??1)>=3){
+              // 大きな家（段階12）：小屋より広く高い。
+              hut.position.set(n.x,y+.42,n.z);hut.scale.set(.86,.84,.86);hut.rotation.set(0,n.id,0);hut.updateMatrix();walls.setMatrixAt(n2,hut.matrix);
+              hut.position.set(n.x,y+1.22,n.z);hut.scale.set(1.12,.78,1.12);hut.updateMatrix();roofs.setMatrixAt(n2,hut.matrix);n2++;
+            }else if((n.level??1)>=2){
               hut.position.set(n.x,y+.28,n.z);hut.scale.set(.5,.56,.5);hut.rotation.set(0,n.id,0);hut.updateMatrix();walls.setMatrixAt(n2,hut.matrix);
               hut.position.set(n.x,y+.82,n.z);hut.scale.set(.66,.55,.66);hut.updateMatrix();roofs.setMatrixAt(n2,hut.matrix);n2++;
             }else{
@@ -487,6 +496,23 @@ export function makeScene(host:HTMLElement) {
           }
           nests.count=n1;walls.count=roofs.count=n2;
           for(const m of [nests,walls,roofs])m.instanceMatrix.needsUpdate=true;
+        }
+        if(posts&&rails){
+          // 柵（段階12）：集落のまわりに、できた分だけ杭と横木を並べる。
+          let p=0,q=0;const part=new T.Object3D();
+          for(const t of (state.settlements??[]).filter(t=>t.abandoned===undefined&&(t.fence??0)>0)){
+            const built=Math.round((t.fence??0)*FENCE_POSTS);
+            for(let j=0;j<built;j++){
+              const a=j/FENCE_POSTS*Math.PI*2, x=t.x+Math.cos(a)*FENCE_RADIUS, z=t.z+Math.sin(a)*FENCE_RADIUS, y=land.height(x,z);
+              if(y<-.1)continue;
+              part.position.set(x,y+.3,z);part.rotation.set(0,0,0);part.scale.set(.05,.6,.05);part.updateMatrix();posts.setMatrixAt(p++,part.matrix);
+              if(j>0){
+                const b=(j-.5)/FENCE_POSTS*Math.PI*2, mx=t.x+Math.cos(b)*FENCE_RADIUS, mz=t.z+Math.sin(b)*FENCE_RADIUS, my=land.height(mx,mz);
+                for(const h of [.22,.44]){part.position.set(mx,my+h,mz);part.rotation.set(0,-b,0);part.scale.set(.04,.05,FENCE_RADIUS*Math.PI*2/FENCE_POSTS*1.02);part.updateMatrix();rails.setMatrixAt(q++,part.matrix);}
+              }
+            }
+          }
+          posts.count=p;rails.count=q;posts.instanceMatrix.needsUpdate=rails.instanceMatrix.needsUpdate=true;
         }
         if(mounds&&holes){
           const list=(state.caves??[]).slice(0,MAX_CAVES), part=new T.Object3D();
@@ -581,7 +607,8 @@ export function makeScene(host:HTMLElement) {
       const kind=state?.species.find(s=>s.id===c.species);
       const holding=c.genes.arms&&c.genes.intelligence>.4&&kind?.tools!==undefined;
       const armed=holding&&kind?.weapons!==undefined;
-      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14&&!c.flying,holding,!!c.flying,armed);
+      const leader=state?.settlements?.some(t=>t.leader===c.id&&t.abandoned===undefined)??false;
+      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14&&!c.flying,holding,!!c.flying,armed,leader);
       if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
       if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
         const scale=a.root.scale.x;

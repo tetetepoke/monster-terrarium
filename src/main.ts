@@ -1,6 +1,7 @@
 import './style.css';
 import { biomes, fields, preset } from './world';
 import { environment, weatherNames } from './environment';
+import { describe } from './species';
 import { ecosystem } from './ecosystem';
 import { makeScene } from './scene';
 import { load, save, type Snapshot } from './save';
@@ -14,19 +15,25 @@ const randomSeed=crypto.getRandomValues(new Uint32Array(1))[0];
 let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<typeof ecosystem>|undefined;
 let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
-let heard:{generation:number;births:number;empty:boolean}|undefined, quietUntil=0;
+let heard:{generation:number;births:number;empty:boolean;species:Set<number>}|undefined, quietUntil=0;
 /** 生態系の出来事のうち、観察者に伝える価値があるものだけを穏やかに通知する。 */
 function announce(){
   if(!snapshot)return;
-  const {history,creatures}=snapshot.state;
-  const now={generation:history.generation,births:history.births,empty:creatures.length===0};
+  const {history,creatures,species}=snapshot.state;
+  const alive=new Set(species.filter(s=>s.extinct===undefined).map(s=>s.id));
+  const now={generation:history.generation,births:history.births,empty:creatures.length===0,species:alive};
   if(!heard){heard=now;return;}
   if(Date.now()<quietUntil)return;
+  const born=species.find(s=>alive.has(s.id)&&!heard!.species.has(s.id));
+  const lost=species.find(s=>heard!.species.has(s.id)&&!alive.has(s.id));
   let message='';
   if(now.empty&&!heard.empty)message='この世界から生命の姿が消えました';
+  else if(born)message=`新しい種族「${born.name}」が誕生しました（${describe(born.key)}）`;
+  else if(lost)message=`種族「${lost.name}」が絶滅しました`;
   else if(now.generation>heard.generation)message=`第${now.generation}世代の生命体が誕生しました`;
   else if(now.births>0&&heard.births===0)message='新しい生命が誕生しました';
-  heard=now;
+  // 一度に一つずつ伝える。伝えなかった出来事は次の機会に回す。
+  heard={...now,species:born||lost?new Set([...heard.species].filter(id=>id!==lost?.id).concat(born?[born.id]:[])):alive};
   if(message){notice(message);quietUntil=Date.now()+12000;}
 }
 function notice(message:string){
@@ -62,7 +69,8 @@ function updateTime(now:number){
   census.style.opacity=String(.6+daylight*.3);
   // 生命の数と最新の世代。観察のための表示で、操作は伴わない。
   get('population').textContent=`生命 ${snapshot.state.creatures.length}`;
-  get('generation').textContent=`第${snapshot.state.history.generation}世代まで`;
+  const kinds=snapshot.state.species.filter(s=>s.extinct===undefined).length;
+  get('generation').textContent=`${kinds}種族・第${snapshot.state.history.generation}世代まで`;
   if(now>notifyUntil)event.textContent='';
 }
 async function start(){
@@ -108,7 +116,7 @@ async function start(){
       const land=scene.build(randomSeed,settings);
       const world=ecosystem(randomSeed,land,settings);
       const now=Date.now();
-      const data:Snapshot={version:3,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
+      const data:Snapshot={version:4,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
       try{await save(data,true);}catch{
         notice('世界を保存できませんでした。別のタブやストレージを確認してください。');create.disabled=false;inputs.forEach(input=>input.disabled=false);return;
       }

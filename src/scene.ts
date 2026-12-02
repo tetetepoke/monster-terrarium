@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { terrain, random, preset, type Settings } from './world';
-import { MAX_PLANTS, MAX_POPULATION, type Creature, type State } from './ecosystem';
+import { MAX_NESTS, MAX_PLANTS, MAX_POPULATION, type Creature, type State } from './ecosystem';
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
 import { creatureView } from './creatures';
@@ -35,6 +35,7 @@ export function makeScene(host:HTMLElement) {
   let groundMaterial:T.MeshStandardMaterial|undefined, crownMaterial:T.MeshStandardMaterial|undefined;
   let bushes:ReturnType<typeof plantBushes>|undefined, weather:ReturnType<typeof precipitation>|undefined;
   let flash=0, lastPlants=0;
+  let nests:T.InstancedMesh|undefined;
   let nextFocus=0;
   const shadowMatrix=new T.Object3D();
   shadowMatrix.rotation.x=-Math.PI/2;
@@ -91,7 +92,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    weather?.dispose();weather=undefined;bushes=undefined;groundMaterial=crownMaterial=undefined;
+    weather?.dispose();weather=undefined;bushes=undefined;nests=undefined;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   function build(worldSeed:number,settings:Settings){
@@ -225,6 +226,9 @@ export function makeScene(host:HTMLElement) {
     groundShadows.renderOrder=1;island.add(groundShadows);
     bushes=plantBushes(MAX_PLANTS);island.add(bushes.mesh);
     weather=precipitation(r);island.add(weather.points);
+    // 巣：小枝を丸く組んだ輪。強さ（使われ具合）で大きさが変わる。
+    nests=new T.InstancedMesh(new T.TorusGeometry(1,.38,5,12),new T.MeshStandardMaterial({color:0x7a5a38,roughness:1,flatShading:true}),MAX_NESTS);
+    nests.count=0;nests.frustumCulled=false;island.add(nests);
     lastPlants=0;
     return land;
   }
@@ -310,7 +314,18 @@ export function makeScene(host:HTMLElement) {
       const glow=env.snowCover*(.1+.32*lit);
       if(groundMaterial)groundMaterial.emissive.setScalar(glow);
       if(crownMaterial){crownMaterial.color.setRGB(1+env.autumn*.3,1-env.autumn*.18,1-env.autumn*.55);crownMaterial.emissive.setScalar(glow*.9);}
-      if(bushes&&state&&now-lastPlants>400){lastPlants=now;bushes.update(state.food,land.height,env);}
+      if(bushes&&state&&now-lastPlants>400){
+        lastPlants=now;bushes.update(state.food,land.height,env);
+        if(nests){
+          const list=state.nests.slice(0,MAX_NESTS);
+          list.forEach((n,i)=>{
+            const s=.32+.18*Math.sqrt(Math.max(0,n.strength));
+            shadowMatrix.position.set(n.x,land.height(n.x,n.z)+.06,n.z);shadowMatrix.scale.set(s,s,s*.6);
+            shadowMatrix.updateMatrix();nests!.setMatrixAt(i,shadowMatrix.matrix);
+          });
+          nests.count=list.length;nests.instanceMatrix.needsUpdate=true;
+        }
+      }
       weather?.update(env,now*.001,lit,renderer.getPixelRatio());
     }
     for(const m of swaying)m.userData.time.value=now*.001;

@@ -3,7 +3,7 @@ import { terrain, random, preset, type Point, type Settings } from './world';
 import { MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
-import { creatureView } from './creatures';
+import { creatureView, setNightGlow } from './creatures';
 
 export function makeScene(host:HTMLElement) {
   const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});
@@ -19,7 +19,10 @@ export function makeScene(host:HTMLElement) {
   const hemisphere=new T.HemisphereLight(0xfff6cf,0x536b5e,2.05);
   const sun=new T.DirectionalLight(0xffe3ae,2.15);
   sun.position.set(-23,29,9);
-  scene.add(hemisphere,sun);
+  // 月明かり：夜だけ青白い光を太陽と反対側から当て、生き物の輪郭と足元を見分けられるようにする。
+  const moon=new T.DirectionalLight(0xb8cdf0,0);
+  moon.position.set(19,24,-14);
+  scene.add(hemisphere,sun,moon);
   const backdrop=new T.Mesh(new T.PlaneGeometry(450,450),new T.MeshStandardMaterial({color:0x35594e,roughness:1}));
   backdrop.position.y=-4.25;backdrop.rotation.x=-Math.PI/2;scene.add(backdrop);
   const island=new T.Group();scene.add(island);
@@ -300,7 +303,8 @@ export function makeScene(host:HTMLElement) {
     }
     for(const view of animals.values())if(!alive.has(view.creature.id))view.leaving=true;
   }
-  const noon=new T.Color(0x89aaa1), night=new T.Color(0x112522), dusk=new T.Color(0x947c65), storm=new T.Color(0x5d6866), lightning=new T.Color(0xdfe6f2), ember=new T.Color(0x7a3b26);
+  const moonSky=new T.Color(0xc4d4f2), moonGround=new T.Color(0x4a5a72);
+  const noon=new T.Color(0x89aaa1), night=new T.Color(0x182c33), dusk=new T.Color(0x947c65), storm=new T.Color(0x5d6866), lightning=new T.Color(0xdfe6f2), ember=new T.Color(0x7a3b26);
   let meteor:ReturnType<typeof makeMeteor>|undefined;
   function clearMeteor(){
     if(!meteor)return;
@@ -374,7 +378,13 @@ export function makeScene(host:HTMLElement) {
       .lerp(ember,heat*(disaster?.kind==='eruption'?.55:.22));
     const fog=scene.fog as T.FogExp2;
     fog.color.copy(sky);fog.density=.010+(env?env.fog*.045+env.rain*.01+env.snow*.014:0);
-    hemisphere.intensity=.61+lit*1.45+flash*2.2+(meteor?Math.sin(impact*Math.PI)*1.45:0);sun.intensity=(.21+lit*1.88)*(1-cloud*.55);
+    // 夜の深さ（0〜1）。月明かりは雲で弱まる。
+    const dark=Math.max(0,1-light*1.6);
+    moon.intensity=dark*1.25*(1-cloud*.5);
+    hemisphere.color.set(0xfff6cf).lerp(moonSky,dark*.7);
+    hemisphere.groundColor.set(0x536b5e).lerp(moonGround,dark*.6);
+    hemisphere.intensity=.61+dark*.42+lit*1.45+flash*2.2+(meteor?Math.sin(impact*Math.PI)*1.45:0);sun.intensity=(.21+lit*1.88)*(1-cloud*.55);
+    setNightGlow(dark*(1-cloud*.4));
     sun.color.setRGB(1,.65+lit*.28,.45+lit*.45);
     if(water){water.uniforms.time.value=now*.001;water.uniforms.light.value=lit;}
     if(env){

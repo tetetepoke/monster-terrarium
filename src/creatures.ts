@@ -21,6 +21,9 @@ export function animalMotif(g:Pick<Creature['genes'],'diet'|'fins'|'legs'>){
   if(g.diet==='meat')return 'lion';
   return 'deer';
 }
+/** 夜の輪郭の明るさ（0〜1）。描画側が毎フレーム設定する。 */
+let nightGlow=0;
+export const setNightGlow=(value:number)=>{nightGlow=value;};
 export function creatureView(c:Creature){
   const g=c.genes, root=new T.Group(), body=new T.Group();
   root.add(body);root.scale.setScalar(g.size*growth(c));
@@ -197,12 +200,14 @@ export function creatureView(c:Creature){
   let sleeping=0, presence=0, motion=0, lowered=0, swim=0, fly=0, party=0;
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
   const healthy=coat.color.clone(), pale=new T.Color(0x9a9a8e);
-  let shownSick=0;
+  let shownSick=0, shownGlow=-1;
   function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false,flying=false,armed=false){
     if(tool){tool.visible=holding;tool.scale.y=armed?.6:.38;if(tip)tip.visible=armed;}
     // 病気の個体は毛色が褪せる。
     const ill=c.sick??0;
     if(Math.abs(ill-shownSick)>.02){shownSick=ill;coat.color.copy(healthy).lerp(pale,ill*.7);}
+    // 夜は毛色をほのかに発光させ、暗い地面から体の輪郭を浮かび上がらせる。
+    if(Math.abs(nightGlow-shownGlow)>.01){shownGlow=nightGlow;coat.emissive.copy(coat.color).multiplyScalar(nightGlow*.32);trim.emissive.copy(trim.color).multiplyScalar(nightGlow*.26);}
     presence+=((leaving?0:1)-presence)*(leaving?.045:.08);
     root.scale.setScalar(g.size*growth(c)*Math.max(.001,presence));
     body.visible=!lod;distant.visible=lod;

@@ -544,6 +544,20 @@ try {
       assert.equal(st.species[1].weapons,undefined);
     }
   }
+  // ---- 世界の時計と昼夜の表示（Issue #30） ----
+  {
+    const {worldHour,daylightAt,dayPhase}=await server.ssrLoadModule('/src/environment.ts');
+    const at=(h,m=0)=>{const d=new Date(2026,11,2,h,m);return d;};
+    // 1日24時間の世界では現実の時刻と同じ。
+    assert.equal(worldHour(at(23),at(9).getTime(),24),23);assert.equal(dayPhase(worldHour(at(12),at(9).getTime(),24)),'day');
+    // 1日1時間の世界では、現実の正午でも世界は夜になりうる（生まれてから24倍で進む）。
+    const noon=at(12), born=noon.getTime()-11/23*3600000;
+    assert.ok(Math.abs(worldHour(noon,born,1)-23)<1e-6);assert.equal(dayPhase(worldHour(noon,born,1)),'night');
+    assert.ok(daylightAt(23)<.1&&daylightAt(12)===1);
+    assert.deepEqual([4.9,5,9.9,10,15.9,16,18.9,19,0].map(dayPhase),['night','morning','morning','day','day','evening','evening','night','night']);
+    for(let h=0;h<24;h+=.5){const w=worldHour(at(Math.floor(h),(h%1)*60),at(0).getTime()-5e7,1);assert.ok(w>=0&&w<24);}
+  }
+  console.log('World clock passed: world hour follows the day length, phases morning/day/evening/night.');
   console.log('Stage 10 passed: land grows outward with plants and saplings, caves on hillsides, weapons, roasting prey by the fire.');
   console.log('Stage 9 passed: settlement stores, gifts and trade, raids, friendship, spreading customs, festivals.');
   console.log('Stage 8 passed: path finding around obstacles, flight, tree climbing, winged species.');

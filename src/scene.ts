@@ -322,10 +322,10 @@ export function makeScene(host:HTMLElement) {
         // シミュレーションは約13回/秒で進むため、描画では位置を補間して段差のない動きにする。
         const tx=c.x, tz=c.z, p=a.root.position;
         if(Math.hypot(p.x-tx,p.z-tz)>2){p.x=tx;p.z=tz;}else{p.x+=(tx-p.x)*.3;p.z+=(tz-p.z)*.3;}
-        p.y=land.height(p.x,p.z);
+        p.y=Math.max(land.height(p.x,p.z),-.02);
         a.root.rotation.y+=Math.atan2(Math.sin(c.angle-a.root.rotation.y),Math.cos(c.angle-a.root.rotation.y))*.19;
       }
-      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving);
+      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14);
       if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
       if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
         const scale=a.root.scale.x/Math.max(.01,c.genes.size);

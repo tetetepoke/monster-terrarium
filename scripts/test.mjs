@@ -14,7 +14,7 @@ try {
     for(let i=0;i<3600;i++){
       sim.step(.075,Math.cos(i/400)*.5+.5);
       for(const c of sim.state.creatures){
-        assert.ok(land.walkable(c.x,c.z,c.genes.size*.43),'Creature must stay on walkable ground');
+        assert.ok(land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creature must stay on walkable ground (or water with fins)');
         assert.ok(c.health>=0&&c.health<=1);
         actions.add(c.action);
         if(c.action==='eat'||c.action==='drink'||c.action==='sleep')
@@ -51,7 +51,7 @@ try {
   for(let i=0;i<400;i++){
     const {genes}=inherit(mother.genes,father.genes,random(i),mutationChance(100));
     for(const [key,[min,max]] of Object.entries(numericGenes))assert.ok(genes[key]>=min&&genes[key]<=max,key);
-    assert.ok([2,4].includes(genes.eyes)&&[4,6].includes(genes.legs)&&['plant','mixed','meat'].includes(genes.diet));
+    assert.ok([2,4].includes(genes.eyes)&&[2,4,6].includes(genes.legs)&&['plant','mixed','meat'].includes(genes.diet));
   }
   const noMutation=inherit(mother.genes,father.genes,random(9),0);
   assert.equal(noMutation.mutations,0);
@@ -76,7 +76,7 @@ try {
       const n=sim.state.creatures.length; peak=Math.max(peak,n);
       assert.ok(n<=MAX_POPULATION,'Population must stay under the hard limit');
       if(i%400===0)for(const c of sim.state.creatures){
-        assert.ok(land.walkable(c.x,c.z,c.genes.size*.43),'Newborns must stay on walkable ground');
+        assert.ok(land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Newborns must stay on walkable ground (or water with fins)');
         assert.ok(c.health>=0&&c.health<=1&&c.age>=0);
         if(c.generation>1){assert.equal(c.parents.length,2);assert.ok(c.parents.every(p=>ids.has(p)),'Parents must have existed');}
         ids.add(c.id);
@@ -162,9 +162,36 @@ try {
     const now=sim.state.food;
     assert.ok(now.some(f=>!start.has(`${f.x},${f.z}`)),'Seedlings must sprout');
     assert.ok([...start].some(k=>!now.some(f=>`${f.x},${f.z}`===k)),'Some plants must wither');
-    assert.ok(maxPlants<=320&&now.every(f=>land.walkable(f.x,f.z)&&f.amount>=0&&f.amount<=1&&(f.age??0)<PLANT_LIFE*1.6));
+    assert.ok(maxPlants<=320&&now.every(f=>(f.water?land.swimmable(f.x,f.z):land.walkable(f.x,f.z))&&f.amount>=0&&f.amount<=1&&(f.age??0)<PLANT_LIFE*1.6));
     assert.ok(sim.state.creatures.length>0);
   }
+  // ---- 段階2：2本脚・腕・ヒレ ----
+  {
+    const base={...mother.genes,legs:4,fins:false,arms:false,aquatic:.9};
+    let bipeds=0, finned=0, sixes=0;
+    for(let i=0;i<3000;i++){
+      const {genes}=inherit(base,{...base},random(70000+i),mutationChance(100));
+      if(genes.legs===2)bipeds++; if(genes.legs===6)sixes++; if(genes.fins)finned++;
+      assert.equal(genes.arms,genes.legs===2,'Arms appear exactly on upright two-legged bodies');
+    }
+    assert.ok(bipeds>0&&sixes>0&&finned>0,`body mutations ${bipeds}/${sixes}/${finned}`);
+    let dryFins=0;
+    for(let i=0;i<3000;i++)if(inherit({...base,aquatic:.2},{...base,aquatic:.2},random(80000+i),mutationChance(100)).genes.fins&&!false)dryFins++;
+    assert.ok(dryFins<finned/4,'Fins arise mainly in water-adapted lineages');
+    // ヒレを持つ個体は水中を泳いで藻を食べ、ヒレのない個体は水に入らない。
+    const seed=8801, settings=preset(7,seed), land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+    sim.state.creatures.forEach((c,i)=>{if(i%2===0){c.genes.fins=true;c.genes.aquatic=.95;}});
+    let swum=false;
+    for(let i=0;i<8000;i++){
+      sim.step(.075,.6);
+      for(const c of sim.state.creatures){
+        if(land.height(c.x,c.z)<-.14){assert.ok(c.genes.fins,'Only finned creatures may enter the water');swum=true;}
+      }
+    }
+    assert.ok(swum,'Finned creatures should swim');
+    assert.ok(sim.state.food.some(f=>f.water),'Algae must grow in the water');
+  }
+  console.log('Stage 2 passed: two-legged bodies with arms, fins in water-adapted lineages, swimming and algae.');
   console.log('Stage 1 passed: reproducible seasons and weather, climate-appropriate weather, plant growth, seeding and withering.');
   console.log(`Phase 3 passed: reproducible inheritance, mutation counts ${rare}/${usual}/${frequent}, breeding and generations in all presets, population limit, legacy save migration, one-time 1-hour day for version 2.`);
 }finally{await server.close();}

@@ -63,7 +63,7 @@ export function plantBushes(capacity: number) {
   const mesh = new T.InstancedMesh(geometry, material, capacity);
   mesh.count = 0; mesh.frustumCulled = false;
   const dummy = new T.Object3D(), color = new T.Color();
-  const lush = new T.Color(0x5f9a45), dry = new T.Color(0xa59a5c), fall = new T.Color(0xc0763a), snow = new T.Color(0xe8eef0), berry = new T.Color(0xc0574f);
+  const lush = new T.Color(0x5f9a45), dry = new T.Color(0xa59a5c), fall = new T.Color(0xc0763a), snow = new T.Color(0xe8eef0), berry = new T.Color(0xc0574f), algae = new T.Color(0x3f8a6a);
   return {
     mesh,
     update(food: Food[], height: (x: number, z: number) => number, env: Environment) {
@@ -72,12 +72,13 @@ export function plantBushes(capacity: number) {
         const f = food[i];
         const grown = Math.min(1, (f.age ?? 300) / 120);
         const s = (.1 + .26 * f.amount) * (.35 + .65 * grown);
-        dummy.position.set(f.x, height(f.x, f.z) + s * .55, f.z);
-        dummy.scale.set(s * 1.15, s, s * 1.15);
+        if (f.water) { dummy.position.set(f.x, .015, f.z); dummy.scale.set(s * 1.6, s * .18, s * 1.6); }
+        else { dummy.position.set(f.x, height(f.x, f.z) + s * .55, f.z); dummy.scale.set(s * 1.15, s, s * 1.15); }
         dummy.rotation.set(0, (f.x * 3.7 + f.z * 1.3) % 6.28, 0);
         dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
-        color.copy(dry).lerp(lush, Math.min(1, f.amount * 1.3)).lerp(fall, env.autumn * .7).lerp(snow, env.snowCover * .75);
-        if (f.amount > .85 && env.snowCover < .3) color.lerp(berry, .25);
+        if (f.water) color.copy(algae).lerp(dry, 1 - Math.min(1, f.amount * 1.5));
+        else color.copy(dry).lerp(lush, Math.min(1, f.amount * 1.3)).lerp(fall, env.autumn * .7).lerp(snow, env.snowCover * .75);
+        if (!f.water && f.amount > .85 && env.snowCover < .3) color.lerp(berry, .25);
         mesh.setColorAt(i, color);
       }
       mesh.count = n;

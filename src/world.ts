@@ -63,6 +63,8 @@ export function terrain(seed:number, settings:Settings) {
   const obstacles=features.filter(f=>f.radius>0);
   const walkable=(x:number,z:number,r=.38)=>Math.hypot(x,z)<half-.35 && height(x,z)>-.14 &&
     obstacles.every(o=>(x-o.x)**2+(z-o.z)**2>(r+o.radius)**2);
-  return {half,height,features,obstacles,walkable};
+  /** 泳げる水域（ヒレを持つ個体だけが入れる）。 */
+  const swimmable=(x:number,z:number)=>Math.hypot(x,z)<half-.35 && height(x,z)<=-.14;
+  return {half,height,features,obstacles,walkable,swimmable};
 }
 export type Terrain=ReturnType<typeof terrain>;

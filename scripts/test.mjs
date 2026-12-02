@@ -55,6 +55,40 @@ try {
   assert.ok(roundTrip.speciesArchive.some(entry=>entry.id===400&&entry.extinct===45));
   console.log('Species guide records seed from legacy state and retain extinct entries and IDs.');
 
+  // Scarcity-driven relocations retain their old nest, which another species may claim.
+  const {foodRegrowth}=await server.ssrLoadModule('/src/territory.ts');
+  assert.ok(foodRegrowth({amount:.05},1)<foodRegrowth({amount:.5},1));
+  assert.ok(foodRegrowth({amount:.5},1)<.0042);
+  const territorySettings=preset(0,19);
+  const territoryLand=terrain(19,territorySettings);
+  const territory=ecosystem(19,territoryLand,territorySettings);
+  const [host, guest]=[territory.state.creatures[0],territory.state.creatures.find(c=>c.species!==territory.state.creatures[0].species)];
+  assert.ok(guest);
+  const oldSite={x:host.x,z:host.z};
+  const freshSite=territory.state.creatures.find(c=>Math.hypot(c.x-host.x,c.z-host.z)>7&&territoryLand.walkable(c.x,c.z,.5));
+  assert.ok(freshSite);
+  const oldNest={...oldSite,id:0,species:host.species,built:0,strength:1,scarcity:60};
+  territory.state.nests=[oldNest];
+  territory.state.nextNest=1;
+  territory.state.creatures=[host,guest];
+  Object.assign(host,{x:freshSite.x,z:freshSite.z,action:'relocate',movingNest:0,target:{x:freshSite.x,z:freshSite.z},rethink:10});
+  Object.assign(guest,{...oldSite,action:'sleep',target:oldSite,rethink:10});
+  territory.step(.075,1);
+  assert.ok(territory.state.history.log.some(e=>e.type==='relocation'&&e.id===host.id));
+  assert.ok(territory.state.history.log.some(e=>e.type==='nestReuse'&&e.species===guest.species));
+  assert.equal(oldNest.species,guest.species);
+  assert.ok(territory.state.nests.some(n=>n.id===1&&n.species===host.species));
+  const restoredNests=JSON.parse(JSON.stringify(territory.state)).nests;
+  assert.equal(restoredNests[0].species,guest.species);
+
+  Object.assign(host,{x:oldNest.x+.9,z:oldNest.z,action:'contest',peer:guest.id,rethink:10});
+  Object.assign(guest,{health:.001,action:'sleep',rethink:10});
+  territory.step(.075,1);
+  assert.equal(territory.state.history.log.filter(e=>e.type==='death'&&e.id===guest.id&&e.cause==='territory').length,1);
+  assert.equal(territory.state.history.deaths,1);
+  assert.ok(!territory.state.creatures.some(c=>c.id===guest.id));
+  console.log('Wild nests relocate and transfer ownership; a fatal contest is recorded once; food regrows more slowly.');
+
   // ---- Phase 3: 遺伝・突然変異・繁殖・世代交代・個体数の上限・旧セーブの移行 ----
   const {random}=await server.ssrLoadModule('/src/world.ts');
   const {inherit,mutationChance,numericGenes,geneticDistance}=await server.ssrLoadModule('/src/genetics.ts');

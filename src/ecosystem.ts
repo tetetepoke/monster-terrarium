@@ -6,6 +6,7 @@ import { makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, ty
 import { findPath, makeGrid, type Grid } from './path';
 import { MAX_FRONTIER, terrain } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
+import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
@@ -15,7 +16,7 @@ export type Genome = {
   /** 病気へのかかりにくさと治りやすさ（段階7で追加。旧データの個体は0.5として読み込む）。 */
   immunity:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook';
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest';
 type Memory = {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
@@ -51,6 +52,8 @@ export type Creature = Point & {
   visit?:number; carry?:number;
   /** 持ち帰った獲物の肉（段階10）と、焼いている残り時間。 */
   meat?:number; roasting?:number;
+  movingNest?:number;
+  contestUntil?:number;
 };
 /** 飛べるか：十分な翼があり、体が小さめ。 */
 export const canFly=(g:Genome)=>(g.wings??0)>.5&&g.size<.85;
@@ -68,9 +71,9 @@ export type Food = Point & {amount:number; age?:number; bare?:number; water?:boo
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
 export const MAX_PLANTS=420;
-export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom};
+export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'|'relocation'|'nestReuse'|'contest'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'|'territory'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom};
 /** 巣。子を産んだ親が作り、家族が眠る。使われないと朽ちて消える。level 2 は道具を使う種族が建てた住居。 */
-export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number};
+export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number; vacantAt?:number; lastOccupied?:number; scarcity?:number};
 /** 集落。同じ種族の住居が近くに3軒以上集まると生まれる。 */
 export type Settlement = Point & {id:number; species:number; founded:number; abandoned?:number;
   /** 蓄え（0〜1）。周りの実りから少しずつたまり、空腹の住人が食べ、訪問で贈られ、略奪で奪われる。 */
@@ -274,10 +277,124 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 記録は直近の40種族まで（絶滅した古い種族から消す）。
     while(state.species.length>40){const old=state.species.findIndex(s=>s.extinct!==undefined);if(old<0)break;state.species.splice(old,1);}
   }
+  function occupy(nest:Nest, c:Creature){
+    const former=nest.species;
+    claimNest(nest,c.species,state.elapsed);
+    record({t:state.elapsed,type:'nestReuse',id:nest.id,generation:c.generation,species:c.species,other:former});
+  }
+  const wildNest=(n:Nest)=>(n.level??1)<2;
+  const availableNest=(n:Nest,c:Creature)=>n.vacantAt!==undefined&&
+    (n.species!==c.species||state.elapsed-n.vacantAt>90);
+  const localFood=(point:Point, consumer:Pick<Genome,'diet'|'fins'>)=>{
+    if(consumer.diet==='meat')return state.creatures.filter(c=>c.health>0&&c.genes.diet!=='meat'&&
+      (!inWater(c)||consumer.fins)&&distance(point,c)<7).length*.65;
+    let food=0;
+    for(const f of state.food)if(f.amount>.13&&(!f.water||consumer.fins)&&distance(point,f)<6.5)food+=f.amount;
+    return food;
+  };
+  const hasEggs=(nest:Nest)=>state.eggs!.some(e=>e.species===nest.species&&distance(e,nest)<2.6);
+  let nestClock=0;
+  function observeTerritories(dt:number){
+    nestClock+=dt;
+    if(nestClock<8)return;
+    for(const n of state.nests){
+      if(!wildNest(n)||n.vacantAt!==undefined||hasEggs(n))continue;
+      const local=state.creatures.find(c=>c.species===n.species&&c.health>0&&distance(c,n)<8);
+      if(local){
+        n.lastOccupied=state.elapsed;
+        n.scarcity=localFood(n,local.genes)<1.2?(n.scarcity??0)+nestClock:0;
+      }else{
+        n.lastOccupied??=state.elapsed;
+        if(state.elapsed-n.lastOccupied>=NEST_EMPTY_SECONDS)vacateNest(n,state.elapsed);
+      }
+    }
+    nestClock=0;
+  }
+  function relocationSite(c:Creature, old:Nest){
+    let best:Point|undefined, bestScore=0;
+    for(const point of [c.memory.food,...state.nests.filter(n=>n.vacantAt!==undefined)]){
+      if(!point||distance(old,point)<7||distance(c,point)>19||!land.walkable(point.x,point.z,.5))continue;
+      const food=localFood(point,c.genes);
+      if(food<2.25||state.nests.some(n=>n.vacantAt===undefined&&n.species!==c.species&&distance(n,point)<3))continue;
+      const score=food-distance(c,point)*.18;
+      if(score>bestScore){bestScore=score;best=point;}
+    }
+    if(best)return best;
+    // Nearby ripe plants offer candidate locations when an animal has no useful food memory.
+    for(const f of state.food){
+      if(f.water||f.amount<.5||distance(old,f)<7||distance(c,f)>16||!land.walkable(f.x,f.z,.5))continue;
+      const score=f.amount/(1+distance(c,f)*.11);
+      if(score>bestScore){bestScore=score;best=f;}
+    }
+    return best&&localFood(best,c.genes)>=2.25?best:undefined;
+  }
+  function settleNewNest(c:Creature){
+    const old=state.nests.find(n=>n.id===c.movingNest);
+    if(!old||old.vacantAt!==undefined||!wildNest(old)||hasEggs(old)||distance(old,c)<6)return;
+    const near=state.nests.find(n=>distance(n,c)<2);
+    if(near?.vacantAt!==undefined)occupy(near,c);
+    else if(!near){
+      if(state.nests.length>=MAX_NESTS||!land.walkable(c.x,c.z,.5))return;
+      state.nests.push({x:c.x,z:c.z,id:state.nextNest++,species:c.species,strength:1,built:state.elapsed});
+    }else if(near.species!==c.species)return;
+    vacateNest(old,state.elapsed);
+    c.memory.bed={x:c.x,z:c.z};
+    record({t:state.elapsed,type:'relocation',id:c.id,generation:c.generation,species:c.species});
+  }
+  const closeFamily=(a:Creature,b:Creature)=>a.parents.includes(b.id)||b.parents.includes(a.id)||
+    a.parents.some(parent=>b.parents.includes(parent));
+  function contestRival(c:Creature, meal:Food|undefined, home:Nest|undefined){
+    if(!isAdult(c)||c.health<.40||c.thirst>.75||c.flying||c.perch!==undefined||
+      c.genes.aggression<.42||(c.contestUntil??0)>state.elapsed)return undefined;
+    return nearest(c,state.creatures.filter(other=>other!==c&&isAdult(other)&&other.health>0&&
+      other.perch===undefined&&!other.flying&&distance(c,other)<3.4&&!closeFamily(c,other)&&
+      (Boolean(home&&distance(c,home)<3.8&&distance(other,home)<3.0&&other.species!==c.species)||
+      Boolean(meal&&meal.amount<.65&&c.hunger>.35&&other.action==='eat'&&other.hunger>.32&&
+        distance(c,meal)<2.6&&distance(other.target,meal)<.9))));
+  }
+  function resolveContest(c:Creature, rival:Creature, dt:number){
+    if((c.contestUntil??0)>state.elapsed||!isAdult(rival))return;
+    // A wary or exhausted animal yields before contact when it has space to escape.
+    if(rival.genes.aggression<.32&&rival.health>.18&&pushAway(rival,c)){
+      c.contestUntil=state.elapsed+50;c.rethink=0;
+      return;
+    }
+    const wasFighting=(rival.contestUntil??0)>state.elapsed;
+    if(!wasFighting)record({t:state.elapsed,type:'contest',id:c.id,generation:c.generation,species:c.species,other:rival.species});
+    rival.contestUntil=state.elapsed+35;
+    for(const [loser,winner] of [[rival,c],[c,rival]]){
+      loser.health=limit(loser.health-dt*contestDamage(winner,loser)*(loser===c?.55:1));
+      loser.stress=limit(loser.stress+dt*.22);
+      if(loser.health<=0)record({t:state.elapsed,type:'death',id:loser.id,generation:loser.generation,cause:'territory',species:loser.species});
+    }
+    const yielded=(rival.health>0&&rival.health<=.38&&pushAway(rival,c))||
+      (c.health>0&&c.health<=.42&&pushAway(c,rival));
+    if(c.health<=0||rival.health<=0||yielded){
+      c.contestUntil=state.elapsed+50;
+      c.rethink=0;
+    }
+  }
+  function pushAway(c:Creature, threat:Creature){
+    const angle=Math.atan2(c.z-threat.z,c.x-threat.x);
+    for(const offset of [0,.55,-.55,1.05,-1.05]){
+      const turn=angle+offset;
+      const x=Math.cos(turn), z=Math.sin(turn);
+      const open=(step:number)=>passable(c.genes,c.x+x*step,c.z+z*step);
+      if(!open(.65)||!open(1.25)||!open(2.1))continue;
+      c.memory.danger={x:threat.x,z:threat.z};
+      c.stress=Math.max(c.stress,.55);
+      c.target={x:c.x+x*2.1,z:c.z+z*2.1};
+      c.action='flee';c.peer=undefined;c.rethink=2;c.path=undefined;
+      return true;
+    }
+    return false;
+  }
   /** 出産した親が巣を作る。近くに同じ種族の巣があればそれを使う。 */
   function nestFor(parent:Creature){
-    const near=state.nests.find(n=>n.species===parent.species&&distance(n,parent)<4);
+    const near=state.nests.find(n=>n.vacantAt===undefined&&n.species===parent.species&&distance(n,parent)<4);
     if(near){near.strength=1;return near;}
+    const empty=state.nests.find(n=>availableNest(n,parent)&&distance(n,parent)<3);
+    if(empty){occupy(empty,parent);return empty;}
     if(state.nests.length>=MAX_NESTS||!land.walkable(parent.x,parent.z))return undefined;
     let at:Point={x:parent.x,z:parent.z};
     // 道具を使う種族は、仲間の住居の近くに新しい巣を作る（家が寄り集まり、集落になりやすい）。
@@ -466,7 +583,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const f of state.food){
       // 年齢のない植物（初期の植物や旧セーブ）は、位置から決まる年齢で始め、いっせいに枯れないようにする。
       f.age=(f.age??spread({x:f.z,z:f.x})*PLANT_LIFE)+dt;
-      f.amount=limit(f.amount+dt*(.0042*growth-(drought?.002:0)));
+      f.amount=limit(f.amount+dt*(foodRegrowth(f,growth)-(drought?.002:0)));
       // 根が残るため、食べ尽くされても育つ季節なら回復する。育たない季節は枯れたとみなさない。
       f.bare=f.amount<.05&&growth>.35?(f.bare??0)+dt:0;
       // 実った植物は近くに種を落とす。混み合うほど芽生えにくい。
@@ -556,6 +673,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     disease(dt);
     speciate(dt);
     frontier(dt,crowd);
+    observeTerritories(dt);
     // 巣は使われないと少しずつ朽ちる（約30分で消える）。
     for(const n of state.nests)n.strength-=dt/((n.level??1)>=2?7200:1800);
     if(state.nests.some(n=>n.strength<=0))state.nests=state.nests.filter(n=>n.strength>0);
@@ -632,9 +750,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!(usesTools(c)&&(p.species===c.species||state.creatures.filter(o=>o.species===p.species).length<=5))&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         // 同じ種族の巣が近くにあれば、そこで眠る。
-        const home=nearest<Point>(c,[...state.nests.filter(n=>n.species===c.species&&distance(n,c)<14&&reachable(n)),
+        const occupied=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&distance(n,c)<14&&reachable(n)));
+        const vacant=nearest(c,state.nests.filter(n=>availableNest(n,c)&&distance(n,c)<6&&reachable(n)));
+        const home=nearest<Point>(c,[...(occupied?[occupied]:[]),
           ...state.caves!.filter(v=>v.species===c.species&&v.progress>=1&&distance(v,c)<14&&reachable(v))]);
-        const rest=home??c.memory.bed??{x:c.x,z:c.z};
+        const rest=home??vacant??c.memory.bed??{x:c.x,z:c.z};
         const danger=threat??nature.hazard(c)??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
         // 群れ：社交的な個体は、同じ種族の仲間の近くを歩き回る。
         const kin=state.creatures.filter(p=>p!==c&&p.species===c.species&&distance(c,p)<11);
@@ -659,6 +779,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           {action:'explore',score:.19+g.curiosity*.17*(adult?1:.6)+rng()*.12,target:drift},
           {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+(elder?.08:0)+env.storm*.25+env.snow*.1+(c.sick??0)*.5,target:rest},
         ];
+        if(adult&&occupied&&(occupied.scarcity??0)>=NEST_HUNGER_SECONDS&&!hasEggs(occupied)&&
+          (state.nests.length<MAX_NESTS||state.nests.some(n=>n.vacantAt!==undefined))){
+          const site=relocationSite(c,occupied);
+          if(site&&reachable(site))options.push({action:'relocate',score:.73+c.hunger*.44-c.thirst*.28,target:site});
+        }
+        const rival=contestRival(c,meal,occupied);
+        if(rival)options.push({action:'contest',score:.57+g.aggression*.42+c.hunger*.10-c.fatigue*.32,target:rival,peer:rival.id});
         // 知能の高い個体は、遠くの食べ物でも迷わず目指す。
         if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(foodCost(meal),16)*.024*(1.25-g.intelligence*.5)),target:meal});
         if(pond)options.push({action:'drink',score:c.thirst*1.52-distance(c,pond)*.013,target:pond});
@@ -671,7 +798,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         if(parent&&distance(c,parent)>2.2&&c.age<lifeOf(g)*MATURITY*.7)options.push({action:'follow',score:.55+(1-c.age/(lifeOf(g)*MATURITY))*.3-c.fatigue*.3,target:parent,peer:parent.id});
         // 道具を使う種族：巣を住居に建て替え、集落の周りに種をまく。
         if(adult&&usesTools(c)&&c.hunger<.6&&c.fatigue<.65){
-          const site=nearest(c,state.nests.filter(n=>n.species===c.species&&(n.level??1)<2&&distance(n,c)<16));
+          const site=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,c)<16));
           if(site)options.push({action:'build',score:.32+g.intelligence*.3-c.hunger*.2-distance(c,site)*.01,target:site});
           const town=nearest(c,towns.filter(t=>t.species===c.species&&t.abandoned===undefined&&distance(t,c)<18));
           if(town&&state.food.filter(f=>!f.water&&distance(f,town)<6).length<10){
@@ -724,7 +851,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           c.memory.danger={x:danger.x,z:danger.z};
         }
         // 行動の継続ボーナス。目的地に着く前や欲求が満たされる前に別の行動へ乗り換え続ける迷いを防ぐ。
-        const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5};
+        const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5,relocate:.25};
         for(const o of options)if(o.action===c.action&&(need[o.action]??0)>.12)o.score+=.32;
         options.sort((a,b)=>b.score-a.score);
         const decision=options[0];
@@ -739,6 +866,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }else if(decision.action!=='visit'&&c.visit!==undefined){
           c.hunger=limit(c.hunger-(c.carry??0)*.5);c.visit=undefined;c.carry=undefined;
         }
+        c.movingNest=decision.action==='relocate'?occupied?.id:undefined;
         c.action=decision.action;
         c.target={x:decision.target.x,z:decision.target.z};
         c.peer=decision.peer;
@@ -755,7 +883,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }
       const peer=state.creatures.find(p=>p.id===c.peer&&p.health>0);
       if(peer)c.target={x:peer.x,z:peer.z};
-      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'))c.rethink=0;
+      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'||c.action==='contest'))c.rethink=0;
       // 木の上：その木が立っている限りとどまり、疲れていれば眠る。危険が去り、休めたか、飢えや渇きが強くなれば降りる。
       let perched=false;
       if(c.perch!==undefined){
@@ -770,7 +898,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
       }
       const gap=distance(c,c.target);
-      const reach=c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.6:c.action==='climb'?.45+g.size*.43+.3:c.action==='visit'?1.6:.58;
+      const reach=c.action==='contest'?1.26:c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.6:c.action==='climb'?.45+g.size*.43+.3:c.action==='visit'?1.6:.58;
       c.moving=false;
       let arrived=gap<=reach+.02;
       if(!arrived){
@@ -790,7 +918,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
         // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
         const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
-        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'?.45:0;
+        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
         if(blocked&&!waypoint&&gap<reach+settle)arrived=true;
         else{
           // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
@@ -807,7 +935,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const now=distance(c,aim);
         if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt;
         if(c.stuck>3){
-          if(c.action==='eat'||c.action==='drink'||c.action==='sleep'){
+          if(c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='relocate'){
             c.memory.avoid=[...avoid(c),{x:c.target.x,z:c.target.z}].slice(-6);
             if(c.action==='sleep')c.memory.bed=undefined;
           }
@@ -835,10 +963,16 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const tree=nearest(c,standingTrees().filter(t=>distance(t,c)<reach+.9));
         if(tree){c.perch=tree.id;c.x=tree.x;c.z=tree.z;c.flying=false;}
         else c.rethink=0;
+      }else if(c.action==='relocate'){
+        settleNewNest(c);c.movingNest=undefined;c.rethink=0;
+      }else if(c.action==='contest'&&peer){
+        resolveContest(c,peer,dt);
+        if(c.health<=0)continue;
       }else if(c.action==='sleep'){
         c.fatigue=limit(c.fatigue-dt*.14);c.memory.bed={x:c.x,z:c.z};
-        const nest=state.nests.find(n=>n.species===c.species&&distance(n,c)<1.6);
-        if(nest)nest.strength=1;
+        const nest=state.nests.find(n=>(availableNest(n,c)||n.vacantAt===undefined&&n.species===c.species)&&distance(n,c)<1.6);
+        if(nest?.vacantAt!==undefined&&isAdult(c))occupy(nest,c);
+        else if(nest)nest.strength=1;
       }else if(c.action==='drink'){
         c.thirst=limit(c.thirst-dt*.28);
       }else if(c.action==='eat'){
@@ -915,7 +1049,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           record({t:state.elapsed,type:'death',id:peer.id,generation:peer.generation,cause:'predation'});
         }
       }else if(c.action==='build'){
-        const site=state.nests.find(n=>n.species===c.species&&(n.level??1)<2&&distance(n,c)<1.6);
+        const site=state.nests.find(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,c)<1.6);
         if(site){
           site.progress=(site.progress??0)+dt*.007*(.5+g.intelligence);c.fatigue=limit(c.fatigue+dt*.006);
           if(site.progress>=1){

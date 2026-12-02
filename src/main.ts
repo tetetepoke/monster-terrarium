@@ -42,7 +42,7 @@ function announce(){
   const born=species.find(s=>alive.has(s.id)&&!heard!.species.has(s.id));
   const lost=species.find(s=>heard!.species.has(s.id)&&!alive.has(s.id));
   // 文明の出来事（道具・最初の住居・集落）。記録の時刻で新しいものだけを拾う。
-  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||e.type==='trade'||e.type==='friendship'||e.type==='raid'||e.type==='custom'||e.type==='festival'||e.type==='frontier'||e.type==='weapons'||e.type==='cooking'||(e.type==='cave'&&!history.log.some(o=>o.type==='cave'&&o.species===e.species&&o.t<e.t))||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
+  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='relocation'||e.type==='nestReuse'||e.type==='contest'||(e.type==='death'&&e.cause==='territory')||e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||e.type==='trade'||e.type==='friendship'||e.type==='raid'||e.type==='custom'||e.type==='festival'||e.type==='frontier'||e.type==='weapons'||e.type==='cooking'||(e.type==='cave'&&!history.log.some(o=>o.type==='cave'&&o.species===e.species&&o.t<e.t))||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
   const nameOf=(id?:number)=>species.find(s=>s.id===id)?.name??'ある種族';
   // 集落の呼び名：種族名＋その種族の何番目の集落か（例「アムゴの第2集落」）。
   const townOf=(id?:number)=>{
@@ -55,7 +55,11 @@ function announce(){
   if(now.empty&&!heard.empty)message='この世界から生命の姿が消えました';
   else if(civic){
     told='civic';
-    message=civic.type==='epidemic'?`種族「${nameOf(civic.species)}」で病気が流行しています`:
+    message=civic.type==='relocation'? `「${nameOf(civic.species)}」が餌を求めて巣を移しました`:
+      civic.type==='nestReuse'?`「${nameOf(civic.species)}」が空いた巣を使い始めました`:
+      civic.type==='contest'?'餌場や巣をめぐる争いが起きました':
+      civic.type==='death'?'縄張り争いで生命が失われました':
+      civic.type==='epidemic'?`種族「${nameOf(civic.species)}」で病気が流行しています`:
       civic.type==='epidemicEnd'?`種族「${nameOf(civic.species)}」の病気の流行が収まりました`:
       civic.type==='disaster'?(civic.disaster==='flood'?'洪水が起きました':civic.disaster==='eruption'?'火山が噴火しました':'山火事が起きました'):
       civic.type==='tools'?`種族「${nameOf(civic.species)}」が道具を使い始めました`:

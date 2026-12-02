@@ -30,6 +30,8 @@ type Parts={
   legs:{hip:T.Group;knee:T.Group;splay:number}[]; arms:T.Group[]; wings:{root:T.Group;side:number;flat:boolean}[];
   fins:T.Mesh[]; ears:T.Group[]; eyes:T.Mesh[]; segments:T.Group[]; tentacles:T.Group[];
   tool?:T.Mesh; tip?:T.Mesh;
+  /** リーダーの羽飾り（段階12）。 */
+  crown?:T.Group;
   /** 立っているときの胴体の高さと、眠ると下がる量。 */
   ride:number; drop:number; upright:number;
 };
@@ -141,6 +143,14 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
     if(mode==='biped'&&form.primate&&L.hair)s(head,form.primate>=4?dark:coat,0,.13,-.02,headR*1.07,headR*.8,headR*1.07);
     if(mode==='biped'&&form.primate&&(form.primate??0)<=2)s(head,coat,0,.06,-.02,headR*1.12,headR*1.05,headR*1.05);
   }else if(mode==='serpent'){s(head,coat,0,.02,.02,headR*1.05,headR*.75,headR*1.3);}
+  // リーダーの羽飾り：頭の鉢巻きと、立てた羽。ふだんは隠しておく。
+  if(detailed){
+    const crown=new T.Group();crown.visible=false;head.add(crown);
+    const band=new T.MeshStandardMaterial({color:0xc0392b,roughness:.6}), plume=new T.MeshStandardMaterial({color:0xf3d36a,roughness:.5});
+    shape(crown,band,0,headR*.55,0,headR*1.04,headR*.16,headR*1.04);
+    for(const k of [-1,0,1]){const f=shape(crown,plume,k*headR*.25,headR*1.05,-headR*.55,.035,headR*.75,.06,cone);f.rotation.x=-.35;f.rotation.z=-k*.25;}
+    P.crown=crown;
+  }
   // 鼻先・くちばし。
   const snout=L.snout??0;
   if(L.beak){
@@ -322,7 +332,8 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
   let shownSick=0, shownGlow=-1;
   const mode=form.mode, crawl=mode==='serpent'||mode==='fish'||mode==='tentacle'||mode==='blob';
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
-  function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false,flying=false,armed=false){
+  function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false,flying=false,armed=false,leader=false){
+    if(P.crown)P.crown.visible=leader;
     if(P.tool){P.tool.visible=holding;P.tool.scale.y=armed?.62:.42;if(P.tip)P.tip.visible=armed;}
     const ill=c.sick??0;
     if(Math.abs(ill-shownSick)>.02){shownSick=ill;coat.color.copy(healthy).lerp(pale,ill*.7);}

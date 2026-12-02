@@ -21,7 +21,7 @@ export type Genome = {
   /** 図鑑の型の番号（段階11、bestiary.ts）。古い個体は読み込み時に決まる。 */
   form?:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest';
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence';
 type Memory = {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
@@ -81,7 +81,7 @@ export type Food = Point & {amount:number; age?:number; bare?:number; water?:boo
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
 export const MAX_PLANTS=420;
-export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'|'relocation'|'nestReuse'|'contest'|'arrival'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'|'territory'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom};
+export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'|'relocation'|'nestReuse'|'contest'|'arrival'|'leader'|'order'|'fenced'|'house'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'|'territory'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom; order?:OrderKind};
 /** 巣。子を産んだ親が作り、家族が眠る。使われないと朽ちて消える。level 2 は道具を使う種族が建てた住居。 */
 export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number; vacantAt?:number; lastOccupied?:number; scarcity?:number};
 /** 集落。同じ種族の住居が近くに3軒以上集まると生まれる。 */
@@ -95,7 +95,17 @@ export type Settlement = Point & {id:number; species:number; founded:number; aba
   /** 祭りが終わる時刻。 */
   festival?:number; trades?:number;
   /** 最後に訪問者を送り出した時刻。 */
-  sent?:number};
+  sent?:number;
+  /** 群れのリーダー（個体のID、段階12）と、出している指示。 */
+  leader?:number; order?:Order; orderAt?:number;
+  /** 集落を囲む柵のできぐあい（0〜1）。1になると、ほかの種族の動物は中へ入れない。 */
+  fence?:number};
+/** リーダーの指示：狩り・家作り・釣り・柵作り・大きな家。 */
+export type OrderKind='hunt'|'build'|'fish'|'fence'|'house';
+export const orderNames:Record<OrderKind,string>={hunt:'狩り',build:'家作り',fish:'釣り',fence:'柵作り',house:'大きな家作り'};
+export type Order={kind:OrderKind; until:number; target?:number; spot?:Point};
+/** 柵の半径（m）。 */
+export const FENCE_RADIUS=7;
 /** 集落の風習：踊り（火の周りを回る）、歌（火を囲んで揺れる）、石の輪、旗。 */
 export const CUSTOMS=['dance','song','stones','banners'] as const;
 export type Custom=typeof CUSTOMS[number];
@@ -271,9 +281,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   const standingTrees=()=>(state.trees??[]).filter(t=>t.dead===undefined&&t.growth>=TREE_SOLID);
   /** 木から降りる：木の根元のまわりで通れる場所へ。見つからなければ木の上に残る。 */
   function descend(c:Creature,tree?:Point){
-    const at=tree??c, r=.45+bodyRadius(c.genes)+.12;
-    for(let i=0;i<12;i++){
-      const a=i/12*Math.PI*2+rng()*.3, x=at.x+Math.cos(a)*r, z=at.z+Math.sin(a)*r;
+    const at=tree??c, base=.45+bodyRadius(c.genes)+.12;
+    // 木の根元が混み合っていれば、少しずつ遠くへ降りる場所を探す（木の上から降りられず飢えないように）。
+    for(let i=0;i<36;i++){
+      const r=base+Math.floor(i/12)*.7, a=i/12*Math.PI*2+rng()*.3, x=at.x+Math.cos(a)*r, z=at.z+Math.sin(a)*r;
       if(land.walkable(x,z,bodyRadius(c.genes))&&state.creatures.every(p=>p===c||p.flying||p.perch!==undefined||Math.hypot(p.x-x,p.z-z)>(bodyRadius(c.genes)+bodyRadius(p.genes)))){
         c.x=x;c.z=z;c.perch=undefined;c.action='walk';c.target={x,z};c.rethink=0;return true;
       }
@@ -747,6 +758,83 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   /** 洞穴の中にいるか（眠っている個体は外から狙われにくく、寒さ暑さもしのげる）。 */
   const inCave=(c:Creature)=>c.action==='sleep'&&!c.moving&&state.caves!.some(v=>v.progress>=1&&distance(v,c)<1.2);
+  /** 柵：ほかの種族の動物は、柵のできた集落の内側へ進めない（外へ出るのは自由）。 */
+  function fenceStops(c:Creature,x:number,z:number){
+    for(const t of towns){
+      if(t.abandoned!==undefined||(t.fence??0)<1||t.species===c.species)continue;
+      const now=Math.hypot(c.x-t.x,c.z-t.z), next=Math.hypot(x-t.x,z-t.z);
+      if(next<FENCE_RADIUS&&next<now)return true;
+    }
+    return false;
+  }
+  /** 柵の内側にいる住人は、外の捕食者から狙われない。 */
+  const fencedIn=(hunter:Creature,prey:Creature)=>towns.some(t=>t.abandoned===undefined&&(t.fence??0)>=1&&t.species===prey.species&&hunter.species!==t.species&&
+    distance(prey,t)<FENCE_RADIUS&&distance(hunter,t)>=FENCE_RADIUS);
+  /** 集落の近くの水辺（陸の上で、すぐ隣が水の場所）。 */
+  function shoreNear(t:Settlement):Point|undefined{
+    for(let i=0;i<60;i++){
+      const a=rng()*Math.PI*2, r=2+rng()*16, x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
+      if(!land.walkable(x,z,.4))continue;
+      for(let k=0;k<6;k++){const b=k/6*Math.PI*2;if(land.swimmable(x+Math.cos(b)*.9,z+Math.sin(b)*.9))return {x,z};}
+    }
+    return undefined;
+  }
+  /**
+   * 群れのリーダー（段階12）：集落の大人のうち、賢く強く、群れをまとめる力があり、経験を積んだ者がリーダーになる。
+   * リーダーは約2分半ごとに群れの様子を見て指示を出す：外敵がいれば柵作りや狩り、蓄えが乏しければ狩りや釣り、
+   * 住居が足りなければ家作り、ゆとりがあれば大きな家作りや柵作り。仲間は指示された仕事を優先する。
+   */
+  function lead(t:Settlement){
+    // リーダーは亡くなるか、集落から遠く離れるまで続ける。
+    let leader=state.creatures.find(c=>c.id===t.leader&&c.species===t.species&&distance(c,t)<30);
+    if(!leader)t.leader=undefined;
+    const members=state.creatures.filter(c=>c.species===t.species&&isAdult(c)&&distance(c,t)<20);
+    if(members.length<3){t.order=undefined;return;}
+    if(!leader){
+      // 経験は年とともに増えるが、寿命の近い者は選ばれにくい（すぐに代替わりしないように）。
+      const merit=(c:Creature)=>{const life=c.age/lifeOf(c.genes);return c.genes.intelligence*.5+c.genes.strength*.25+c.genes.social*.25+Math.min(1,life*2)*.25-(life>.75?.4:0);};
+      leader=members.reduce((m,c)=>merit(c)>merit(m)?c:m);
+      t.leader=leader.id;t.order=undefined;
+      record({t:state.elapsed,type:'leader',id:leader.id,generation:leader.generation,species:t.species,other:t.id});
+    }
+    if(t.order&&state.elapsed>=t.order.until)t.order=undefined;
+    if(t.order||state.elapsed-(t.orderAt??-1e9)<150)return;
+    t.orderAt=state.elapsed;
+    const g=leader.genes, armedKin=members.some(armed);
+    const danger=state.creatures.find(p=>p.species!==t.species&&p.genes.diet!=='plant'&&!p.flying&&distance(p,t)<12);
+    const huts=state.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&distance(n,t)<9);
+    const hungry=members.reduce((s,c)=>s+c.hunger,0)/members.length;
+    const prey=state.creatures.filter(p=>p.species!==t.species&&p.genes.diet!=='meat'&&distance(p,t)<22&&!p.flying&&
+      state.creatures.filter(o=>o.species===p.species).length>5).sort((a,b)=>distance(a,t)-distance(b,t))[0];
+    const give=(kind:OrderKind,extra:Partial<Order>={})=>{
+      t.order={kind,until:state.elapsed+120,...extra};
+      record({t:state.elapsed,type:'order',id:leader!.id,generation:leader!.generation,species:t.species,other:t.id,order:kind});
+    };
+    if(danger&&(t.fence??0)<1&&canUse(g,'fence'))return give('fence');
+    if(danger&&armedKin)return give('hunt',{target:danger.id});
+    if((t.store??0)<.35&&hungry>.3){
+      if(prey&&armedKin)return give('hunt',{target:prey.id});
+      const spot=canUse(g,'fishing')?shoreNear(t):undefined;
+      if(spot)return give('fish',{spot});
+    }
+    if(huts.length<Math.min(8,Math.ceil(members.length/2))&&state.nests.length<MAX_NESTS){
+      // 住居が足りない：建てる場所を決め（まだ巣がなければ新しく）、みんなで建てる。
+      if(!state.nests.some(n=>n.species===t.species&&(n.level??1)<2&&n.vacantAt===undefined&&distance(n,t)<10)){
+        for(let i=0;i<12;i++){
+          const a=rng()*Math.PI*2, r=2.5+rng()*3.5, x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
+          if(land.walkable(x,z,.5)&&state.nests.every(n=>Math.hypot(n.x-x,n.z-z)>1.4)){
+            state.nests.push({x,z,id:state.nextNest++,species:t.species,strength:1,built:state.elapsed});break;
+          }
+        }
+      }
+      return give('build');
+    }
+    const hut=huts.find(n=>n.level===2);
+    if(hut&&canUse(g,'house')&&(t.store??0)>.3)return give('house',{target:hut.id});
+    if((t.fence??0)<1&&canUse(g,'fence')&&(t.store??0)>.25)return give('fence');
+    const spot=canUse(g,'fishing')&&(t.store??0)<.7?shoreNear(t):undefined;
+    if(spot)return give('fish',{spot});
+  }
   function step(dt:number, daylight:number){
     state.elapsed+=dt;
     const env=environment(seed,settings,state.elapsed);
@@ -789,6 +877,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       // 蓄え：周りの実った植物から少しずつたまる。
       const ripe=state.food.filter(f=>!f.water&&f.amount>.5&&distance(f,t)<7).length;
       t.store=limit((t.store??0)+dt*.00007*Math.min(ripe,12));
+      lead(t);
       // 祭り：蓄えがあり、日が暮れたころに、ときどき開かれる（夜のあいだ、約1時間に1回の割合）。
       if(t.festival!==undefined&&state.elapsed>t.festival)t.festival=undefined;
       if(t.festival===undefined&&(t.store??0)>.2&&daylight<.45&&rng()<dt/3600){
@@ -843,7 +932,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             (g.fins||!f.water)&&foodCost(f)<bestMeal+2):undefined;
         const meal=familiarFood??plant;
         const pond=nearest(c,shore.filter(reachable));
-        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
+        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!fencedIn(c,p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         // 同じ種族の巣が近くにあれば、そこで眠る。
         const occupied=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&distance(n,c)<14&&reachable(n)));
@@ -919,7 +1008,39 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
         // 集落の暮らし（段階9）：空腹なら蓄えを食べ、祭りに加わり、ほかの集落を訪ねる。
         const own=homeTown(c);
-        if(own&&(own.store??0)>.08&&c.hunger>.6)options.push({action:'eat',score:c.hunger*1.45-distance(c,own)*.02,target:own});
+        // 柵の内側に取り残されたほかの種族の動物は、柵の外へ出ていく。
+        const trapped=!c.flying?towns.find(t=>t.abandoned===undefined&&(t.fence??0)>=1&&t.species!==c.species&&distance(c,t)<FENCE_RADIUS):undefined;
+        if(trapped){
+          const a=Math.atan2(c.z-trapped.z,c.x-trapped.x), out={x:trapped.x+Math.cos(a)*(FENCE_RADIUS+1.5),z:trapped.z+Math.sin(a)*(FENCE_RADIUS+1.5)};
+          if(passable(g,out.x,out.z))options.push({action:'walk',score:1.3,target:out});
+        }
+        // リーダーの指示（段階12）：集落の大人は、指示された仕事を優先する。
+        const order=own?.order&&state.elapsed<own.order.until&&adult&&usesTools(c)&&c.hunger<.5&&c.thirst<.55&&c.fatigue<.65?own.order:undefined;
+        if(order&&own){
+          if(order.kind==='hunt'){
+            const quarry=state.creatures.find(p=>p.id===order.target&&p.health>0);
+            if(quarry&&quarry.species!==c.species)options.push({action:'hunt',score:.8+(armed(c)?.15:0)-distance(c,quarry)*.01,target:quarry,peer:quarry.id});
+          }else if(order.kind==='fish'&&order.spot&&canUse(g,'fishing')){
+            const a=rng()*Math.PI*2, spot={x:order.spot.x+Math.cos(a)*.7,z:order.spot.z+Math.sin(a)*.7};
+            options.push({action:'fish',score:.76,target:passable(g,spot.x,spot.z)?spot:order.spot});
+          }else if(order.kind==='build'){
+            const site=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,own)<10));
+            if(site)options.push({action:'build',score:.76,target:site});
+          }else if(order.kind==='house'){
+            const hut=state.nests.find(n=>n.id===order.target&&n.level===2);
+            if(hut)options.push({action:'build',score:.76,target:hut});
+          }else if(order.kind==='fence'&&(own.fence??0)<1){
+            for(let i=0;i<6;i++){
+              const a=c.id*2.4+i*1.1+rng()*.5, x=own.x+Math.cos(a)*FENCE_RADIUS, z=own.z+Math.sin(a)*FENCE_RADIUS;
+              if(passable(g,x,z)){options.push({action:'fence',score:.76,target:{x,z}});break;}
+            }
+          }
+        }
+        if(own&&(own.store??0)>.08&&c.hunger>.5){
+          // 蓄えは集落の火のまわりで食べる（真ん中は混み合うので、少し離れた場所へ）。
+          const a=rng()*Math.PI*2, spot={x:own.x+Math.cos(a)*1.5,z:own.z+Math.sin(a)*1.5};
+          options.push({action:'eat',score:c.hunger*1.5-distance(c,own)*.02,target:passable(g,spot.x,spot.z)?spot:own});
+        }
         if(own&&own.festival!==undefined&&adult&&canUse(g,'trade')&&c.hunger<.6&&c.thirst<.6&&c.fatigue<.7){
           const a=rng()*Math.PI*2, r=1.5+rng()*.8, x=own.x+Math.cos(a)*r, z=own.z+Math.sin(a)*r;
           if(passable(g,x,z))options.push({action:'celebrate',score:.62+g.social*.3,target:{x,z}});
@@ -951,10 +1072,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
         if(mate)options.push({action:'court',score:c.fertility*1.15+g.social*.12-distance(c,mate)*.02-c.hunger*.3,target:mate,peer:mate.id});
         // 木登り：登れる個体は、危険が迫ると近くの木に逃げ、眠るときも木の上を選ぶことがある。
-        const roost=canClimb(g)&&c.perch===undefined&&!c.flying?nearest(c,standingTrees().filter(t=>distance(c,t)<6&&reachable(t))):undefined;
+        const roost=canClimb(g)&&c.perch===undefined&&!c.flying?nearest(c,standingTrees().filter(t=>distance(c,t)<6&&reachable(t)&&!fenceStops(c,t.x,t.z))):undefined;
         // 猿のなかまは、お腹がすくと実のなった木に登って木の実を食べる。
         const orchard=canClimb(g)&&g.diet!=='meat'&&c.perch===undefined&&!c.flying&&c.hunger>.28?
-          nearest(c,standingTrees().filter(t=>(t.fruit??0)>=1&&distance(c,t)<14&&reachable(t))):undefined;
+          nearest(c,standingTrees().filter(t=>(t.fruit??0)>=1&&distance(c,t)<14&&reachable(t)&&!fenceStops(c,t.x,t.z))):undefined;
         if(orchard)options.push({action:'climb',score:c.hunger*1.6+.08-distance(c,orchard)*.012,target:orchard});
         if(roost&&danger&&distance(c,danger)<7)options.push({action:'climb',score:1.15+c.stress,target:roost});
         else if(roost&&c.fatigue>.45)options.push({action:'climb',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+.04,target:roost});
@@ -964,7 +1085,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           c.memory.danger={x:danger.x,z:danger.z};
         }
         // 行動の継続ボーナス。目的地に着く前や欲求が満たされる前に別の行動へ乗り換え続ける迷いを防ぐ。
-        const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5,relocate:.25};
+        const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5,relocate:.25,fish:.5,fence:.5};
         for(const o of options)if(o.action===c.action&&(need[o.action]??0)>.12)o.score+=.32;
         // 水の中だけで暮らす生き物は、陸の目的地（陸の草・巣・陸の獲物など）を選ばない。
         if(waterOnly(g))for(let i=options.length-1;i>0;i--)if(!land.swimmable(options[i].target.x,options[i].target.z))options.splice(i,1);
@@ -1033,12 +1154,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const direction=Math.atan2(aim.x-c.x,aim.z-c.z);
         // 飛んでいる個体は、島の上ならどこでも通れる（水・木・ほかの個体を越える）。
         const free=c.flying?(x:number,z:number)=>Math.hypot(x,z)<land.half-.35:
-          (x:number,z:number)=>passable(g,x,z)&&state.creatures.every(p=>p===c||p.health<=0||p.flying||p.perch!==undefined||Math.hypot(p.x-x,p.z-z)>(bodyRadius(g)+bodyRadius(p.genes)));
+          (x:number,z:number)=>passable(g,x,z)&&!fenceStops(c,x,z)&&state.creatures.every(p=>p===c||p.health<=0||p.flying||p.perch!==undefined||Math.hypot(p.x-x,p.z-z)>(bodyRadius(g)+bodyRadius(p.genes)));
         const stride=waypoint?Math.min(dt*speed,distance(c,waypoint)):Math.min(dt*speed,gap-reach);
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
         // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
         const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
-        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
+        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
         if(blocked&&!waypoint&&gap<reach+settle)arrived=true;
         else{
           // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
@@ -1080,7 +1201,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }else if(!arrived){
         /* 移動中 */
       }else if(c.action==='climb'){
-        const tree=nearest(c,standingTrees().filter(t=>distance(t,c)<reach+.9));
+        // 柵の内側の木には、外のほかの種族は登れない（木を伝って柵を越えないように）。
+        const tree=nearest(c,standingTrees().filter(t=>distance(t,c)<reach+.9&&!fenceStops(c,t.x,t.z)));
         if(tree){c.perch=tree.id;c.x=tree.x;c.z=tree.z;c.flying=false;}
         else c.rethink=0;
       }else if(c.action==='relocate'){
@@ -1096,15 +1218,17 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }else if(c.action==='drink'){
         c.thirst=limit(c.thirst-dt*.28);
       }else if(c.action==='eat'){
-        const f=nearest(c,state.food.filter(p=>p.amount>0&&(g.fins||!p.water)));
-        if(f&&distance(c,f)<1.4){
+        // 手の届く範囲（1.4m）でいちばん実りの多い植物を食べる（食べ尽くされた株の前で待ち続けないように）。
+        const f=state.food.filter(p=>p.amount>.02&&(g.fins||!p.water)&&distance(c,p)<1.4).reduce<Food|undefined>((m,p)=>!m||p.amount>m.amount?p:m,undefined);
+        if(f){
           // 腕のある2本脚の個体は、食べ物を集めるのが速い。
           const bite=Math.min(f.amount,dt*.25*appetite*(g.arms?1.4:1)*(usesTools(c)?1.3:1)*(f.water?habitatEfficiency(g,true):1));f.amount-=bite;c.hunger=limit(c.hunger-bite/appetite);
           c.memory.food={x:f.x,z:f.z};
         }else{
           // 集落の蓄えを食べる。
           const own=homeTown(c);
-          if(own&&distance(c,own)<2.4&&(own.store??0)>0){const bite=Math.min(own.store??0,dt*.12,c.hunger);own.store=limit((own.store??0)-bite);c.hunger=limit(c.hunger-bite*1.6);}
+          if(own&&distance(c,own)<3.2&&(own.store??0)>0){const bite=Math.min(own.store??0,dt*.12,c.hunger);own.store=limit((own.store??0)-bite);c.hunger=limit(c.hunger-bite*1.6);}
+          else c.rethink=Math.min(c.rethink,.3);
         }
       }else if(c.action==='dig'){
         const v=state.caves!.find(v=>v.species===c.species&&v.progress<1&&distance(v,c)<1.6);
@@ -1168,6 +1292,28 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           else c.hunger=limit(c.hunger-.35);
           record({t:state.elapsed,type:'death',id:peer.id,generation:peer.generation,cause:'predation'});
         }
+      }else if(c.action==='build'&&state.nests.some(n=>n.species===c.species&&n.level===2&&homeTown(c)?.order?.kind==='house'&&homeTown(c)?.order?.target===n.id&&distance(n,c)<1.9)){
+        // 大きな家（段階12）：リーダーの指示で、小屋を大きな家に建て替える。
+        const own=homeTown(c)!, hut=state.nests.find(n=>n.id===own.order!.target)!;
+        hut.progress=(hut.progress??0)+dt*.006*(.5+g.intelligence);hut.strength=1;c.fatigue=limit(c.fatigue+dt*.006);
+        if(hut.progress>=1){
+          hut.level=3;hut.progress=0;own.order=undefined;c.rethink=0;
+          record({t:state.elapsed,type:'house',id:hut.id,generation:c.generation,species:c.species,other:own.id});
+        }
+      }else if(c.action==='fish'){
+        // 釣り：水辺で道具を使って魚をとる。とれた魚は自分で食べ、残りは集落の蓄えになる。
+        const own=homeTown(c);
+        c.roasting=(c.roasting??14)-dt;
+        if(c.roasting<=0){
+          c.roasting=undefined;c.hunger=limit(c.hunger-.12);c.rethink=0;
+          if(own)own.store=limit((own.store??0)+.05);
+        }
+      }else if(c.action==='fence'){
+        const own=homeTown(c);
+        if(own&&(own.fence??0)<1){
+          own.fence=Math.min(1,(own.fence??0)+dt*.0026*(.5+g.strength));c.fatigue=limit(c.fatigue+dt*.006);
+          if(own.fence>=1){own.order=undefined;c.rethink=0;record({t:state.elapsed,type:'fenced',id:own.id,generation:c.generation,species:c.species});}
+        }else c.rethink=0;
       }else if(c.action==='build'){
         const site=state.nests.find(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,c)<1.6);
         if(site){

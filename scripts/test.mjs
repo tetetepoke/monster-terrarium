@@ -355,6 +355,50 @@ try {
     for(let i=0;i<20000;i++)calm.step(.075,.6);
     assert.ok(!calm.state.history.log.some(e=>e.type==='disaster')&&!calm.state.disaster);
   }
+  // ---- 段階7：遺伝的な種の分岐・卵・病気 ----
+  {
+    const {twoGroups,SPECIATION}=await server.ssrLoadModule('/src/species.ts');
+    const {oviparous,INCUBATION}=await server.ssrLoadModule('/src/ecosystem.ts');
+    // 旧データの遺伝子（免疫なし）も遺伝・距離の計算で扱える。
+    const legacyGenes={...mother.genes};delete legacyGenes.immunity;
+    const kid=inherit(legacyGenes,father.genes,random(5),mutationChance(8)).genes;
+    assert.ok(kid.immunity>=0&&kid.immunity<=1&&Number.isFinite(geneticDistance(legacyGenes,father.genes)));
+    // 2平均法は、遺伝子も場所も離れた2つの集団を分ける。
+    const base=ecosystem(7701,terrain(7701,preset(0,7701)),preset(0,7701)).state.creatures[1];
+    const groupA=Array.from({length:6},(_,i)=>({...base,id:100+i,x:-8+i*.3,z:-8,genes:{...base.genes,speed:.6,fur:.1,head:.1,body:.1,tail:.3,cold:.1}}));
+    const groupB=Array.from({length:5},(_,i)=>({...base,id:200+i,x:8+i*.3,z:8,genes:{...base.genes,speed:1.9,fur:.9,head:.9,body:.9,tail:.9,cold:.9}}));
+    const [big,small]=twoGroups([...groupA,...groupB],17);
+    assert.equal(big.length,6);assert.ok(small.every(c=>c.id>=200),'Separated populations are told apart');
+    // 長時間の運転で、卵が産まれて孵り、病気が流行して収まり、数値の遺伝子の違いで種族が分かれる。
+    const seed=7700, settings={...preset(0,seed),mutation:30}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const laid=new Set(), sickSeen=new Set();let hatched=0, recovered=0;
+    for(let i=0;i<48000*3;i++){
+      const before=new Set(st.eggs.map(e=>e.id));
+      sim.step(.075,Math.cos(i/4000)*.5+.5);
+      for(const e of st.eggs){laid.add(e.id);assert.ok(e.warmth<=1&&st.species.some(s=>s.id===e.species));}
+      for(const id of before)if(!st.eggs.some(e=>e.id===id)&&st.creatures.some(c=>c.id===id))hatched++;
+      if(i%100===0)for(const c of st.creatures){
+        if(c.sick){sickSeen.add(c.id);assert.ok(c.sick>0&&c.sick<=1&&!c.immune);}
+        if(c.immune&&sickSeen.has(c.id))recovered++;
+        assert.ok(c.genes.immunity>=0&&c.genes.immunity<=1);
+      }
+      assert.ok(st.creatures.length+st.eggs.length<=40);
+    }
+    assert.ok(laid.size>0&&hatched>0,`eggs laid ${laid.size}, hatched ${hatched}`);
+    assert.ok([...laid].every(id=>id<st.nextId),'Eggs reserve unique ids');
+    assert.ok(sickSeen.size>0&&recovered>0,`sick ${sickSeen.size}, recovered ${recovered}`);
+    const geneticSplits=st.species.filter(s=>s.born>0&&st.species.some(o=>o.id===s.ancestor&&o.key===s.key));
+    assert.ok(geneticSplits.length>0,'A species splits by genetic divergence');
+    assert.ok(st.creatures.every(c=>st.species.find(s=>s.id===c.species)?.extinct===undefined));
+    // 卵は親がいないと寒さで冷え、孵らない。
+    const cold={...preset(3,7790),disasters:0}, cl=terrain(7790,cold), cw=ecosystem(7790,cl,cold);
+    const mom=cw.state.creatures[0];
+    cw.state.eggs=[{x:mom.x+9,z:mom.z+9,id:cw.state.nextId++,genes:{...mom.genes},parents:[-1,-2],generation:2,species:99,laid:0,hatch:cw.state.elapsed+1e6,warmth:.2,nocturnal:false}];
+    for(let i=0;i<4000;i++)cw.step(.075,.5);
+    assert.equal(cw.state.eggs.filter(e=>e.species===99).length,0,'Unattended eggs chill in the cold');
+    assert.ok(oviparous({...mom.genes,shell:.9})&&!oviparous({...mom.genes,shell:.1,scales:.1}));
+  }
+  console.log('Stage 7 passed: genetic speciation, eggs laid, incubated and hatched, chilled eggs, disease spread and recovery.');
   console.log('Stage 6 passed: trees grow, die and fall, obstacles follow standing trees, disasters, wildfire and flood effects.');
   console.log('Stage 5 passed: catch-up plan, duration labels, fast-forwarded worlds keep their rules.');
   console.log('Stage 4 passed: tool discovery, dwellings, settlements with sowing, abandonment; none without tool users.');

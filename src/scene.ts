@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { terrain, random, preset, type Point, type Settings } from './world';
-import { MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
+import { MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
 import { creatureView } from './creatures';
@@ -36,7 +36,7 @@ export function makeScene(host:HTMLElement) {
   let bushes:ReturnType<typeof plantBushes>|undefined, weather:ReturnType<typeof precipitation>|undefined;
   let flash=0, lastPlants=0;
   let drawTrees:((list:(Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean})[])=>void)|undefined, lake:T.Mesh|undefined, flood=0;
-  let blaze:T.InstancedMesh|undefined;
+  let blaze:T.InstancedMesh|undefined, eggMesh:T.InstancedMesh|undefined;
   let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
   const fireMaterial=new T.MeshBasicMaterial({color:0xffa24a});
   let nextFocus=0;
@@ -95,7 +95,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
+    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   function build(worldSeed:number,settings:Settings){
@@ -262,6 +262,8 @@ export function makeScene(host:HTMLElement) {
     for(const m of [walls,roofs,fires]){m.count=0;m.frustumCulled=false;island.add(m);}
     // 災害の炎（噴火口・山火事）。
     blaze=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,24);blaze.count=0;blaze.frustumCulled=false;island.add(blaze);
+    // 卵：親の毛色を淡くした楕円。
+    eggMesh=new T.InstancedMesh(new T.SphereGeometry(1,10,8),new T.MeshStandardMaterial({roughness:.6}),MAX_EGGS);eggMesh.count=0;eggMesh.frustumCulled=false;island.add(eggMesh);
     lastPlants=0;
     return land;
   }
@@ -353,6 +355,14 @@ export function makeScene(host:HTMLElement) {
       if(bushes&&state&&now-lastPlants>400){
         lastPlants=now;bushes.update(state.food,land.height,env);
         if(state.trees&&drawTrees)drawTrees(state.trees);
+        if(eggMesh){
+          const list=(state.eggs??[]).slice(0,MAX_EGGS), dummy=new T.Object3D(), tint=new T.Color();
+          list.forEach((e,i)=>{
+            dummy.position.set(e.x,land.height(e.x,e.z)+.1,e.z);dummy.scale.set(.09,.12,.09);dummy.rotation.set(0,e.id,0);dummy.updateMatrix();
+            eggMesh!.setMatrixAt(i,dummy.matrix);eggMesh!.setColorAt(i,tint.setHSL(e.genes.hue,.25,.82-(1-e.warmth)*.25));
+          });
+          eggMesh.count=list.length;eggMesh.instanceMatrix.needsUpdate=true;if(eggMesh.instanceColor)eggMesh.instanceColor.needsUpdate=true;
+        }
         if(nests&&walls&&roofs){
           const list=state.nests.slice(0,MAX_NESTS);
           let n1=0,n2=0;

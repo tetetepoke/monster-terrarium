@@ -1,6 +1,7 @@
 // 種族の判定と命名。体の基本形（食性・脚の数・ヒレ）が同じ系統を一つの種族とみなす。
 // Three.js・DOM・IndexedDBに依存しない純粋な関数。
-import type { Genome } from './ecosystem';
+import type { Creature, Genome } from './ecosystem';
+import { numericGenes } from './genetics';
 
 export type Species = {
   id: number;
@@ -17,7 +18,42 @@ export type Species = {
   extinct?: number;
   /** 道具の使い方を見つけた時刻。まだなら undefined。 */
   tools?: number;
+  /** 病気が流行中か。 */
+  epidemic?: boolean;
 };
+
+/** 種の分岐とみなす、2つの集団の平均の遺伝的距離。 */
+export const SPECIATION = .19;
+
+/**
+ * 個体を遺伝子と住む場所の近さで2つの集団に分ける（2平均法）。多いほう・少ないほうの順に返す。
+ * 場所は遺伝子より軽く数え、離れて暮らす集団ほど分かれやすい。
+ */
+export function twoGroups(members: Creature[], half: number): [Creature[], Creature[]] | undefined {
+  if (members.length < 4) return undefined;
+  const keys = Object.keys(numericGenes) as (keyof typeof numericGenes)[];
+  const vec = (c: Creature) => [
+    ...keys.map(k => { const [min, max] = numericGenes[k]; return ((c.genes[k] ?? (min + max) / 2) - min) / (max - min); }),
+    c.x / half * 1.5, c.z / half * 1.5,
+  ];
+  const points = members.map(vec);
+  const dist = (a: number[], b: number[]) => a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0);
+  // 初期の中心：最初の個体から最も遠い個体と、そこから最も遠い個体。
+  let a = points.reduce((best, p) => dist(p, points[0]) > dist(best, points[0]) ? p : best, points[0]);
+  let b = points.reduce((best, p) => dist(p, a) > dist(best, a) ? p : best, points[0]);
+  let side: boolean[] = [];
+  for (let iter = 0; iter < 8; iter++) {
+    side = points.map(p => dist(p, a) <= dist(p, b));
+    const mean = (flag: boolean) => {
+      const group = points.filter((_, i) => side[i] === flag);
+      return group.length ? group[0].map((_, j) => group.reduce((s, p) => s + p[j], 0) / group.length) : (flag ? a : b);
+    };
+    a = mean(true); b = mean(false);
+  }
+  const first = members.filter((_, i) => side[i]), second = members.filter((_, i) => !side[i]);
+  if (!first.length || !second.length) return undefined;
+  return first.length >= second.length ? [first, second] : [second, first];
+}
 
 export const speciesKey = (g: Genome) => `${g.diet}-${g.legs}-${g.fins ? 1 : 0}`;
 

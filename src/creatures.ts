@@ -32,7 +32,7 @@ export function creatureView(c:Creature){
   const fins:T.Mesh[]=[];
   if(g.fins){
     for(const side of [-1,1]){
-      const fin=shape(upper,trim,side*.47,-.05,.05,.04,.16,.3,simple);fin.rotation.z=side*.5;fins.push(fin);
+      const fin=shape(upper,trim,side*.47,-.05,.05,.04,.10+g.aquatic*.12,.20+g.aquatic*.20,simple);fin.rotation.z=side*.5;fins.push(fin);
     }
     shape(upper,trim,0,.42,-.1,.035,.2,.32,simple);
   }
@@ -82,7 +82,7 @@ export function creatureView(c:Creature){
     arms.push(shoulder);
   }
   const tail=new T.Group(); tail.position.set(0,biped?-.1:.02,biped?-.3:-.52);body.add(tail);
-  if(g.fins)shape(tail,trim,0,0,-g.tail*.6,.03,.22,.16,simple);
+  if(g.fins)shape(tail,trim,0,0,-g.tail*.6,.03,.14+g.aquatic*.16,.16,simple);
   const tailTip=new T.Group();
   shape(tail,coat,0,0,-g.tail*.29,.137,.14,g.tail*.42);
   tailTip.position.z=-g.tail*.51;tail.add(tailTip);

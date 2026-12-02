@@ -1,6 +1,6 @@
 import './style.css';
 import { biomes, fields, preset } from './world';
-import { environment, weatherNames, worldAge } from './environment';
+import { dayPhase, dayPhaseNames, daylightAt, environment, weatherNames, worldAge, worldHour } from './environment';
 import { describe } from './species';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { customNames, ecosystem } from './ecosystem';
@@ -104,15 +104,16 @@ const dates=new Intl.DateTimeFormat('ja-JP',{month:'long',day:'numeric',weekday:
 const times=new Intl.DateTimeFormat('ja-JP',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function updateTime(now:number){
   const date=new Date(now);
-  const localHour=date.getHours()+date.getMinutes()/60;
   const length=snapshot?.settings.day??24;
-  const hour=(localHour+(snapshot?(now-snapshot.born)/3600000*(24/length-1):0))%24;
-  const solar=Math.cos((hour-12)/24*Math.PI*2);
-  daylight=Math.max(0,Math.min(1,.25+solar*.9));
+  const hour=worldHour(date,snapshot?.born??now,snapshot?length:24);
+  daylight=daylightAt(hour);
   if(!snapshot)return;
   get('time').textContent=times.format(date);
   const env=environment(snapshot.seed,snapshot.settings,snapshot.state.elapsed);
   get('date').textContent=`${dates.format(date)}　${env.season}・${weatherNames[env.weather]} ${Math.round(env.temperature)}℃`;
+  // 世界の中の昼夜（描画と同じ世界の時計）。現実の時計とは別に小さく添える。
+  const phase=dayPhase(hour);
+  const phaseLabel=get('phase');phaseLabel.textContent=`世界は${dayPhaseNames[phase]}`;phaseLabel.dataset.phase=phase;
   const age=worldAge(snapshot.settings,snapshot.state.elapsed);
   get('age').textContent=`世界の経過 ${age.days}日${age.hours}時間${age.minutes}分`;
   clock.style.setProperty('--shift',`${Math.floor(now/60000)%5*2}px`);

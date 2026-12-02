@@ -55,3 +55,4 @@ select,button{font:inherit;width:100%;border-radius:11px;padding:12px 14px}selec
 }
 #game-over strong {font-size:clamp(26px,7vw,64px);font-weight:500}
 #game-over span {color:#c9cfc4;font-size:14px}
+#phase{font-size:.9em;padding:0 8px;border-radius:10px;background:#0b1a1440;letter-spacing:.04em}#phase[data-phase=night]{background:#22335866;color:#dfe8ff}#phase[data-phase=evening],#phase[data-phase=morning]{background:#5a3f2640}

@@ -24,7 +24,7 @@ export function animalMotif(g:Pick<Creature['genes'],'diet'|'fins'|'legs'>){
 /** 夜の輪郭の明るさ（0〜1）。描画側が毎フレーム設定する。 */
 let nightGlow=0;
 export const setNightGlow=(value:number)=>{nightGlow=value;};
-export function creatureView(c:Creature){
+export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'>){
   const g=c.genes, root=new T.Group(), body=new T.Group();
   root.add(body);root.scale.setScalar(g.size*growth(c));
   const motif=animalMotif(g);

@@ -15,25 +15,39 @@ const randomSeed=crypto.getRandomValues(new Uint32Array(1))[0];
 let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<typeof ecosystem>|undefined;
 let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
-let heard:{generation:number;births:number;empty:boolean;species:Set<number>}|undefined, quietUntil=0;
+let heard:{generation:number;births:number;empty:boolean;species:Set<number>}|undefined, quietUntil=0, lastCivic=-1;
 /** 生態系の出来事のうち、観察者に伝える価値があるものだけを穏やかに通知する。 */
 function announce(){
   if(!snapshot)return;
   const {history,creatures,species}=snapshot.state;
   const alive=new Set(species.filter(s=>s.extinct===undefined).map(s=>s.id));
   const now={generation:history.generation,births:history.births,empty:creatures.length===0,species:alive};
-  if(!heard){heard=now;return;}
+  if(!heard){heard=now;lastCivic=history.log.reduce((m,e)=>Math.max(m,e.t),0);return;}
   if(Date.now()<quietUntil)return;
   const born=species.find(s=>alive.has(s.id)&&!heard!.species.has(s.id));
   const lost=species.find(s=>heard!.species.has(s.id)&&!alive.has(s.id));
-  let message='';
+  // 文明の出来事（道具・最初の住居・集落）。記録の時刻で新しいものだけを拾う。
+  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
+  const nameOf=(id?:number)=>species.find(s=>s.id===id)?.name??'ある種族';
+  let message='', told:'born'|'lost'|'civic'|'other'='other';
   if(now.empty&&!heard.empty)message='この世界から生命の姿が消えました';
-  else if(born)message=`新しい種族「${born.name}」が誕生しました（${describe(born.key)}）`;
-  else if(lost)message=`種族「${lost.name}」が絶滅しました`;
+  else if(civic){
+    told='civic';
+    message=civic.type==='tools'?`種族「${nameOf(civic.species)}」が道具を使い始めました`:
+      civic.type==='dwelling'?`種族「${nameOf(civic.species)}」が住居を建てました`:
+      civic.type==='settlement'?`種族「${nameOf(civic.species)}」の集落が生まれました`:`「${nameOf(civic.species)}」の集落が無人になりました`;
+  }
+  else if(born){told='born';message=`新しい種族「${born.name}」が誕生しました（${describe(born.key)}）`;}
+  else if(lost){told='lost';message=`種族「${lost.name}」が絶滅しました`;}
   else if(now.generation>heard.generation)message=`第${now.generation}世代の生命体が誕生しました`;
   else if(now.births>0&&heard.births===0)message='新しい生命が誕生しました';
   // 一度に一つずつ伝える。伝えなかった出来事は次の機会に回す。
-  heard={...now,species:born||lost?new Set([...heard.species].filter(id=>id!==lost?.id).concat(born?[born.id]:[])):alive};
+  if(told==='civic')lastCivic=civic!.t;
+  const known=new Set(heard.species);
+  if(told==='born')known.add(born!.id);
+  if(told==='lost')known.delete(lost!.id);
+  heard={...now,generation:told==='other'?now.generation:heard.generation,births:told==='other'?now.births:heard.births,
+    species:told==='other'&&!born&&!lost?alive:known};
   if(message){notice(message);quietUntil=Date.now()+12000;}
 }
 function notice(message:string){
@@ -70,7 +84,8 @@ function updateTime(now:number){
   // 生命の数と最新の世代。観察のための表示で、操作は伴わない。
   get('population').textContent=`生命 ${snapshot.state.creatures.length}`;
   const kinds=snapshot.state.species.filter(s=>s.extinct===undefined).length;
-  get('generation').textContent=`${kinds}種族・第${snapshot.state.history.generation}世代まで`;
+  const towns=(snapshot.state.settlements??[]).filter(t=>t.abandoned===undefined).length;
+  get('generation').textContent=`${kinds}種族${towns?`・集落${towns}`:''}・第${snapshot.state.history.generation}世代まで`;
   if(now>notifyUntil)event.textContent='';
 }
 async function start(){

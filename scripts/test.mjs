@@ -222,6 +222,39 @@ try {
     assert.ok(st.species.filter(x=>x.born>0).every(x=>x.ancestor!==null),'New species record their ancestor');
     const ids=st.species.map(x=>x.id);assert.equal(new Set(ids).size,ids.length);
   }
+  // ---- 段階4：道具・住居・集落 ----
+  {
+    const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
+    const seed=6200, settings=preset(6,seed), land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    // 腕のない初期個体だけの世界では、道具も住居も生まれない。
+    const plain=ecosystem(seed,land,settings);
+    for(let i=0;i<8000;i++)plain.step(.075,.6);
+    assert.ok(plain.state.species.every(x=>x.tools===undefined),'No tools without arms');
+    assert.ok(plain.state.nests.every(n=>(n.level??1)<2),'No dwellings without a tool-using species');
+    // 知能の高い2本脚の種族は、道具を見つけ、住居を建て、集落をつくる。
+    for(const c of st.creatures){c.genes.diet='plant';c.genes.legs=2;c.genes.arms=true;c.genes.intelligence=.8+((c.id*.37)%.15);c.genes.social=.7;}
+    st.species=[{id:0,key:speciesKey(st.creatures[0].genes),name:speciesName(0,seed),born:0,ancestor:null,peak:14}];
+    for(const c of st.creatures)c.species=0;
+    let sowed=0;
+    for(let i=0;i<48000;i++){
+      const before=st.food.length;
+      sim.step(.075,Math.cos(i/4000)*.5+.5);
+      if(st.creatures.some(c=>c.action==='sow'))sowed+=Math.max(0,st.food.length-before);
+    }
+    assert.ok(st.species[0].tools!==undefined,'A clever two-legged species discovers tools');
+    const homes=st.nests.filter(n=>(n.level??1)>=2);
+    assert.ok(homes.length>=3,`dwellings ${homes.length}`);
+    const towns=(st.settlements??[]).filter(t=>t.abandoned===undefined);
+    assert.ok(towns.length>=1,'A settlement forms around clustered dwellings');
+    for(const t of towns)assert.ok(st.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&Math.hypot(n.x-t.x,n.z-t.z)<9).length>=2);
+    assert.ok(st.food.filter(f=>!f.water&&towns.some(t=>Math.hypot(f.x-t.x,f.z-t.z)<6.5)).length>0,'Plants grow around the settlement');
+    assert.ok(st.creatures.length<=40);
+    // 住む者がいなくなった集落は無人になる。
+    st.creatures=[];
+    sim.step(.075,.5);
+    assert.ok((st.settlements??[]).every(t=>t.abandoned!==undefined),'Settlements without people are abandoned');
+  }
+  console.log('Stage 4 passed: tool discovery, dwellings, settlements with sowing, abandonment; none without tool users.');
   console.log('Stage 3 passed: species by body plan, branching and extinction, nests, juveniles following parents.');
   console.log('Stage 2 passed: two-legged bodies with arms, fins in water-adapted lineages, swimming and algae.');
   console.log('Stage 1 passed: reproducible seasons and weather, climate-appropriate weather, plant growth, seeding and withering.');

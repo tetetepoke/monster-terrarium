@@ -11,7 +11,7 @@ export const numericGenes: Record<Exclude<NumericGene, 'eyes' | 'legs' | 'wings'
   horns: [0, 1], ears: [0, 1], fur: [0, 1], scales: [0, 1], shell: [0, 1], hue: [0, 1], pattern: [0, 1],
   glow: [0, 1], speed: [.5, 2], strength: [0, 1], cold: [0, 1], heat: [0, 1], aquatic: [0, 1],
   metabolism: [.5, 1.6], intelligence: [0, 1], curiosity: [0, 1], aggression: [0, 1], social: [0, 1],
-  fertility: [0, 1], lifespan: [60, 260],
+  fertility: [0, 1], lifespan: [60, 260], immunity: [0, 1],
 };
 const keys = Object.keys(numericGenes) as (keyof typeof numericGenes)[];
 const diets: Genome['diet'][] = ['plant', 'mixed', 'meat'];
@@ -38,7 +38,8 @@ export function inherit(a: Genome, b: Genome, rng: Rng, chance: number): { genes
   for (const key of keys) {
     const [min, max] = numericGenes[key];
     const span = max - min;
-    let value = (rng() < .5 ? a[key] : b[key]) + gaussian(rng) * span * .015;
+    // 段階7より前の個体は免疫の遺伝子を持たないため、範囲の中央とみなす。
+    let value = (rng() < .5 ? a[key] ?? (min + max) / 2 : b[key] ?? (min + max) / 2) + gaussian(rng) * span * .015;
     if (rng() < chance) { value += gaussian(rng) * span * .14; mutations++; }
     child[key] = key === 'hue' ? ((value % 1) + 1) % 1 : Math.max(min, Math.min(max, value));
   }
@@ -68,7 +69,8 @@ export function geneticDistance(a: Genome, b: Genome) {
   let sum = 0;
   for (const key of keys) {
     const [min, max] = numericGenes[key];
-    let d = Math.abs(a[key] - b[key]) / (max - min);
+    const mid = (min + max) / 2;
+    let d = Math.abs((a[key] ?? mid) - (b[key] ?? mid)) / (max - min);
     if (key === 'hue') d = Math.min(d, 1 - d) * 2;
     sum += d;
   }

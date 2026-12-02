@@ -36,18 +36,24 @@ function announce(){
   const born=species.find(s=>alive.has(s.id)&&!heard!.species.has(s.id));
   const lost=species.find(s=>heard!.species.has(s.id)&&!alive.has(s.id));
   // 文明の出来事（道具・最初の住居・集落）。記録の時刻で新しいものだけを拾う。
-  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
+  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
   const nameOf=(id?:number)=>species.find(s=>s.id===id)?.name??'ある種族';
   let message='', told:'born'|'lost'|'civic'|'other'='other';
   if(now.empty&&!heard.empty)message='この世界から生命の姿が消えました';
   else if(civic){
     told='civic';
-    message=civic.type==='disaster'?(civic.disaster==='flood'?'洪水が起きました':civic.disaster==='eruption'?'火山が噴火しました':'山火事が起きました'):
+    message=civic.type==='epidemic'?`種族「${nameOf(civic.species)}」で病気が流行しています`:
+      civic.type==='epidemicEnd'?`種族「${nameOf(civic.species)}」の病気の流行が収まりました`:
+      civic.type==='disaster'?(civic.disaster==='flood'?'洪水が起きました':civic.disaster==='eruption'?'火山が噴火しました':'山火事が起きました'):
       civic.type==='tools'?`種族「${nameOf(civic.species)}」が道具を使い始めました`:
       civic.type==='dwelling'?`種族「${nameOf(civic.species)}」が住居を建てました`:
       civic.type==='settlement'?`種族「${nameOf(civic.species)}」の集落が生まれました`:`「${nameOf(civic.species)}」の集落が無人になりました`;
   }
-  else if(born){told='born';message=`新しい種族「${born.name}」が誕生しました（${describe(born.key)}）`;}
+  else if(born){
+    told='born';
+    const parent=species.find(s=>s.id===born.ancestor);
+    message=parent&&parent.key===born.key?`「${parent.name}」から新しい種族「${born.name}」が分かれました`:`新しい種族「${born.name}」が誕生しました（${describe(born.key)}）`;
+  }
   else if(lost){told='lost';message=`種族「${lost.name}」が絶滅しました`;}
   else if(now.generation>heard.generation)message=`第${now.generation}世代の生命体が誕生しました`;
   else if(now.births>0&&heard.births===0)message='新しい生命が誕生しました';

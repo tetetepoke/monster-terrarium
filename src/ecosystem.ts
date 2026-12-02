@@ -1,7 +1,7 @@
 import { random, type Point, type Terrain, type Settings } from './world';
-import { geneticDistance, inherit, mutationChance } from './genetics';
+import { averageGenes, geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
-import { speciesKey, speciesName, type Species } from './species';
+import { SPECIATION, speciesKey, speciesName, twoGroups, type Species } from './species';
 import { makeNature, type Disaster, type DisasterKind, type Tree } from './nature';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
@@ -9,6 +9,8 @@ export type Genome = {
   scales:number; shell:number; hue:number; pattern:number; glow:number; speed:number; strength:number;
   cold:number; heat:number; aquatic:number; diet:'plant'|'meat'|'mixed'; metabolism:number;
   intelligence:number; curiosity:number; aggression:number; social:number; fertility:number; lifespan:number;
+  /** 病気へのかかりにくさと治りやすさ（段階7で追加。旧データの個体は0.5として読み込む）。 */
+  immunity:number;
 };
 export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow';
 type Memory = {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
@@ -32,13 +34,24 @@ export type Creature = Point & {
   side?:number;
   /** 種族ID。 */
   species:number;
+  /** 病気の重さ（0〜1）。かかっていなければ undefined。 */
+  sick?:number;
+  /** 病気が治ってから、再びかからない残り時間（シミュレーション秒）。 */
+  immune?:number;
 };
+/** 卵。甲羅や鱗の発達した系統が産む。巣で温められて孵る。 */
+export type Egg = Point & {id:number; genes:Genome; parents:number[]; generation:number; species:number; laid:number; hatch:number; warmth:number; nocturnal:boolean};
+export const MAX_EGGS=24;
+/** 卵が孵るまでの時間（シミュレーション秒、進化速度100%）。 */
+export const INCUBATION=100;
+/** 卵で産むか：甲羅か鱗が発達した系統。 */
+export const oviparous=(g:Genome)=>g.shell>.67||g.scales>.72;
 /** 食料になる植物。amount は実りの量（0〜1）。age は芽生えからの時間、bare は食べ尽くされた状態が続いた時間。 */
 export type Food = Point & {amount:number; age?:number; bare?:number; water?:boolean};
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
 export const MAX_PLANTS=320;
-export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'; species?:number; disaster?:DisasterKind};
+export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'; species?:number; disaster?:DisasterKind};
 /** 巣。子を産んだ親が作り、家族が眠る。使われないと朽ちて消える。level 2 は道具を使う種族が建てた住居。 */
 export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number};
 /** 集落。同じ種族の住居が近くに3軒以上集まると生まれる。 */
@@ -50,7 +63,9 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   /** 木（段階6）。旧データにはなく、読み込み時に地形の木から作る。 */
   trees?:Tree[]; nextTree?:number;
   /** 進行中の災害。 */
-  disaster?:Disaster|null };
+  disaster?:Disaster|null;
+  /** 卵（段階7）。 */
+  eggs?:Egg[] };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
@@ -107,9 +122,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       fur:rng(),scales:rng(),shell:rng(),hue:id%5===0?.045+rng()*.035:.18+rng()*.29,pattern:rng(),glow:rng(),
       speed:.8+rng()*.7,strength:rng(),cold:rng(),heat:rng(),aquatic:rng(),
       diet:id%5===0?'meat':id%4===0?'mixed':'plant',metabolism:.75+rng()*.65,intelligence:rng(),
-      curiosity:rng(),aggression:id%5===0?.6+rng()*.4:rng()*.25,social:rng(),fertility:rng(),lifespan:90+rng()*120};
+      curiosity:rng(),aggression:id%5===0?.6+rng()*.4:rng()*.25,social:rng(),fertility:rng(),lifespan:90+rng()*120,immunity:rng()};
     // 初期個体は若い成体から始め、観察を始めて間もなく世代交代が見えるようにする。
-    const age=lifeOf(genes)*(.22+rng()*.22);
+    const age=lifeOf(genes)*(.22+rng()*.12);
     founders.push({...place((x,z)=>founders.every(c=>Math.hypot(x-c.x,z-c.z)>1.2)),id,genes,hunger:.28+rng()*.47,thirst:rng()*.53,fatigue:rng()*.63,
       age,health:1,stress:0,alert:0,loneliness:0,temperature:settings.temperature,fertility:0,
       action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:id%4===0,target:place(),rethink:0,
@@ -127,6 +142,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   const plantCap=Math.min(MAX_PLANTS,Math.round(land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z)).length*settings.food/100*1.4)+10);
   state.settlements??=[];
+  state.eggs??=[];
+  // 段階7より前の個体には免疫の遺伝子がないため、中央の値で補う。
+  for(const c of state.creatures)c.genes.immunity??=.5;
+  for(const e of state.eggs)e.genes.immunity??=.5;
   const towns=state.settlements;
   const chance=mutationChance(settings.mutation);
   const speciesOf=(c:Creature)=>state.species.find(s=>s.id===c.species);
@@ -149,17 +168,18 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   /** 繁殖相手として成立するか。食性が同じで、遺伝的に離れすぎていない成体同士。 */
   function compatible(a:Creature,b:Creature){
-    return a!==b&&isAdult(b)&&b.cooldown<=0&&b.health>.45&&b.hunger<.75&&
-      b.genes.diet===a.genes.diet&&geneticDistance(a.genes,b.genes)<.45;
+    // 同じ種族どうし、または遺伝的にごく近い（分岐して間もない・体型が変わっただけの）個体どうしだけが交配できる。
+    return a!==b&&isAdult(b)&&b.cooldown<=0&&b.health>.45&&b.hunger<.75&&!(b.sick&&b.sick>.5)&&
+      b.genes.diet===a.genes.diet&&geneticDistance(a.genes,b.genes)<(a.species===b.species?.45:.3);
   }
   /** 子の種族を決める。親と同じ体の基本形なら親の種族、新しい体型なら新しい種族の誕生として記録する。 */
-  function assignSpecies(child:Creature,a:Creature,b:Creature){
+  function assignSpecies(child:{id:number;genes:Genome;generation:number;species:number},a:Creature,b:Creature){
     const key=speciesKey(child.genes);
     const parent=[a,b].map(p=>state.species.find(s=>s.id===p.species)).find(s=>s&&s.key===key&&s.extinct===undefined);
     const living=parent??state.species.find(s=>s.key===key&&s.extinct===undefined);
     if(living){child.species=living.id;return;}
     const id=state.species.reduce((m,s)=>Math.max(m,s.id+1),0);
-    state.species.push({id,key,name:speciesName(id,seed),born:state.elapsed,ancestor:a.species,peak:1});
+    state.species.push({id,key,name:speciesName(id,seed),born:state.elapsed,ancestor:a.species,peak:1,tools:speciesOf(a)?.tools});
     child.species=id;
     record({t:state.elapsed,type:'species',id:child.id,generation:child.generation,species:id});
     // 記録は直近の40種族まで（絶滅した古い種族から消す）。
@@ -170,12 +190,22 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const near=state.nests.find(n=>n.species===parent.species&&distance(n,parent)<4);
     if(near){near.strength=1;return near;}
     if(state.nests.length>=MAX_NESTS||!land.walkable(parent.x,parent.z))return undefined;
-    const nest:Nest={x:parent.x,z:parent.z,id:state.nextNest++,species:parent.species,strength:1,built:state.elapsed};
+    let at:Point={x:parent.x,z:parent.z};
+    // 道具を使う種族は、仲間の住居の近くに新しい巣を作る（家が寄り集まり、集落になりやすい）。
+    if(speciesOf(parent)?.tools!==undefined){
+      const home=nearest(parent,state.nests.filter(n=>n.species===parent.species&&(n.level??1)>=2&&distance(n,parent)<14));
+      if(home)for(let i=0;i<12;i++){
+        const t=rng()*Math.PI*2, r=2.5+rng()*2.5, x=home.x+Math.cos(t)*r, z=home.z+Math.sin(t)*r;
+        if(land.walkable(x,z,.5)&&state.nests.every(n=>Math.hypot(n.x-x,n.z-z)>1.6)){at={x,z};break;}
+      }
+    }
+    const nest:Nest={...at,id:state.nextNest++,species:parent.species,strength:1,built:state.elapsed};
     state.nests.push(nest);
     return nest;
   }
   function birth(a:Creature,b:Creature,born:Creature[]){
-    const population=state.creatures.length+born.length;
+    const eggs=state.eggs!;
+    const population=state.creatures.length+born.length+eggs.length;
     if(population>=MAX_POPULATION){a.cooldown=b.cooldown=30;a.fertility*=.4;return;}
     let room=Math.min(1,1.15-population/capacity(state,settings));
     // 肉食は獲物の数が支えられる範囲でしか増えない（捕食者が増えすぎて共倒れになるのを防ぐ）。
@@ -191,8 +221,23 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       a.cooldown=b.cooldown=25+rng()*20;a.fertility*=.4;return;
     }
     const litter=rng()<(a.genes.fertility+b.genes.fertility)*.18&&room>.35?2:1;
-    for(let n=0;n<litter;n++){
+    // 卵で産む系統は、少し多めに産む（卵のうちに失われることがあるため）。
+    const laying=oviparous(a.genes), clutch=laying?litter+(rng()<.35?1:0):litter;
+    for(let n=0;n<clutch;n++){
       const {genes}=inherit(a.genes,b.genes,rng,chance);
+      if(laying){
+        if(eggs.length>=MAX_EGGS||state.creatures.length+born.length+eggs.length>=MAX_POPULATION)break;
+        const nest=nestFor(a), base:Point=nest??a;
+        let spot:Point={x:base.x,z:base.z};
+        for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if(land.walkable(x,z,.1)){spot={x,z};break;}}
+        const generation=Math.max(a.generation,b.generation)+1;
+        const egg:Egg={...spot,id:state.nextId++,genes,parents:[a.id,b.id],generation,species:a.species,laid:state.elapsed,
+          hatch:state.elapsed+INCUBATION*(.8+rng()*.4)/aging,warmth:1,nocturnal:rng()<.5?a.nocturnal:b.nocturnal};
+        assignSpecies(egg,a,b);
+        if(nest)a.memory.bed={x:nest.x,z:nest.z};
+        eggs.push(egg);a.offspring++;b.offspring++;
+        continue;
+      }
       let spot:Point|undefined;
       for(let i=0;i<24&&!spot;i++){
         const angle=rng()*Math.PI*2, r=.7+rng()*1.3;
@@ -220,6 +265,100 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     a.hunger=limit(a.hunger+.14);b.hunger=limit(b.hunger+.06);
     a.fertility=b.fertility=0;
     a.cooldown=b.cooldown=45+rng()*35;
+  }
+  /** 卵を温め、孵す。親や同じ種族の成体がそばにいないと、寒いほど早く冷えて孵らなくなる。 */
+  function incubate(dt:number, temperature:number, born:Creature[]){
+    const eggs=state.eggs!;
+    if(!eggs.length)return;
+    const lost=new Set<Egg>();
+    for(const e of eggs){
+      const keeper=state.creatures.some(c=>(c.species===e.species||e.parents.includes(c.id))&&isAdult(c)&&distance(c,e)<2.5);
+      if(keeper)e.warmth=Math.min(1,e.warmth+dt*.02);
+      else if(temperature<14)e.warmth-=dt*.004*(14-temperature)/14;
+      if(e.warmth<=0||(state.disaster&&nature.inDisaster(e))){lost.add(e);continue;}
+      if(state.elapsed<e.hatch)continue;
+      const g=e.genes;
+      let spot:Point|undefined;
+      for(let i=0;i<10&&!spot;i++){
+        const t=rng()*Math.PI*2, r=i?.4+rng()*1.2:0, x=e.x+Math.cos(t)*r, z=e.z+Math.sin(t)*r;
+        if(passable(g,x,z)&&[...state.creatures,...born].every(p=>Math.hypot(p.x-x,p.z-z)>(g.size*.45+p.genes.size)*.43))spot={x,z};
+      }
+      if(!spot)continue;
+      const child:Creature={...spot,id:e.id,genes:g,hunger:.25,thirst:.2,fatigue:.3,age:0,health:1,stress:0,alert:0,loneliness:0,
+        temperature,fertility:0,action:'sleep',angle:rng()*6.28,moving:false,memory:{bed:{x:e.x,z:e.z}},nocturnal:e.nocturnal,
+        target:{...spot},rethink:1.5,generation:e.generation,parents:e.parents,offspring:0,cooldown:0,species:e.species};
+      born.push(child);lost.add(e);
+      state.history.births++;
+      record({t:state.elapsed,type:'birth',id:child.id,generation:child.generation});
+      if(child.generation>state.history.generation){state.history.generation=child.generation;record({t:state.elapsed,type:'generation',id:child.id,generation:child.generation});}
+    }
+    if(lost.size)state.eggs=eggs.filter(e=>!lost.has(e));
+  }
+  /** 病気：まれに発生し、近くの個体にうつる。免疫の遺伝子が高いほどかかりにくく、治りやすい。 */
+  let outbreakClock=0;
+  function disease(dt:number){
+    const sick=state.creatures.filter(c=>c.sick);
+    for(const c of state.creatures){
+      if(c.immune)c.immune=Math.max(0,c.immune-dt)||undefined;
+      if(!c.sick)continue;
+      const g=c.genes;
+      c.sick+=dt*(.004*(1-g.immunity)-.005*(.4+g.immunity));
+      if(c.sick<=0){c.sick=undefined;c.immune=1800;}
+      else c.sick=Math.min(1,c.sick);
+    }
+    // 感染：病気の個体の1.4m以内にいる、かかっていない個体に、免疫に応じた確率でうつる。
+    for(const s of sick){
+      if(!s.sick)continue;
+      for(const c of state.creatures){
+        if(c===s||c.sick||c.immune||distance(c,s)>1.4)continue;
+        if(rng()<dt*.02*s.sick*(1-c.genes.immunity*.8)*(c.species===s.species?1:.3))c.sick=.2;
+      }
+    }
+    // 発生：混み合い、湿った世界ほど起きやすい（約1.5時間に1回が目安）。
+    outbreakClock+=dt;
+    if(outbreakClock>=1){
+      const d=outbreakClock;outbreakClock=0;
+      const crowd=state.creatures.length/Math.max(1,capacity(state,settings));
+      if(state.creatures.length>=6&&rng()<d/5400*(.5+crowd)*(.6+settings.humidity/120)){
+        const candidates=state.creatures.filter(c=>!c.sick&&!c.immune);
+        if(candidates.length)candidates[Math.floor(rng()*candidates.length)].sick=.3;
+      }
+      // 流行の記録：同じ種族で3体以上がかかったら流行、全員が治ったら終息。
+      for(const sp of state.species){
+        if(sp.extinct!==undefined)continue;
+        const n=state.creatures.filter(c=>c.species===sp.id&&c.sick).length;
+        if(n>=3&&!sp.epidemic){sp.epidemic=true;record({t:state.elapsed,type:'epidemic',id:-1,generation:state.history.generation,species:sp.id});}
+        else if(n===0&&sp.epidemic){sp.epidemic=false;record({t:state.elapsed,type:'epidemicEnd',id:-1,generation:state.history.generation,species:sp.id});}
+      }
+    }
+  }
+  /**
+   * 遺伝的な種の分岐：同じ種族の中を、遺伝子と住む場所の近さで2つの集団に分け、
+   * 集団の平均の遺伝子が十分に離れていれば、少ないほうを新しい種族として独立させる。
+   */
+  let speciationClock=0;
+  function speciate(dt:number){
+    speciationClock+=dt;
+    if(speciationClock<90)return;
+    speciationClock=0;
+    for(const sp of state.species.filter(x=>x.extinct===undefined)){
+      const members=state.creatures.filter(c=>c.species===sp.id&&isAdult(c));
+      if(members.length<8)continue;
+      const split=twoGroups(members,land.half);
+      if(!split)continue;
+      const [big,small]=split;
+      const mean=(group:Creature[])=>({...group[0].genes,...averageGenes(group.map(c=>c.genes))} as Genome);
+      if(small.length<4||geneticDistance(mean(big),mean(small))<SPECIATION)continue;
+      const id=state.species.reduce((m,x)=>Math.max(m,x.id+1),0);
+      // 分かれた種族も、祖先が見つけた道具の使い方を受け継ぐ。
+      state.species.push({id,key:sp.key,name:speciesName(id,seed),born:state.elapsed,ancestor:sp.id,peak:small.length,tools:sp.tools});
+      for(const c of small)c.species=id;
+      // 幼い個体と卵は、親の多い側の種族に属する。
+      for(const c of state.creatures)if(!isAdult(c)&&c.species===sp.id&&small.some(p=>c.parents.includes(p.id)))c.species=id;
+      for(const e of state.eggs!)if(e.species===sp.id&&small.some(p=>e.parents.includes(p.id)))e.species=id;
+      record({t:state.elapsed,type:'species',id:small[0].id,generation:small[0].generation,species:id});
+      break;
+    }
   }
   /** 植物の成長・種による広がり・枯死。季節と天候で育ち方が変わる。 */
   const seedBank=land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z));
@@ -275,6 +414,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const crowd=living/capacity(state,settings);
     plants(dt,env.growth,env.temperature,env.rain);
     nature.tick(dt,env);
+    incubate(dt,env.temperature,born);
+    disease(dt);
+    speciate(dt);
     // 巣は使われないと少しずつ朽ちる（約30分で消える）。
     for(const n of state.nests)n.strength-=dt/((n.level??1)>=2?7200:1800);
     if(state.nests.some(n=>n.strength<=0))state.nests=state.nests.filter(n=>n.strength>0);
@@ -297,7 +439,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const efficiency=habitatEfficiency(g,swimming);
       // The previous step's locomotion incurs a cost, including during offline catch-up.
       const travelCost=c.moving?1+.45*(1/efficiency-1):1;
-      c.hunger=limit(c.hunger+dt*.0046*g.metabolism*(1+strain*1.1)*travelCost*(adult?1:.8));
+      c.hunger=limit(c.hunger+dt*.0046*g.metabolism*(1+strain*1.1)*travelCost*(adult?1:.8)*(1+(c.sick??0)*.5));
       c.thirst=limit(c.thirst+dt*(.004+Math.max(0,env.temperature-20)*.0001*(1.2-g.heat*.6))*(1-env.rain*.6));
       c.fatigue=limit(c.fatigue+dt*(c.action==='hunt'?.014:.0045)*travelCost);
       if(swimming)c.thirst=limit(c.thirst-dt*.2);
@@ -353,12 +495,16 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const options:{action:Action; score:number; target:Point; peer?:number}[]=[
           {action:'walk',score:.16+rng()*.12,target:drift},
           {action:'explore',score:.19+g.curiosity*.17*(adult?1:.6)+rng()*.12,target:drift},
-          {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+(elder?.08:0)+env.storm*.25+env.snow*.1,target:rest},
+          {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+(elder?.08:0)+env.storm*.25+env.snow*.1+(c.sick??0)*.5,target:rest},
         ];
         // 知能の高い個体は、遠くの食べ物でも迷わず目指す。
         if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(foodCost(meal),16)*.024*(1.25-g.intelligence*.5)),target:meal});
         if(pond)options.push({action:'drink',score:c.thirst*1.52-distance(c,pond)*.013,target:pond});
         if(close)options.push({action:'play',score:.26+g.social*.29+c.loneliness*.26-c.fatigue*.33-c.hunger*.25+(adult?0:.12),target:close,peer:close.id});
+        // 卵：肉食・雑食の成体は、ほかの種族の守られていない卵を食べることがある。
+        const clutch=adult&&g.diet!=='plant'&&c.hunger>.35?nearest(c,state.eggs!.filter(e=>e.species!==c.species&&distance(c,e)<10&&
+          !state.creatures.some(p=>p.species===e.species&&isAdult(p)&&distance(p,e)<2))):undefined;
+        if(clutch)options.push({action:'hunt',score:c.hunger*1.3-distance(c,clutch)*.03,target:clutch});
         if(prey&&g.diet!=='plant')options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
         if(parent&&distance(c,parent)>2.2&&c.age<lifeOf(g)*MATURITY*.7)options.push({action:'follow',score:.55+(1-c.age/(lifeOf(g)*MATURITY))*.3-c.fatigue*.3,target:parent,peer:parent.id});
         // 道具を使う種族：巣を住居に建て替え、集落の周りに種をまく。
@@ -400,7 +546,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       if(!arrived){
         const pace=(adult?1:.85)*(elder?.8:1);
         // 体型による速さ：2本脚は少し遅い。ヒレを持つ個体は水中で速く、陸で遅い。
-        const body=(g.legs===2&&!swimming?.88:1)*efficiency;
+        const body=(g.legs===2&&!swimming?.88:1)*efficiency*(1-(c.sick??0)*.4);
         const speed=g.speed*pace*body*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
         const direction=Math.atan2(c.target.x-c.x,c.target.z-c.z);
         const free=(x:number,z:number)=>passable(g,x,z)&&state.creatures.every(p=>p===c||p.health<=0||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43);
@@ -482,6 +628,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           state.food.push({x:c.x,z:c.z,amount:.12,age:0,bare:0});
         }
         c.rethink=0;
+      }else if(c.action==='hunt'&&!peer){
+        const egg=state.eggs!.find(e=>distance(e,c)<1.4&&e.species!==c.species);
+        if(egg){state.eggs=state.eggs!.filter(e=>e!==egg);c.hunger=limit(c.hunger-.3);}
+        c.rethink=0;
       }else if(c.action==='play'){
         c.stress=limit(c.stress-dt*.22);c.loneliness=limit(c.loneliness-dt*.25);
       }else if(c.action==='court'&&peer&&compatible(c,peer)&&c.cooldown<=0){
@@ -504,13 +654,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       let drain=0;
       if(c.hunger>.9)drain+=(c.hunger-.9)*.24;
       if(c.thirst>.9)drain+=(c.thirst-.9)*.24;
-      drain+=strain*.009*(sheltered?.3:1);
+      drain+=strain*.009*(sheltered?.3:1)+(c.sick??0)*.008;
       if(elder)drain+=.03*(c.age/life-ELDER)/(1-ELDER);
       const recover=c.hunger<.7&&c.thirst<.7?.006:0;
       c.health=limit(c.health+dt*(recover-drain));
       if(c.health<=0||c.age>life*1.3){
         c.health=0;
-        const cause=c.age>=life?'age':c.hunger>.9?'hunger':c.thirst>.9?'thirst':strain>.3?'climate':state.disaster&&nature.inDisaster(c)?'disaster':'age';
+        const cause=c.age>=life?'age':(c.sick??0)>.5?'disease':c.hunger>.9?'hunger':c.thirst>.9?'thirst':strain>.3?'climate':state.disaster&&nature.inDisaster(c)?'disaster':'age';
         record({t:state.elapsed,type:'death',id:c.id,generation:c.generation,cause});
       }
     }
@@ -522,11 +672,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       // 種族ごとの個体数を数え、最大数の更新と絶滅を記録する。
       const counts=new Map<number,number>();
       for(const c of state.creatures)counts.set(c.species,(counts.get(c.species)??0)+1);
+      // 卵が残っている種族は、まだ絶滅していない。
+      for(const e of state.eggs!)if(!counts.has(e.species))counts.set(e.species,0);
       for(const sp of state.species){
         if(sp.extinct!==undefined)continue;
         const n=counts.get(sp.id)??0;
         sp.peak=Math.max(sp.peak,n);
-        if(n===0){sp.extinct=state.elapsed;record({t:state.elapsed,type:'speciesExtinct',id:-1,generation:state.history.generation,species:sp.id});}
+        if(n===0&&!state.eggs!.some(e=>e.species===sp.id)){sp.extinct=state.elapsed;record({t:state.elapsed,type:'speciesExtinct',id:-1,generation:state.history.generation,species:sp.id});}
       }
     }
   }

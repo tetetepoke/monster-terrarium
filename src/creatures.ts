@@ -93,8 +93,13 @@ export function creatureView(c:Creature){
   // motion は歩き具合（0〜1）。移動フラグは混雑で一瞬ずつ切り替わるため、そのまま使うと脚と体が震えて見える。
   let sleeping=0, presence=0, motion=0, lowered=0, swim=0;
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
+  const healthy=coat.color.clone(), pale=new T.Color(0x9a9a8e);
+  let shownSick=0;
   function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false){
     if(tool)tool.visible=holding;
+    // 病気の個体は毛色が褪せる。
+    const ill=c.sick??0;
+    if(Math.abs(ill-shownSick)>.02){shownSick=ill;coat.color.copy(healthy).lerp(pale,ill*.7);}
     presence+=((leaving?0:1)-presence)*(leaving?.045:.08);
     root.scale.setScalar(g.size*growth(c)*Math.max(.001,presence));
     body.visible=!lod;distant.visible=lod;

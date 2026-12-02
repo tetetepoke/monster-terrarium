@@ -2,7 +2,7 @@ import { random, type Point, type Terrain, type Settings } from './world';
 import { geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
 export type Genome = {
-  head:number; body:number; size:number; eyes:number; eyeSize:number; legs:4|6; legLength:number;
+  head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
   scales:number; shell:number; hue:number; pattern:number; glow:number; speed:number; strength:number;
   cold:number; heat:number; aquatic:number; diet:'plant'|'meat'|'mixed'; metabolism:number;
@@ -30,7 +30,7 @@ export type Creature = Point & {
   side?:number;
 };
 /** 食料になる植物。amount は実りの量（0〜1）。age は芽生えからの時間、bare は食べ尽くされた状態が続いた時間。 */
-export type Food = Point & {amount:number; age?:number; bare?:number};
+export type Food = Point & {amount:number; age?:number; bare?:number; water?:boolean};
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
 export const MAX_PLANTS=320;
@@ -54,8 +54,10 @@ export function growth(c:Creature){
 export const isAdult=(c:Creature)=>c.age>=lifeOf(c.genes)*MATURITY;
 /** 食料と水域から求める環境収容力。 */
 export function capacity(state:State, settings:Settings){
-  const food=state.food.reduce((s,f)=>s+f.amount,0);
-  return Math.max(14,Math.min(MAX_POPULATION,Math.round(8+food*.18+settings.water*.04)));
+  // 水中の藻はヒレを持つ個体だけが食べられるため、その割合だけ収容力に数える。
+  const swimmers=state.creatures.filter(c=>c.genes.fins).length/Math.max(1,state.creatures.length);
+  const food=state.food.reduce((s,f)=>s+f.amount*(f.water?swimmers:1),0);
+  return Math.max(18,Math.min(MAX_POPULATION,Math.round(8+food*.18+settings.water*.04)));
 }
 /** 体温調節の負担（0〜1）。耐寒・耐熱・体毛の遺伝子で軽くなる。 */
 export function climateStress(g:Genome, temperature:number){
@@ -102,6 +104,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     if(state.history.log.length>LOG_LIMIT)state.history.log.splice(0,state.history.log.length-LOG_LIMIT);
   }
   const avoid=(c:Creature)=>c.memory.avoid??[];
+  /** 通れる場所か。ヒレを持つ個体は水中も泳いで通れる。 */
+  const passable=(g:Genome,x:number,z:number)=>land.walkable(x,z,g.size*.43)||(g.fins&&land.swimmable(x,z));
+  const inWater=(p:Point)=>land.height(p.x,p.z)<-.14;
   function nearest<T extends Point>(from:Point, choices:T[]):T|undefined{
     let best:T|undefined, range=Infinity;
     for(const choice of choices){const d=distance(from,choice);if(d<range){range=d;best=choice;}}
@@ -123,7 +128,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       room=Math.min(room,1-hunters/(prey*.25+1));
     }
     // 収容力に近いほど成功しにくい。失敗しても短い待ち時間のあと再び相手を探す。
-    if(room<=0||rng()>room*(.55+(a.genes.fertility+b.genes.fertility)*.22)){
+    // 個体数がごく少ないときは繁殖が成功しやすい（小集団が偶然で絶滅しにくくする）。
+    const scarce=population<8?1.5:1;
+    if(room<=0||rng()>room*scarce*(.55+(a.genes.fertility+b.genes.fertility)*.22)){
       a.cooldown=b.cooldown=25+rng()*20;a.fertility*=.4;return;
     }
     const litter=rng()<(a.genes.fertility+b.genes.fertility)*.18&&room>.35?2:1;
@@ -133,7 +140,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       for(let i=0;i<24&&!spot;i++){
         const angle=rng()*Math.PI*2, r=.7+rng()*1.3;
         const x=a.x+Math.cos(angle)*r, z=a.z+Math.sin(angle)*r;
-        if(land.walkable(x,z,genes.size*.43)&&[...state.creatures,...born].every(p=>Math.hypot(p.x-x,p.z-z)>(genes.size+p.genes.size)*.43))spot={x,z};
+        if(passable(genes,x,z)&&[...state.creatures,...born].every(p=>Math.hypot(p.x-x,p.z-z)>(genes.size+p.genes.size)*.43))spot={x,z};
       }
       if(!spot)break;
       const generation=Math.max(a.generation,b.generation)+1;
@@ -156,17 +163,25 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   /** 植物の成長・種による広がり・枯死。季節と天候で育ち方が変わる。 */
   const seedBank=land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z));
+  // 水中の藻が育つ場所。地形から決まるため保存しない。
+  const shallows:Point[]=[];
+  for(let x=-land.half;x<land.half;x+=1.1)for(let z=-land.half;z<land.half;z+=1.1)if(land.swimmable(x,z)&&land.height(x,z)>-1.6)shallows.push({x,z});
+  const algaeCap=Math.min(60,Math.round(shallows.length*.22*(.5+settings.food/200)));
+  const spread=(p:Point)=>((p.x*7.3+p.z*3.1)%1+1)%1;
   function plants(dt:number, growth:number, temperature:number, rain:number){
     // 乾燥による枯れは、その世界の平均より大きく暑く、雨のないときだけ。
     const drought=temperature>settings.temperature+8&&rain===0&&settings.humidity<40;
     const seedlings:Food[]=[];
+    const landPlants=state.food.filter(f=>!f.water).length, algae=state.food.length-landPlants;
+    const lifeOfPlant=(f:Food)=>PLANT_LIFE*(1+spread(f)*.6);
     for(const f of state.food){
-      f.age=(f.age??0)+dt;
+      // 年齢のない植物（初期の植物や旧セーブ）は、位置から決まる年齢で始め、いっせいに枯れないようにする。
+      f.age=(f.age??spread({x:f.z,z:f.x})*PLANT_LIFE)+dt;
       f.amount=limit(f.amount+dt*(.0042*growth-(drought?.002:0)));
       // 根が残るため、食べ尽くされても育つ季節なら回復する。育たない季節は枯れたとみなさない。
       f.bare=f.amount<.05&&growth>.35?(f.bare??0)+dt:0;
       // 実った植物は近くに種を落とす。混み合うほど芽生えにくい。
-      if(f.amount>.72&&f.age>90&&growth>.2&&rng()<dt*.0035*growth*(1-(state.food.length+seedlings.length)/plantCap)){
+      if(!f.water&&f.amount>.5&&f.age>90&&growth>.2&&rng()<dt*.0035*growth*(1-(landPlants+seedlings.length)/plantCap)){
         for(let i=0;i<6;i++){
           const a=rng()*Math.PI*2, r=1+rng()*2.4, x=f.x+Math.cos(a)*r, z=f.z+Math.sin(a)*r;
           if(land.walkable(x,z)&&[...state.food,...seedlings].every(p=>Math.hypot(p.x-x,p.z-z)>.75)){
@@ -177,9 +192,16 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     }
     // 食べ尽くされたまま回復しない植物と、寿命を迎えた植物は枯れる。
     const before=state.food.length;
-    state.food=state.food.filter(f=>(f.bare??0)<240&&(f.age??0)<PLANT_LIFE*(1+((f.x*7.3+f.z*3.1)%1+1)%1*.6));
+    // 寿命で枯れた植物は、多くの場合その場に種を残して次の世代に入れ替わる。
+    for(const f of state.food)if((f.age??0)>=lifeOfPlant(f)&&rng()<.75)seedlings.push({x:f.x,z:f.z,amount:.08,age:0,bare:0,water:f.water});
+    state.food=state.food.filter(f=>(f.bare??0)<240&&(f.age??0)<lifeOfPlant(f));
     // 植物が極端に減ったら、土の中に残った種から芽吹く（種子バンク）。完全に消えた世界でも植生は戻る。
-    if(growth>.25&&state.food.length+seedlings.length<plantCap*.2&&seedBank.length&&rng()<dt*.15*growth){
+    // 水中の藻は季節の影響を受けにくく、空いた浅瀬に生える。
+    if(algae+seedlings.filter(f=>f.water).length<algaeCap&&shallows.length&&rng()<dt*.05*(.4+growth*.5)){
+      const p=shallows[Math.floor(rng()*shallows.length)];
+      if(state.food.every(f=>Math.hypot(f.x-p.x,f.z-p.z)>.9))seedlings.push({x:p.x,z:p.z,amount:.1,age:0,bare:0,water:true});
+    }
+    if(growth>.25&&landPlants+seedlings.length<plantCap*.2&&seedBank.length&&rng()<dt*.15*growth){
       const f=seedBank[Math.floor(rng()*seedBank.length)];
       if([...state.food,...seedlings].every(p=>Math.hypot(p.x-f.x,p.z-f.z)>.75))seedlings.push({x:f.x,z:f.z,amount:.05,age:0,bare:0});
     }
@@ -203,6 +225,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       c.hunger=limit(c.hunger+dt*.0046*g.metabolism*(1+strain*1.1)*(adult?1:.8));
       c.thirst=limit(c.thirst+dt*(.004+Math.max(0,env.temperature-20)*.0001*(1.2-g.heat*.6))*(1-env.rain*.6));
       c.fatigue=limit(c.fatigue+dt*(c.action==='hunt'?.014:.0045));
+      if(g.fins&&inWater(c))c.thirst=limit(c.thirst-dt*.2);
       c.stress=limit(c.stress+dt*(threat&&distance(c,threat)<7?.13:-.09));
       c.alert=c.stress;
       c.temperature+=(env.temperature+daylight*4-c.temperature)*dt*.05;
@@ -214,13 +237,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       if(c.rethink<=0){
         const avoid=c.memory.avoid??[];
         const reachable=(p:Point)=>avoid.every(a=>distance(a,p)>1.2);
-        const plant=nearest(c,state.food.filter(f=>f.amount>.13&&reachable(f)));
+        const plant=nearest(c,state.food.filter(f=>f.amount>.13&&reachable(f)&&(g.fins||!f.water)));
         const rememberedFood=c.memory.food;
         const familiarFood=rememberedFood&&plant&&distance(c,rememberedFood)<distance(c,plant)+2
           ?state.food.find(f=>distance(f,rememberedFood)<.01&&f.amount>.15):undefined;
         const meal=familiarFood??plant;
         const pond=nearest(c,shore.filter(reachable));
-        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
+        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         const rest=c.memory.bed??{x:c.x,z:c.z};
         const danger=threat??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
@@ -260,9 +283,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       let arrived=gap<=reach+.02;
       if(!arrived){
         const pace=(adult?1:.85)*(elder?.8:1);
-        const speed=g.speed*pace*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'?1.55:1.18);
+        // 体型による速さ：2本脚は少し遅い。ヒレを持つ個体は水中で速く、陸で遅い。
+        const body=(g.legs===2?.88:1)*(g.fins?(inWater(c)?1+g.aquatic*.45:1-g.aquatic*.35):1);
+        const speed=g.speed*pace*body*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'?1.55:1.18);
         const direction=Math.atan2(c.target.x-c.x,c.target.z-c.z);
-        const free=(x:number,z:number)=>land.walkable(x,z,g.size*.43)&&state.creatures.every(p=>p===c||p.health<=0||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43);
+        const free=(x:number,z:number)=>passable(g,x,z)&&state.creatures.every(p=>p===c||p.health<=0||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43);
         const stride=Math.min(dt*speed,gap-reach);
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
         // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
@@ -290,7 +315,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           }
           for(let i=0;i<20;i++){
             const a=rng()*Math.PI*2, r=1.5+rng()*3.5, x=c.x+Math.cos(a)*r, z=c.z+Math.sin(a)*r;
-            if(land.walkable(x,z,g.size*.43)){c.action='walk';c.target={x,z};c.peer=undefined;c.rethink=1.6+rng();break;}
+            if(passable(g,x,z)){c.action='walk';c.target={x,z};c.peer=undefined;c.rethink=1.6+rng();break;}
           }
           c.stuck=0;c.best=undefined;
         }
@@ -302,14 +327,15 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }else if(c.action==='drink'){
         c.thirst=limit(c.thirst-dt*.28);
       }else if(c.action==='eat'){
-        const f=nearest(c,state.food.filter(p=>p.amount>0));
+        const f=nearest(c,state.food.filter(p=>p.amount>0&&(g.fins||!p.water)));
         if(f&&distance(c,f)<1.4){
-          const bite=Math.min(f.amount,dt*.25);f.amount-=bite;c.hunger=limit(c.hunger-bite);
+          // 腕のある2本脚の個体は、食べ物を集めるのが速い。
+          const bite=Math.min(f.amount,dt*.25*(g.arms?1.4:1));f.amount-=bite;c.hunger=limit(c.hunger-bite);
           c.memory.food={x:f.x,z:f.z};
         }
       }else if(c.action==='hunt'&&peer){
         c.hunger=limit(c.hunger-dt*.17);peer.stress=limit(peer.stress+dt*.42);
-        peer.health=limit(peer.health-dt*.13*(.6+g.strength*.6)/(.7+peer.genes.strength*.5));
+        peer.health=limit(peer.health-dt*.13*(.6+g.strength*.6)*(g.arms?1.3:1)/(.7+peer.genes.strength*.5));
         if(peer.health<=0){
           c.hunger=limit(c.hunger-.35);
           record({t:state.elapsed,type:'death',id:peer.id,generation:peer.generation,cause:'predation'});

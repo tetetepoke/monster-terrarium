@@ -30,7 +30,7 @@ export function mutationChance(setting: number) {
  * 両親の遺伝子から子の遺伝子を作る。
  * 連続値は遺伝子ごとにどちらかの親から受け継ぎ（混ぜ合わせない）、わずかな揺らぎを加える。
  * 混ぜ合わせると集団の個体差が数世代で消えるため、個体差が残る受け継ぎ方にしている。
- * chance の確率で大きめの突然変異が起きる。翼・腕・ヒレは対応する骨格が未実装のため親の値をそのまま残す。
+ * chance の確率で大きめの突然変異が起きる。腕は2本脚（直立）の体型で生じる。翼は骨格が未実装のため親の値を残す。
  */
 export function inherit(a: Genome, b: Genome, rng: Rng, chance: number): { genes: Genome; mutations: number } {
   const child = { ...a } as Genome;
@@ -44,11 +44,17 @@ export function inherit(a: Genome, b: Genome, rng: Rng, chance: number): { genes
   }
   child.eyes = rng() < .5 ? a.eyes : b.eyes;
   child.legs = rng() < .5 ? a.legs : b.legs;
+  child.fins = rng() < .5 ? a.fins : b.fins;
   child.diet = rng() < .5 ? a.diet : b.diet;
-  child.arms = a.arms; child.wings = a.wings; child.fins = a.fins;
+  child.wings = a.wings;
   const rare = chance * .15;
   if (rng() < rare) { child.eyes = child.eyes === 2 ? 4 : 2; mutations++; }
-  if (rng() < rare) { child.legs = child.legs === 4 ? 6 : 4; mutations++; }
+  // 脚の数：4本からは6本か2本（直立して前脚が腕になる）、6本と2本からは4本へ変わりうる。
+  if (rng() < rare) { child.legs = child.legs === 4 ? (rng() < .5 ? 6 : 2) : 4; mutations++; }
+  // ヒレ：水適応の高い個体にまれに生える。失うこともある。
+  if (!child.fins && child.aquatic > .55 && rng() < rare) { child.fins = true; mutations++; }
+  else if (child.fins && rng() < rare * .3) { child.fins = false; mutations++; }
+  child.arms = child.legs === 2;
   if (rng() < rare * .5) {
     const i = diets.indexOf(child.diet);
     child.diet = diets[Math.max(0, Math.min(2, i + (rng() < .5 ? -1 : 1)))];

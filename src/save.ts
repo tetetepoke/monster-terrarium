@@ -1,7 +1,7 @@
 import { migrate, readable, valid, type Snapshot } from './snapshot';
 export type { Snapshot } from './snapshot';
 const prefix='monsterTerrarium.';
-const current=prefix+'current', previous=prefix+'previous';
+const current=prefix+'current', previous=prefix+'previous', retired=prefix+'retired';
 let opened:Promise<IDBDatabase>|undefined;
 function db(){
   opened??=new Promise<IDBDatabase>((resolve,reject)=>{
@@ -41,13 +41,41 @@ export async function save(snapshot:Snapshot, create=false){
     const get=store.get(current);
     get.onsuccess=()=>{
       if(create&&get.result!==undefined){tx.abort();return;}
-      if(!create&&readable(get.result)&&(get.result.seed!==copy.seed||get.result.saved>copy.saved)){
-        tx.abort();return;
-      }
-      if(readable(get.result))store.put(get.result,previous);
-      store.put(copy,current);
+      const finish=(active:unknown)=>{
+        if(!create&&(!readable(active)||active.seed!==copy.seed||active.born!==copy.born||active.saved>copy.saved)){
+          tx.abort();return;
+        }
+        if(readable(get.result))store.put(get.result,previous);
+        store.put(copy,current);
+      };
+      if(!create&&!readable(get.result)){
+        const fallback=store.get(previous);
+        fallback.onsuccess=()=>finish(fallback.result);
+      }else finish(get.result);
     };
     tx.oncomplete=()=>resolve();
     tx.onabort=()=>reject(tx.error??new Error('Snapshot conflict'));
+  });
+}
+
+/** Retire the active world and clear its recovery slots in one transaction. */
+export async function retire(snapshot:Snapshot){
+  const copy:Snapshot=JSON.parse(JSON.stringify(snapshot));
+  if(!valid(copy))throw new Error('Invalid world');
+  const tx=(await db()).transaction('snapshots','readwrite');
+  const store=tx.objectStore('snapshots');
+  return new Promise<void>((resolve,reject)=>{
+    const latest=store.get(current), fallback=store.get(previous);
+    fallback.onsuccess=()=>{
+      const active=readable(latest.result)?latest.result:fallback.result;
+      if(!readable(active)||active.seed!==copy.seed||active.born!==copy.born){
+        tx.abort();return;
+      }
+      store.put({endedAt:Date.now(),cause:'meteor',snapshot:copy},retired);
+      store.delete(current);
+      store.delete(previous);
+    };
+    tx.oncomplete=()=>resolve();
+    tx.onabort=()=>reject(tx.error??new Error('World changed in another tab'));
   });
 }

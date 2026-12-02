@@ -290,7 +290,19 @@ export function makeScene(host:HTMLElement) {
     for(const view of animals.values())if(!alive.has(view.creature.id))view.leaving=true;
   }
   const noon=new T.Color(0x89aaa1), night=new T.Color(0x112522), dusk=new T.Color(0x947c65), storm=new T.Color(0x5d6866), lightning=new T.Color(0xdfe6f2), ember=new T.Color(0x7a3b26);
-  function draw(now:number,light:number){
+  let meteor:ReturnType<typeof makeMeteor>|undefined;
+  function clearMeteor(){
+    if(!meteor)return;
+    scene.remove(meteor.group);
+    meteor.dispose();
+    meteor=undefined;
+  }
+  function startMeteor(){
+    clearMeteor();
+    meteor=makeMeteor(land.half,Math.max(flood,land.height(0,0)));
+    scene.add(meteor.group);
+  }
+  function draw(now:number,light:number,fall=0,impact=0){
     if(lost||now-lastPaint<1000/fps-1)return;
     const gap=now-lastPaint;lastPaint=now;
     if(gap<120){sum+=gap;samples++;}
@@ -333,6 +345,12 @@ export function makeScene(host:HTMLElement) {
         eye.y=land.height(o.x,o.z)+o.height+.28;
     }
     camera.position.copy(eye);camera.lookAt(target);
+    if(meteor){
+      camera.position.set(r*.8,r*1.18,r*(camera.aspect<1?3.9:2.95));
+      pointOfInterest.set(0,r*(.50-.43*fall),0);
+      camera.lookAt(pointOfInterest);
+      meteor.render(fall,impact);
+    }
     // 季節と天候。世界を観察中だけ反映し、創造前のプレビューは晴れの見た目にする。
     const env:Environment|undefined=state&&config&&seed!==undefined?environment(seed,config,state.elapsed):undefined;
     const cloud=env?Math.min(1,(env.weather==='cloudy'?env.intensity*.55:0)+env.rain*.8+env.snow*.45+env.fog*.5+env.storm*.3):0;
@@ -345,7 +363,7 @@ export function makeScene(host:HTMLElement) {
       .lerp(ember,heat*(disaster?.kind==='eruption'?.55:.22));
     const fog=scene.fog as T.FogExp2;
     fog.color.copy(sky);fog.density=.010+(env?env.fog*.045+env.rain*.01+env.snow*.014:0);
-    hemisphere.intensity=.61+lit*1.45+flash*2.2;sun.intensity=(.21+lit*1.88)*(1-cloud*.55);
+    hemisphere.intensity=.61+lit*1.45+flash*2.2+(meteor?Math.sin(impact*Math.PI)*1.45:0);sun.intensity=(.21+lit*1.88)*(1-cloud*.55);
     sun.color.setRGB(1,.65+lit*.28,.45+lit*.45);
     if(water){water.uniforms.time.value=now*.001;water.uniforms.light.value=lit;}
     if(env){
@@ -444,5 +462,46 @@ export function makeScene(host:HTMLElement) {
     if(contactShadows){contactShadows.count=shadows;contactShadows.instanceMatrix.needsUpdate=true;}
     renderer.render(scene,camera);
   }
-  return {build,observe,draw,setPreview(value:boolean){preview=value;}};
+  return {build,observe,draw,startMeteor,clearMeteor,setPreview(value:boolean){preview=value;}};
+}
+
+function makeMeteor(radius:number,surface:number){
+  const group=new T.Group();
+  const falling=new T.Group();
+  const rockGeometry=new T.DodecahedronGeometry(1,0);
+  const rockMaterial=new T.MeshStandardMaterial({color:0x672923,emissive:0xff3c12,emissiveIntensity:.55,flatShading:true});
+  const fireGeometry=new T.ConeGeometry(1,1,16);
+  const fireMaterial=new T.MeshBasicMaterial({color:0xff6427,transparent:true,opacity:.64,depthWrite:false});
+  const coreMaterial=new T.MeshBasicMaterial({color:0xffbc54,transparent:true,opacity:.85,depthWrite:false});
+  const blastGeometry=new T.RingGeometry(.76,1,48);
+  const blastMaterial=new T.MeshBasicMaterial({color:0xffaa64,side:T.DoubleSide,transparent:true,depthWrite:false});
+  const rock=new T.Mesh(rockGeometry,rockMaterial);
+  const size=Math.max(.9,radius*.11);
+  rock.scale.set(size,size*.86,size*.92);
+  falling.add(rock);
+  for(const [length,width,material] of [[5.4,1.28,fireMaterial],[3.7,.83,coreMaterial]] as const){
+    const flame=new T.Mesh(fireGeometry,material);
+    flame.scale.set(size*width,size*length,size*width);
+    flame.position.y=size*(length*.40);
+    falling.add(flame);
+  }
+  const wave=new T.Mesh(blastGeometry,blastMaterial);
+  wave.rotation.x=-Math.PI/2;
+  wave.position.y=surface+.15;
+  group.add(falling,wave);
+  return {
+    group,
+    render(fall:number,impact:number){
+      falling.visible=fall<1;
+      falling.position.y=surface+size*.84+radius*1.48*(1-fall**1.85);
+      rock.rotation.set(fall*5.2,fall*3.1,fall*2.8);
+      wave.visible=fall>=1;
+      wave.scale.setScalar(size+radius*impact*1.2);
+      blastMaterial.opacity=(1-impact)*.86;
+    },
+    dispose(){
+      rockGeometry.dispose();fireGeometry.dispose();blastGeometry.dispose();
+      rockMaterial.dispose();fireMaterial.dispose();coreMaterial.dispose();blastMaterial.dispose();
+    }
+  };
 }

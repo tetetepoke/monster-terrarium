@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { terrain, random, preset, type Point, type Settings } from './world';
-import { MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
+import { MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
 import { creatureView } from './creatures';
@@ -39,6 +39,7 @@ export function makeScene(host:HTMLElement) {
   let blaze:T.InstancedMesh|undefined, eggMesh:T.InstancedMesh|undefined;
   let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
   let poles:T.InstancedMesh|undefined, flags:T.InstancedMesh|undefined, stones:T.InstancedMesh|undefined;
+  let mounds:T.InstancedMesh|undefined, holes:T.InstancedMesh|undefined, roasts:T.InstancedMesh|undefined;
   const fireMaterial=new T.MeshBasicMaterial({color:0xffa24a});
   let nextFocus=0;
   const shadowMatrix=new T.Object3D();
@@ -96,13 +97,14 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
+    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
-  function build(worldSeed:number,settings:Settings){
-    if(seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings))return land;
-    seed=worldSeed;config={...settings};reset();
-    land=terrain(worldSeed,settings);
+  let builtExtra=0;
+  function build(worldSeed:number,settings:Settings,extra=0){
+    if(seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra)return land;
+    seed=worldSeed;config={...settings};builtExtra=extra;reset();
+    land=terrain(worldSeed,settings,extra);
     const rng=random(worldSeed^8129), r=land.half;
     const colors = [
       [0x53743d,0x9eac65,0x284e35], [0x84a46f,0xb8bf85,0x3a7767],
@@ -264,7 +266,11 @@ export function makeScene(host:HTMLElement) {
     poles=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,5),new T.MeshStandardMaterial({color:0x6b5032,roughness:1}),MAX_SETTLEMENTS*4);
     flags=new T.InstancedMesh(new T.PlaneGeometry(1,1),new T.MeshStandardMaterial({roughness:.8,side:T.DoubleSide}),MAX_SETTLEMENTS*4);
     stones=new T.InstancedMesh(new T.DodecahedronGeometry(1,0),new T.MeshStandardMaterial({color:0x8d8a80,roughness:1,flatShading:true}),MAX_SETTLEMENTS*8);
-    for(const m of [walls,roofs,fires,poles,flags,stones]){m.count=0;m.frustumCulled=false;island.add(m);}
+    // 洞穴（段階10）：斜面の土の盛り上がりと、暗い入口。たき火の上で焼かれる肉。
+    mounds=new T.InstancedMesh(new T.SphereGeometry(1,10,6,0,Math.PI*2,0,Math.PI/2),new T.MeshStandardMaterial({color:0x6e5a43,roughness:1,flatShading:true}),MAX_CAVES);
+    holes=new T.InstancedMesh(new T.CircleGeometry(1,12,0,Math.PI),new T.MeshBasicMaterial({color:0x0d0b09,side:T.DoubleSide}),MAX_CAVES);
+    roasts=new T.InstancedMesh(new T.SphereGeometry(1,8,6),new T.MeshStandardMaterial({color:0x8a3f22,roughness:.7}),MAX_SETTLEMENTS);
+    for(const m of [walls,roofs,fires,poles,flags,stones,mounds,holes,roasts]){m.count=0;m.frustumCulled=false;island.add(m);}
     // 災害の炎（噴火口・山火事）。
     blaze=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,24);blaze.count=0;blaze.frustumCulled=false;island.add(blaze);
     // 卵：親の毛色を淡くした楕円。
@@ -276,7 +282,7 @@ export function makeScene(host:HTMLElement) {
     state=next;sync();
     // 出生と死亡で個体数が変わるため、影は上限ぶん確保して表示数だけを切り替える。
     contactShadows=new T.InstancedMesh(new T.PlaneGeometry(2,2),
-      new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),MAX_POPULATION+16);
+      new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),MAX_POPULATION+32);
     contactShadows.count=0;
     contactShadows.frustumCulled=false;contactShadows.renderOrder=1;island.add(contactShadows);
   }
@@ -404,6 +410,15 @@ export function makeScene(host:HTMLElement) {
           nests.count=n1;walls.count=roofs.count=n2;
           for(const m of [nests,walls,roofs])m.instanceMatrix.needsUpdate=true;
         }
+        if(mounds&&holes){
+          const list=(state.caves??[]).slice(0,MAX_CAVES), part=new T.Object3D();
+          list.forEach((v,i)=>{
+            const dug=.35+.65*Math.min(1,v.progress), y=land.height(v.x,v.z);
+            part.position.set(v.x-Math.sin(v.yaw)*.25,y-.05,v.z-Math.cos(v.yaw)*.25);part.rotation.set(0,v.yaw,0);part.scale.set(.85*dug,.55*dug,.75*dug);part.updateMatrix();mounds!.setMatrixAt(i,part.matrix);
+            part.position.set(v.x+Math.sin(v.yaw)*.42*dug,y+.01,v.z+Math.cos(v.yaw)*.42*dug);part.scale.set(.38*dug,.36*dug,1);part.updateMatrix();holes!.setMatrixAt(i,part.matrix);
+          });
+          mounds.count=holes.count=list.length;mounds.instanceMatrix.needsUpdate=holes.instanceMatrix.needsUpdate=true;
+        }
       }
       weather?.update(env,now*.001,lit,renderer.getPixelRatio());
       // 洪水：水面が上がり、低い土地が水につかる。
@@ -434,6 +449,13 @@ export function makeScene(host:HTMLElement) {
           flame.position.set(t.x,land.height(t.x,t.z)+.18*flicker,t.z);flame.scale.set(.13,.36*flicker,.13);flame.updateMatrix();fires!.setMatrixAt(i,flame.matrix);
         });
         fires.count=towns.length;fires.instanceMatrix.needsUpdate=true;
+        if(roasts){
+          let k=0;
+          for(const t of towns)if(state.creatures.some(c=>c.action==='cook'&&c.meat&&Math.hypot(c.x-t.x,c.z-t.z)<2.2)){
+            flame.rotation.set(0,now*.001,0);flame.position.set(t.x,land.height(t.x,t.z)+.55,t.z);flame.scale.set(.12,.09,.18);flame.updateMatrix();roasts.setMatrixAt(k++,flame.matrix);
+          }
+          flame.rotation.set(0,0,0);roasts.count=k;roasts.instanceMatrix.needsUpdate=true;
+        }
         if(poles&&flags&&stones){
           let p=0, k=0;
           const color=new T.Color();
@@ -478,7 +500,8 @@ export function makeScene(host:HTMLElement) {
       }
       const kind=state?.species.find(s=>s.id===c.species);
       const holding=c.genes.arms&&c.genes.intelligence>.4&&kind?.tools!==undefined;
-      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14&&!c.flying,holding,!!c.flying);
+      const armed=holding&&kind?.weapons!==undefined;
+      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14&&!c.flying,holding,!!c.flying,armed);
       if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
       if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
         const scale=a.root.scale.x/Math.max(.01,c.genes.size);

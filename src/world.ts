@@ -31,23 +31,37 @@ export function preset(biome: number, seed: number): Settings {
 }
 export type Point = {x:number; z:number};
 export type Feature = Point & {height:number; radius:number; type:'tree'|'rock'|'grass'|'flower'|'reed'; yaw:number; tint:number};
-export function terrain(seed:number, settings:Settings) {
+/** 開拓で広がる土地の上限（m、島の半径に足す）。 */
+export const MAX_FRONTIER = 8;
+/**
+ * 地形。extra は開拓で広がった分（段階10）。元の島（半径 base）の形はそのままに、外側に土地が続く。
+ */
+export function terrain(seed:number, settings:Settings, extra=0) {
   const rng = random(seed);
-  const half = settings.size * .5;
+  const base = settings.size * .5, half = base + Math.max(0, Math.min(MAX_FRONTIER, extra));
   const phase = rng()*6;
-  const lakeX = half*.21, lakeZ = half*.09;
-  function height(x:number,z:number) {
-    const u=x/half, v=z/half;
-    const shore = Math.hypot((x-lakeX)/half, (z-lakeZ)/(half*.88));
-    const hills = Math.sin(u*5+phase)*Math.cos(v*4-.8)*.65 +
+  const lakeX = base*.21, lakeZ = base*.09;
+  const hillsAt=(x:number,z:number)=>{
+    const u=x/base, v=z/base;
+    return Math.sin(u*5+phase)*Math.cos(v*4-.8)*.65 +
       Math.cos(u*9-v*2+phase)*Math.sin(v*8+phase)*.22 +
       1.75*Math.exp(-((u+.55)**2+(v+.47)**2)*5) +
       .95*Math.exp(-((u-.56)**2+(v+.53)**2)*11);
-    return (shore- (.26+settings.water*.009))*3.25 + hills*settings.relief*.025;
+  };
+  function inner(x:number,z:number) {
+    const shore = Math.hypot((x-lakeX)/base, (z-lakeZ)/(base*.88));
+    return (shore- (.26+settings.water*.009))*3.25 + hillsAt(x,z)*settings.relief*.025;
+  }
+  function height(x:number,z:number) {
+    const d=Math.hypot(x,z);
+    if(d<=base)return inner(x,z);
+    // 開拓した土地：元の島の縁の高さから、起伏を保ちつつゆるやかに下がっていく。
+    const ex=x/d*base, ez=z/d*base;
+    return inner(ex,ez)+(hillsAt(x,z)-hillsAt(ex,ez))*settings.relief*.025-(d-base)*.05;
   }
   const features:Feature[] = [];
   for(let i=0;i<Math.round(220+settings.plants*3);i++){
-    const a=rng()*Math.PI*2, r=Math.sqrt(rng())*(half-.65);
+    const a=rng()*Math.PI*2, r=Math.sqrt(rng())*(base-.65);
     const x=Math.cos(a)*r, z=Math.sin(a)*r, y=height(x,z);
     const s=rng(), tint=rng(), yaw=rng()*6.28;
     let type:Feature['type'];
@@ -65,6 +79,6 @@ export function terrain(seed:number, settings:Settings) {
     obstacles.every(o=>(x-o.x)**2+(z-o.z)**2>(r+o.radius)**2);
   /** 泳げる水域（ヒレを持つ個体だけが入れる）。 */
   const swimmable=(x:number,z:number)=>Math.hypot(x,z)<half-.35 && height(x,z)<=-.14;
-  return {half,height,features,obstacles,walkable,swimmable};
+  return {half,base,height,features,obstacles,walkable,swimmable};
 }
 export type Terrain=ReturnType<typeof terrain>;

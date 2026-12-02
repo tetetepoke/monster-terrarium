@@ -7,10 +7,11 @@ const cone=new T.ConeGeometry(1,1,7);
 const dark=new T.MeshStandardMaterial({color:0x101a17,roughness:.33});
 const glint=new T.MeshBasicMaterial({color:0xfff5d6});
 const wood=new T.MeshStandardMaterial({color:0x7b5b3a,roughness:.9});
+const stoneTip=new T.MeshStandardMaterial({color:0x9a968c,roughness:.8,flatShading:true});
 const ivory=new T.MeshStandardMaterial({color:0xe7bd7d,roughness:.84});
 const amber=new T.MeshStandardMaterial({color:0xf2a844,roughness:.68});
 const stick=new T.CylinderGeometry(1,1,1,5);
-function shape(p:T.Group, mat:T.Material, x:number,y:number,z:number, sx:number,sy:number,sz:number, geo:T.BufferGeometry=sphere){
+function shape(p:T.Object3D, mat:T.Material, x:number,y:number,z:number, sx:number,sy:number,sz:number, geo:T.BufferGeometry=sphere){
   const m=new T.Mesh(geo,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);p.add(m);return m;
 }
 export function animalMotif(g:Pick<Creature['genes'],'diet'|'fins'|'legs'>){
@@ -136,7 +137,7 @@ export function creatureView(c:Creature){
   }
   // 腕（2本脚の個体のみ）：肩から下がり、歩くと脚と逆に振れる。
   const arms:T.Group[]=[];
-  let tool:T.Mesh|undefined;
+  let tool:T.Mesh|undefined, tip:T.Mesh|undefined;
   if(g.arms)for(const side of [-1,1]){
     const shoulder=new T.Group();shoulder.position.set(side*.36,.6,.16);body.add(shoulder);
     if(bird)shape(shoulder,shell,0,-.16,-.09,.14,.29,.40);
@@ -145,7 +146,11 @@ export function creatureView(c:Creature){
       shape(shoulder,trim,0,-.44,.02,.09,.08,.1);
     }
     // 道具（木の棒）。種族が道具を使うようになると右手に持つ。
-    if(side===1){tool=shape(shoulder,wood,0,-.5,.18,.035,.035,.38,stick);tool.rotation.x=Math.PI/2.4;tool.visible=false;}
+    if(side===1){
+      tool=shape(shoulder,wood,0,-.5,.18,.035,.035,.38,stick);tool.rotation.x=Math.PI/2.4;tool.visible=false;
+      // 武器：棒の先に石の穂先（段階10）。
+      tip=shape(tool,stoneTip,0,.55,0,2.2,.22,2.2,cone);tip.visible=false;
+    }
     arms.push(shoulder);
   }
   const tail=new T.Group();body.add(tail);
@@ -193,8 +198,8 @@ export function creatureView(c:Creature){
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
   const healthy=coat.color.clone(), pale=new T.Color(0x9a9a8e);
   let shownSick=0;
-  function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false,flying=false){
-    if(tool)tool.visible=holding;
+  function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false,flying=false,armed=false){
+    if(tool){tool.visible=holding;tool.scale.y=armed?.6:.38;if(tip)tip.visible=armed;}
     // 病気の個体は毛色が褪せる。
     const ill=c.sick??0;
     if(Math.abs(ill-shownSick)>.02){shownSick=ill;coat.color.copy(healthy).lerp(pale,ill*.7);}

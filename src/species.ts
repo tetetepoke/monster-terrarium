@@ -18,6 +18,10 @@ export type Species = {
   extinct?: number;
   /** 道具の使い方を見つけた時刻。まだなら undefined。 */
   tools?: number;
+  /** 木と石で武器を作るようになった時刻（段階10）。 */
+  weapons?: number;
+  /** 火で肉を焼いて食べるようになった時刻（段階10）。 */
+  cooking?: number;
   /** 病気が流行中か。 */
   epidemic?: boolean;
 };

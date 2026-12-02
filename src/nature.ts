@@ -179,7 +179,7 @@ export function makeNature(land: Terrain, settings: Settings, state: State, rng:
     if (changed) syncObstacles();
   }
 
-  return { tick, hazard, inDisaster, peak, version: () => version };
+  return { tick, hazard, inDisaster, peak, version: () => version, resync: syncObstacles };
 }
 export type Nature = ReturnType<typeof makeNature>;
 export type { Food, Nest };

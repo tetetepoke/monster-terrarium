@@ -189,7 +189,7 @@ export function creatureView(c:Creature){
   const baked=[...bakeShape(distant),...bakeShape(distantLegs)];
   distant.add(distantLegs);
   // motion は歩き具合（0〜1）。移動フラグは混雑で一瞬ずつ切り替わるため、そのまま使うと脚と体が震えて見える。
-  let sleeping=0, presence=0, motion=0, lowered=0, swim=0, fly=0;
+  let sleeping=0, presence=0, motion=0, lowered=0, swim=0, fly=0, party=0;
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
   const healthy=coat.color.clone(), pale=new T.Color(0x9a9a8e);
   let shownSick=0;
@@ -211,6 +211,9 @@ export function creatureView(c:Creature){
     body.position.y=(legLength+.17-sleeping*(legLength*.77)+Math.sin(t*2+c.id)*.023+
       Math.abs(Math.sin(gait))*.075*motion*(1-swim))*(1-swim)+swim*(Math.sin(t*2.4+c.id)*.03-.05);
     fins.forEach((fin,i)=>fin.rotation.x=Math.sin(t*(4+swim*5)+i*Math.PI)*.35);
+    // 祭り：踊りでは跳ね、歌では体を揺らす。
+    party+=((c.action==='celebrate'?1:0)-party)*.08;
+    if(party>.01){body.position.y+=Math.abs(Math.sin(t*6+c.id))*.12*party;body.rotation.z=Math.sin(t*2.5+c.id)*.12*party;}else body.rotation.z=0;
     distant.position.y=body.position.y;
     distantLegs.scale.y=1-swim*.92;
     fly+=((flying?1:0)-fly)*.1;
@@ -227,7 +230,7 @@ export function creatureView(c:Creature){
       hip.rotation.x=wave*.58*(1-swim*.5)*(1-fly)+fly*-.7+(biped?.2:i<2?-.87:.82)*sleeping;
       knee.rotation.x=Math.max(0,-wave)*.48+sleeping*.85;
     });
-    arms.forEach((arm,i)=>{arm.rotation.x=Math.sin(gait+(i?0:Math.PI))*.5*motion+lowered*-.9+sleeping*-.3;});
+    arms.forEach((arm,i)=>{arm.rotation.x=Math.sin(gait+(i?0:Math.PI))*.5*motion+lowered*-.9+sleeping*-.3-party*(2.2+Math.sin(t*6+i)*.4);});
     return presence>.02;
   }
   return {root,update,dispose(){baked.forEach(geometry=>geometry.dispose());coat.dispose();trim.dispose();shell.dispose();}};

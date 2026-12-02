@@ -43,6 +43,34 @@ try {
   const founders=ecosystem(77,terrain(77,preset(0,77)),preset(0,77)).state.creatures;
   const [mother,father]=founders.filter(c=>c.genes.diet==='plant');
 
+  // 同じ体型・血統でも、水適応の値だけで水中と陸上の利点が逆転する。
+  const {habitatEfficiency}=await server.ssrLoadModule('/src/ecosystem.ts');
+  for(const seed of [17,51,92]){
+    const settings=preset(0,seed);
+    const land=terrain(seed,settings);
+    const base=ecosystem(seed,land,settings).state;
+    const landPoint=base.creatures[0];
+    const waterPoint=Array.from({length:31},(_,x)=>Array.from({length:31},(_,z)=>({x:x-15,z:z-15})))
+      .flat().find(p=>land.swimmable(p.x,p.z)&&land.height(p.x,p.z)<-.2);
+    assert.ok(waterPoint);
+    function trial(point,aquatic){
+      const saved=structuredClone(base);
+      const c=saved.creatures[0];
+      Object.assign(c,{x:point.x,z:point.z,genes:{...c.genes,fins:true,aquatic},action:'walk',
+        hunger:.3,fatigue:.1,moving:true,rethink:20,target:{x:point.x,z:point.z}});
+      saved.creatures=[c];
+      const sim=ecosystem(seed,land,settings,saved);
+      sim.step(.075,1);
+      assert.equal(c.genes.aquatic,aquatic,'Habitat does not modify a living creature’s genes');
+      assert.equal(c.genes.fins,true);
+      return c.hunger;
+    }
+    assert.ok(trial(waterPoint,.9)<trial(waterPoint,.1),'Strong swimmers use less energy in water');
+    assert.ok(trial(landPoint,.9)>trial(landPoint,.1),'Strong swimmers use more energy on land');
+    assert.equal(habitatEfficiency({...mother.genes,fins:false,aquatic:.9},false),1);
+  }
+  console.log('Habitat trade-offs reverse between water and land without mutating genomes.');
+
   // 遺伝の再現性：同じ両親・同じシードなら同じ子。違うシードなら違う子。
   const childA=inherit(mother.genes,father.genes,random(4242),mutationChance(8));
   assert.deepEqual(childA,inherit(mother.genes,father.genes,random(4242),mutationChance(8)),'Inheritance must be reproducible');

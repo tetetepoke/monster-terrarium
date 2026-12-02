@@ -77,6 +77,12 @@ export function climateStress(g:Genome, temperature:number){
   return Math.min(1,cold+heat);
 }
 
+/** A finned body trades terrestrial efficiency for propulsion and foraging in water. */
+export function habitatEfficiency(g:Genome, water:boolean){
+  if(!g.fins)return 1;
+  return water?.78+g.aquatic*.67:1-g.aquatic*.32;
+}
+
 export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:State){
   const rng=random(seed ^ Math.floor(saved?.elapsed ?? 0));
   function place(free = (_x: number, _z: number) => true):Point {
@@ -280,10 +286,14 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       c.age+=dt*aging;
       c.cooldown=Math.max(0,c.cooldown-dt*aging);
       const strain=climateStress(g,env.temperature);
-      c.hunger=limit(c.hunger+dt*.0046*g.metabolism*(1+strain*1.1)*(adult?1:.8));
+      const swimming=g.fins&&inWater(c);
+      const efficiency=habitatEfficiency(g,swimming);
+      // The previous step's locomotion incurs a cost, including during offline catch-up.
+      const travelCost=c.moving?1+.45*(1/efficiency-1):1;
+      c.hunger=limit(c.hunger+dt*.0046*g.metabolism*(1+strain*1.1)*travelCost*(adult?1:.8));
       c.thirst=limit(c.thirst+dt*(.004+Math.max(0,env.temperature-20)*.0001*(1.2-g.heat*.6))*(1-env.rain*.6));
-      c.fatigue=limit(c.fatigue+dt*(c.action==='hunt'?.014:.0045));
-      if(g.fins&&inWater(c))c.thirst=limit(c.thirst-dt*.2);
+      c.fatigue=limit(c.fatigue+dt*(c.action==='hunt'?.014:.0045)*travelCost);
+      if(swimming)c.thirst=limit(c.thirst-dt*.2);
       c.stress=limit(c.stress+dt*(threat&&distance(c,threat)<7?.13:-.09));
       c.alert=c.stress;
       c.temperature+=(env.temperature+daylight*4-c.temperature)*dt*.05;
@@ -295,10 +305,18 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       if(c.rethink<=0){
         const avoid=c.memory.avoid??[];
         const reachable=(p:Point)=>avoid.every(a=>distance(a,p)>1.2);
-        const plant=nearest(c,state.food.filter(f=>f.amount>.13&&reachable(f)&&(g.fins||!f.water)));
+        let plant:Food|undefined;
+        let bestMeal=Infinity;
+        const foodCost=(f:Food)=>distance(c,f)/habitatEfficiency(g,Boolean(f.water));
+        for(const f of state.food){
+          if(f.amount<=.13||(!g.fins&&f.water)||!reachable(f))continue;
+          const cost=foodCost(f);
+          if(cost<bestMeal){plant=f;bestMeal=cost;}
+        }
         const rememberedFood=c.memory.food;
-        const familiarFood=rememberedFood&&plant&&distance(c,rememberedFood)<distance(c,plant)+2
-          ?state.food.find(f=>distance(f,rememberedFood)<.01&&f.amount>.15):undefined;
+        const familiarFood=rememberedFood&&plant&&distance(c,rememberedFood)<bestMeal+2
+          ?state.food.find(f=>distance(f,rememberedFood)<.01&&f.amount>.15&&reachable(f)&&
+            (g.fins||!f.water)&&foodCost(f)<bestMeal+2):undefined;
         const meal=familiarFood??plant;
         const pond=nearest(c,shore.filter(reachable));
         const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
@@ -314,6 +332,15 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           const cx=kin.reduce((s,p)=>s+p.x,0)/kin.length, cz=kin.reduce((s,p)=>s+p.z,0)/kin.length;
           for(let i=0;i<8;i++){const x=cx+(rng()*2-1)*2.5, z=cz+(rng()*2-1)*2.5;if(passable(g,x,z)){drift={x,z};break;}}
         }
+        // A resident ordinarily explores near its resting site. Occasional long trips
+        // remain possible, and hunger, thirst and courtship can take it elsewhere.
+        if(g.fins&&c.memory.bed&&rng()<.72){
+          const bed=c.memory.bed;
+          for(let i=0;i<6;i++){
+            const x=bed.x+(rng()*2-1)*5, z=bed.z+(rng()*2-1)*5;
+            if(passable(g,x,z)){drift={x,z};break;}
+          }
+        }
         // 子育て：幼い子は親についていく。
         const parent=!adult?state.creatures.find(p=>p.id===c.parents[0]&&p.health>0)??state.creatures.find(p=>p.id===c.parents[1]&&p.health>0):undefined;
         const options:{action:Action; score:number; target:Point; peer?:number}[]=[
@@ -322,7 +349,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+(elder?.08:0)+env.storm*.25+env.snow*.1,target:rest},
         ];
         // 知能の高い個体は、遠くの食べ物でも迷わず目指す。
-        if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(distance(c,meal),16)*.024*(1.25-g.intelligence*.5)),target:meal});
+        if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(foodCost(meal),16)*.024*(1.25-g.intelligence*.5)),target:meal});
         if(pond)options.push({action:'drink',score:c.thirst*1.52-distance(c,pond)*.013,target:pond});
         if(close)options.push({action:'play',score:.26+g.social*.29+c.loneliness*.26-c.fatigue*.33-c.hunger*.25+(adult?0:.12),target:close,peer:close.id});
         if(prey&&g.diet!=='plant')options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
@@ -366,7 +393,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       if(!arrived){
         const pace=(adult?1:.85)*(elder?.8:1);
         // 体型による速さ：2本脚は少し遅い。ヒレを持つ個体は水中で速く、陸で遅い。
-        const body=(g.legs===2?.88:1)*(g.fins?(inWater(c)?1+g.aquatic*.45:1-g.aquatic*.35):1);
+        const body=(g.legs===2&&!swimming?.88:1)*efficiency;
         const speed=g.speed*pace*body*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
         const direction=Math.atan2(c.target.x-c.x,c.target.z-c.z);
         const free=(x:number,z:number)=>passable(g,x,z)&&state.creatures.every(p=>p===c||p.health<=0||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43);
@@ -414,7 +441,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const f=nearest(c,state.food.filter(p=>p.amount>0&&(g.fins||!p.water)));
         if(f&&distance(c,f)<1.4){
           // 腕のある2本脚の個体は、食べ物を集めるのが速い。
-          const bite=Math.min(f.amount,dt*.25*(g.arms?1.4:1)*(usesTools(c)?1.3:1));f.amount-=bite;c.hunger=limit(c.hunger-bite);
+          const bite=Math.min(f.amount,dt*.25*(g.arms?1.4:1)*(usesTools(c)?1.3:1)*(f.water?habitatEfficiency(g,true):1));f.amount-=bite;c.hunger=limit(c.hunger-bite);
           c.memory.food={x:f.x,z:f.z};
         }
       }else if(c.action==='hunt'&&peer){

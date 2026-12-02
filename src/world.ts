@@ -1,3 +1,4 @@
+import { weatheredHeight, type TerrainMark } from './weathering';
 export function random(seed: number) {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -36,7 +37,7 @@ export const MAX_FRONTIER = 8;
 /**
  * 地形。extra は開拓で広がった分（段階10）。元の島（半径 base）の形はそのままに、外側に土地が続く。
  */
-export function terrain(seed:number, settings:Settings, extra=0) {
+export function terrain(seed:number, settings:Settings, extra=0, startingMarks:readonly TerrainMark[]=[]) {
   const rng = random(seed);
   const base = settings.size * .5, half = base + Math.max(0, Math.min(MAX_FRONTIER, extra));
   const phase = rng()*6;
@@ -52,17 +53,20 @@ export function terrain(seed:number, settings:Settings, extra=0) {
     const shore = Math.hypot((x-lakeX)/base, (z-lakeZ)/(base*.88));
     return (shore- (.26+settings.water*.009))*3.25 + hillsAt(x,z)*settings.relief*.025;
   }
-  function height(x:number,z:number) {
+  function baseHeight(x:number,z:number) {
     const d=Math.hypot(x,z);
     if(d<=base)return inner(x,z);
     // 開拓した土地：元の島の縁の高さから、起伏を保ちつつゆるやかに下がっていく。
     const ex=x/d*base, ez=z/d*base;
     return inner(ex,ez)+(hillsAt(x,z)-hillsAt(ex,ez))*settings.relief*.025-(d-base)*.05;
   }
+  let marks=startingMarks;
+  const height=(x:number,z:number)=>marks.length?weatheredHeight(baseHeight(x,z),marks,x,z):baseHeight(x,z);
+  const setMarks=(next:readonly TerrainMark[])=>{marks=next;};
   const features:Feature[] = [];
   for(let i=0;i<Math.round(220+settings.plants*3);i++){
     const a=rng()*Math.PI*2, r=Math.sqrt(rng())*(base-.65);
-    const x=Math.cos(a)*r, z=Math.sin(a)*r, y=height(x,z);
+    const x=Math.cos(a)*r, z=Math.sin(a)*r, y=baseHeight(x,z);
     const s=rng(), tint=rng(), yaw=rng()*6.28;
     let type:Feature['type'];
     if(y < -.55) continue;
@@ -79,6 +83,6 @@ export function terrain(seed:number, settings:Settings, extra=0) {
     obstacles.every(o=>(x-o.x)**2+(z-o.z)**2>(r+o.radius)**2);
   /** 泳げる水域（ヒレを持つ個体だけが入れる）。 */
   const swimmable=(x:number,z:number)=>Math.hypot(x,z)<half-.35 && height(x,z)<=-.14;
-  return {half,base,height,features,obstacles,walkable,swimmable};
+  return {half,base,baseHeight,height,setMarks,features,obstacles,walkable,swimmable};
 }
 export type Terrain=ReturnType<typeof terrain>;

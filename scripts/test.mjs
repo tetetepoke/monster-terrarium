@@ -98,6 +98,41 @@ try {
   assert.ok(!territory.state.creatures.some(c=>c.id===guest.id));
   console.log('Wild nests relocate and transfer ownership; a fatal contest is recorded once; food regrows more slowly.');
 
+  const {makeNature}=await server.ssrLoadModule('/src/nature.ts');
+  const {environment:weatherAt}=await server.ssrLoadModule('/src/environment.ts');
+  const {snowPack,MAX_TERRAIN_MARKS}=await server.ssrLoadModule('/src/weathering.ts');
+  {
+    const settings={...preset(0,56),disasters:0};
+    const land=terrain(56,settings);
+    const sim=ecosystem(56,land,settings);
+    const weather=makeNature(land,settings,sim.state,()=>1,()=>{});
+    const env=weatherAt(56,settings,0);
+    sim.state.rainRunoff=179.6;
+    weather.tick(1,{...env,rain:.8,temperature:10});
+    const erosion=sim.state.landMarks[0];
+    assert.equal(erosion.kind,'erosion');
+    assert.ok(land.height(erosion.x,erosion.z)<land.baseHeight(erosion.x,erosion.z));
+    sim.state.disaster={kind:'eruption',x:4,z:3,radius:5,started:0,until:1};
+    sim.state.elapsed=2;
+    weather.tick(1,env);
+    const lava=sim.state.landMarks.at(-1);
+    assert.equal(lava.kind,'lava');
+    assert.ok(land.height(lava.x,lava.z)>land.baseHeight(lava.x,lava.z));
+    const restored=terrain(56,settings,0,JSON.parse(JSON.stringify(sim.state.landMarks)));
+    assert.equal(restored.height(erosion.x,erosion.z),land.height(erosion.x,erosion.z));
+    const original=terrain(56,settings);
+    for(let x=-land.half;x<land.half;x+=.5)for(let z=-land.half;z<land.half;z+=.5)
+      assert.equal(restored.swimmable(x,z),original.swimmable(x,z));
+    for(let i=0;i<MAX_TERRAIN_MARKS+3;i++){
+      sim.state.disaster={kind:'wildfire',x:i,z:0,radius:4,started:0,until:1};
+      weather.tick(1,env);
+    }
+    assert.equal(sim.state.landMarks.length,MAX_TERRAIN_MARKS);
+    const packed=snowPack(0,200,{snow:.8,temperature:-2,rain:0});
+    assert.ok(packed>.3&&snowPack(packed,120,{snow:0,temperature:9,rain:.8})<packed);
+  }
+  console.log('Rain reshapes terrain; volcanic marks persist; snow accumulates and melts.');
+
   // ---- Phase 3: 遺伝・突然変異・繁殖・世代交代・個体数の上限・旧セーブの移行 ----
   const {random}=await server.ssrLoadModule('/src/world.ts');
   const {inherit,mutationChance,numericGenes,geneticDistance}=await server.ssrLoadModule('/src/genetics.ts');

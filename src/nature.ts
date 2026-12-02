@@ -5,6 +5,8 @@ import type { Feature, Point, Settings, Terrain } from './world';
 import type { Environment } from './environment';
 import type { Creature, Food, LifeEvent, Nest, State } from './ecosystem';
 
+import { disasterMark, MAX_TERRAIN_MARKS, snowPack, type TerrainMark } from './weathering';
+
 export type Tree = Point & {
   id: number;
   /** 育ちきったときの高さ（m）。 */
@@ -39,6 +41,25 @@ export const FLOOD_LEVEL = .6;
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export function makeNature(land: Terrain, settings: Settings, state: State, rng: () => number, record: (e: LifeEvent) => void) {
+  land.setMarks(state.landMarks??[]);
+  function leaveMark(mark:TerrainMark){
+    state.landMarks=[...(state.landMarks??[]).slice(1-MAX_TERRAIN_MARKS),mark];
+    land.setMarks(state.landMarks);
+  }
+  // A deterministic sequence of rain-cut slopes and low places for deposits.
+  function runoffSite(){
+    const bearing=state.elapsed*.0137;
+    for(let i=0;i<36;i++){
+      const angle=bearing+i*2.39996, radius=land.base*(.23+(i%5)*.115);
+      const x=Math.cos(angle)*radius,z=Math.sin(angle)*radius,h=land.baseHeight(x,z);
+      if(h>.22&&h<2.9){
+        const dx=land.baseHeight(x+1,z)-land.baseHeight(x-1,z);
+        const dz=land.baseHeight(x,z+1)-land.baseHeight(x,z-1);
+        if(Math.hypot(dx,dz)>.10)return {x,z,angle:Math.atan2(dz,dx)};
+      }
+    }
+    return undefined;
+  }
   const rocks = land.obstacles.filter(o => o.type !== 'tree');
   const spread = (p: Point) => ((p.x * 5.3 + p.z * 2.9) % 1 + 1) % 1;
   if (!state.trees) {
@@ -116,6 +137,13 @@ export function makeNature(land: Terrain, settings: Settings, state: State, rng:
     clock += dt;
     if (clock < 1) return;
     const d = clock; clock = 0;
+    state.packedSnow=snowPack(state.packedSnow??0,d,env);
+    state.rainRunoff=Math.max(0,(state.rainRunoff??0)+d*(env.rain>.42?env.rain:-.18));
+    if(state.rainRunoff>=180){
+      state.rainRunoff=0;
+      const site=runoffSite();
+      if(site)leaveMark({...site,kind:'erosion',length:3.9,width:1.15,rise:-.46});
+    }
     let changed = false;
     const list = trees();
     const seedlings: Tree[] = [];
@@ -154,7 +182,14 @@ export function makeNature(land: Terrain, settings: Settings, state: State, rng:
     // 災害
     const now = state.elapsed;
     let dis = state.disaster ?? null;
-    if (dis && (now >= dis.until || (dis.kind === 'wildfire' && env.rain > .4))) { dis = state.disaster = null; }
+    if (dis && (now >= dis.until || (dis.kind === 'wildfire' && env.rain > .4))) {
+      if(dis.kind==='flood'){
+        const shore=land.features.filter(f=>f.type==='reed'&&land.baseHeight(f.x,f.z)>.03);
+        const deposit=shore[Math.floor(dis.started*1.71)%shore.length];
+        if(deposit)leaveMark(disasterMark(dis,deposit));
+      }else leaveMark(disasterMark(dis,dis));
+      dis = state.disaster = null;
+    }
     if (!dis && settings.disasters > 0 && rng() < d * settings.disasters / 100 / 3000) {
       const started = chooseDisaster(env);
       if (started) {

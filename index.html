@@ -28,6 +28,13 @@
   <div id="hint" hidden>ドラッグで回転 · ピンチで拡大 · 2本指で移動</div>
   <section id="clock" aria-label="時計" hidden><time id="time"></time><div><span id="date"></span><span id="age"></span></div></section>
   <section id="census" aria-label="生命の数" hidden><b id="population"></b><span id="generation"></span></section>
+  <button id="guide-button" type="button" hidden>図鑑</button>
+  <dialog id="species-guide" aria-labelledby="guide-heading">
+    <div class="guide-header"><h2 id="guide-heading">この世界の種族図鑑</h2><form method="dialog"><button type="submit">閉じる</button></form></div>
+    <p id="guide-summary"></p>
+    <section id="guide-portrait" hidden><canvas width="288" height="132" aria-label="記録された個体の3Dモデル"></canvas><p></p></section>
+    <ul id="guide-list"></ul>
+  </dialog>
   <button id="meteor-button" type="button" hidden>隕石</button>
   <section id="game-over" role="status" aria-live="assertive" hidden><strong>ゲームオーバー</strong><span>この世界は終わりました</span></section>
   <small id="build-version" aria-label="アプリのバージョン">__TERRARIUM_BUILD_VERSION__</small>

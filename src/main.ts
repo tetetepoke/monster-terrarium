@@ -2,6 +2,7 @@ import './style.css';
 import { biomes, fields, preset } from './world';
 import { environment, weatherNames, worldAge } from './environment';
 import { describe } from './species';
+import { speciesGuide } from './species-guide';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { customNames, ecosystem } from './ecosystem';
 import { makeScene } from './scene';
@@ -13,7 +14,10 @@ const biome=get<HTMLSelectElement>('biome'), settingsPanel=get('settings');
 const form=setup.querySelector('form')!;
 const create=form.querySelector('button')!;
 const meteorButton=get<HTMLButtonElement>('meteor-button'), gameOver=get('game-over');
+const guideButton=get<HTMLButtonElement>('guide-button');
+const openGuide=speciesGuide(get<HTMLDialogElement>('species-guide'),guideButton);
 let ending=false;
+guideButton.addEventListener('click',()=>{if(snapshot&&!ending)openGuide(snapshot.state,snapshot.settings);});
 const randomSeed=crypto.getRandomValues(new Uint32Array(1))[0];
 let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<typeof ecosystem>|undefined;
 let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
@@ -151,7 +155,7 @@ async function start(){
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     startCatchUp(Date.now()-snapshot.saved);
-    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;
+    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;
     updateTime(Date.now());void keepAwake();
   }
   if(snapshot)observe();
@@ -191,7 +195,7 @@ async function start(){
   async function finishWorld(active:Snapshot){
     try{await retire(active);}catch{
       ending=false;
-      clock.hidden=false;census.hidden=false;meteorButton.hidden=false;
+      clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;
       scene.clearMeteor();
       notice('世界を退避保存できませんでした。再読み込みしてからお試しください。');
       return;
@@ -204,7 +208,7 @@ async function start(){
     if(!snapshot||ending||catching)return;
     if(!window.confirm('隕石を落として、この世界を終わらせますか？\n最後の状態を退避保存したあと、新しい世界の初期設定に戻ります。'))return;
     ending=true;endingElapsed=0;
-    meteorButton.hidden=true;clock.hidden=true;census.hidden=true;event.textContent='';
+    meteorButton.hidden=true;guideButton.hidden=true;clock.hidden=true;census.hidden=true;event.textContent='';
     scene.startMeteor();
   });
   function frame(now:number){

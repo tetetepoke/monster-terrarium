@@ -35,6 +35,26 @@ try {
   });
   console.log('Determinism, all presets, collisions, resources, eight autonomous actions and snapshot round trip passed.');
 
+  // Old saves seed the guide from their retained species; pruned species keep their records.
+  const {rememberSpecies,nextSpeciesId}=await server.ssrLoadModule('/src/species-archive.ts');
+  const guideSettings=preset(0,99);
+  const guideSave=JSON.parse(JSON.stringify(ecosystem(99,terrain(99,guideSettings),guideSettings).state));
+  delete guideSave.speciesArchive;
+  const guide=ecosystem(99,terrain(99,guideSettings),guideSettings,guideSave).state.speciesArchive;
+  assert.equal(guide.length,guideSave.species.length);
+  assert.ok(guide.every(entry=>entry.genes));
+  const sample=guide.find(entry=>entry.id===guideSave.species[0].id);
+  const dead={...guideSave.species[0],extinct:45};
+  rememberSpecies(guide,dead);
+  assert.equal(sample.extinct,45);
+  assert.ok(sample.genes);
+  const removed={...dead,id:400,name:'過去の種族'};
+  rememberSpecies(guide,removed);
+  assert.equal(nextSpeciesId(guide),401);
+  const roundTrip=JSON.parse(JSON.stringify(guideSave));
+  assert.ok(roundTrip.speciesArchive.some(entry=>entry.id===400&&entry.extinct===45));
+  console.log('Species guide records seed from legacy state and retain extinct entries and IDs.');
+
   // ---- Phase 3: 遺伝・突然変異・繁殖・世代交代・個体数の上限・旧セーブの移行 ----
   const {random}=await server.ssrLoadModule('/src/world.ts');
   const {inherit,mutationChance,numericGenes,geneticDistance}=await server.ssrLoadModule('/src/genetics.ts');

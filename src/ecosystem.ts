@@ -5,6 +5,7 @@ import { SPECIATION, speciesKey, speciesName, twoGroups, type Species } from './
 import { makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, type Grid } from './path';
 import { MAX_FRONTIER, terrain } from './world';
+import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
@@ -104,7 +105,7 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   /** 開拓で広がった土地（m、段階10）と、混み合いが続いた時間。 */
   frontier?:number; crowded?:number;
   /** 洞穴（段階10）。 */
-  caves?:Cave[]; nextCave?:number };
+  caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[] };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
@@ -117,7 +118,7 @@ const LOG_LIMIT=40;
 export const lifeOf=(g:Genome)=>g.lifespan*5;
 export const MATURITY=.22, ELDER=.8;
 /** 体の大きさの成長率（0.45〜1）。描画と移動速度に使う。 */
-export function growth(c:Creature){
+export function growth(c:Pick<Creature,'age'|'genes'>){
   const t=Math.min(1,c.age/(lifeOf(c.genes)*MATURITY));
   return .45+.55*t*t*(3-2*t);
 }
@@ -180,6 +181,15 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   const state:State=saved??{elapsed:0,food,creatures:founders,nextId:founders.length,
     history:{births:0,deaths:0,generation:1,log:[]},species,nests:[],nextNest:0};
+  const archive=state.speciesArchive??=[];
+  for(const sp of state.species){
+    const sample=state.creatures.find(c=>c.species===sp.id)??state.eggs?.find(e=>e.species===sp.id);
+    rememberSpecies(archive,sp,sample?.genes);
+  }
+  function addSpecies(sp:Species, genes:Genome){
+    state.species.push(sp);
+    rememberSpecies(archive,sp,genes);
+  }
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   // 開拓した土地（段階10）：保存された広さに地形を合わせる（同じ地形オブジェクトを描画と共有するため、その場で書き換える）。
   if((state.frontier??0)!==land.half-land.base)Object.assign(land,terrain(seed,settings,state.frontier??0));
@@ -257,8 +267,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const parent=[a,b].map(p=>state.species.find(s=>s.id===p.species)).find(s=>s&&s.key===key&&s.extinct===undefined);
     const living=parent??state.species.find(s=>s.key===key&&s.extinct===undefined);
     if(living){child.species=living.id;return;}
-    const id=state.species.reduce((m,s)=>Math.max(m,s.id+1),0);
-    state.species.push({id,key,name:speciesName(id,seed),born:state.elapsed,ancestor:a.species,peak:1,tools:speciesOf(a)?.tools});
+    const id=nextSpeciesId(archive);
+    addSpecies({id,key,name:speciesName(id,seed),born:state.elapsed,ancestor:a.species,peak:1,tools:speciesOf(a)?.tools},child.genes);
     child.species=id;
     record({t:state.elapsed,type:'species',id:child.id,generation:child.generation,species:id});
     // 記録は直近の40種族まで（絶滅した古い種族から消す）。
@@ -428,9 +438,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const [big,small]=split;
       const mean=(group:Creature[])=>({...group[0].genes,...averageGenes(group.map(c=>c.genes))} as Genome);
       if(small.length<4||geneticDistance(mean(big),mean(small))<SPECIATION)continue;
-      const id=state.species.reduce((m,x)=>Math.max(m,x.id+1),0);
+      const id=nextSpeciesId(archive);
       // 分かれた種族も、祖先が見つけた道具の使い方を受け継ぐ。
-      state.species.push({id,key:sp.key,name:speciesName(id,seed),born:state.elapsed,ancestor:sp.id,peak:small.length,tools:sp.tools});
+      addSpecies({id,key:sp.key,name:speciesName(id,seed),born:state.elapsed,ancestor:sp.id,peak:small.length,tools:sp.tools},small[0].genes);
       for(const c of small)c.species=id;
       // 幼い個体と卵は、親の多い側の種族に属する。
       for(const c of state.creatures)if(!isAdult(c)&&c.species===sp.id&&small.some(p=>c.parents.includes(p.id)))c.species=id;
@@ -986,7 +996,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         if(sp.extinct!==undefined)continue;
         const n=counts.get(sp.id)??0;
         sp.peak=Math.max(sp.peak,n);
-        if(n===0&&!state.eggs!.some(e=>e.species===sp.id)){sp.extinct=state.elapsed;record({t:state.elapsed,type:'speciesExtinct',id:-1,generation:state.history.generation,species:sp.id});}
+        if(n===0&&!state.eggs!.some(e=>e.species===sp.id)){sp.extinct=state.elapsed;rememberSpecies(archive,sp);record({t:state.elapsed,type:'speciesExtinct',id:-1,generation:state.history.generation,species:sp.id});}
       }
     }
   }

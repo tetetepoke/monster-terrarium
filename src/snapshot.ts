@@ -41,7 +41,12 @@ function validLife(v: unknown) {
 export function valid(v: unknown): v is Snapshot {
   if (!validLife(v) || (v as Snapshot).version !== 4) return false;
   const s = (v as Snapshot).state;
-  return Array.isArray(s.species) && Array.isArray(s.nests) && Number.isInteger(s.nextNest) &&
+  const archive=s.speciesArchive;
+  const archiveValid=archive===undefined||Array.isArray(archive)&&archive.every(entry=>
+    entry&&Number.isInteger(entry.id)&&typeof entry.key==='string'&&typeof entry.name==='string'&&
+    finite(entry.born)&&(entry.ancestor===null||Number.isInteger(entry.ancestor))&&
+    (entry.extinct===undefined||finite(entry.extinct)));
+  return archiveValid && Array.isArray(s.species) && Array.isArray(s.nests) && Number.isInteger(s.nextNest) &&
     s.species.every(x => x && Number.isInteger(x.id) && typeof x.key === 'string') &&
     s.nests.every(n => n && finite(n.x, n.z, n.strength, n.species)) &&
     s.creatures.every(c => Number.isInteger(c.species) && s.species.some(x => x.id === c.species));

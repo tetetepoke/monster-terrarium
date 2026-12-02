@@ -21,7 +21,7 @@ export function animalMotif(g:Pick<Creature['genes'],'diet'|'fins'|'legs'>){
   if(g.diet==='meat')return 'lion';
   return 'deer';
 }
-export function creatureView(c:Creature){
+export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'>){
   const g=c.genes, root=new T.Group(), body=new T.Group();
   root.add(body);root.scale.setScalar(g.size*growth(c));
   const motif=animalMotif(g);

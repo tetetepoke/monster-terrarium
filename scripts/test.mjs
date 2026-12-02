@@ -209,7 +209,8 @@ try {
     let peak=0;
     for(let i=0;i<20*800;i++){
       sim.step(.075,Math.cos(i/4000)*.5+.5);
-      const n=sim.state.creatures.length; peak=Math.max(peak,n);
+      // 小さな生き物は食べる量が少ないため、混み具合は食べる量の合計で比べる（段階11の図鑑）。
+      const n=sim.state.creatures.length; peak=Math.max(peak,sim.state.creatures.reduce((sum,c)=>sum+foodDemand(c.genes),0));
       assert.ok(n<=populationLimit(sim.state),'Population must stay under the current island limit');
       if(i%400===0)for(const c of sim.state.creatures){
         assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,bodyRadius(c.genes))||(c.genes.fins&&land.swimmable(c.x,c.z)),'Newborns must stay on walkable ground (or water with fins)');
@@ -222,7 +223,7 @@ try {
     const h=sim.state.history;
     assert.ok(h.births>0&&h.deaths>0,`${biomes[b]}: births ${h.births}, deaths ${h.deaths}`);
     assert.ok(h.generation>=3,`${biomes[b]}: generation ${h.generation}`);
-    assert.ok(peak<=Math.max(capacity(sim.state,settings)*1.3,20),`${biomes[b]}: peak ${peak}`);
+    assert.ok(peak<=Math.max(capacity(sim.state,settings)*1.3,20),`${biomes[b]}: peak food demand ${peak}`);
     assert.equal(new Set(sim.state.creatures.map(c=>c.id)).size,sim.state.creatures.length,'IDs must be unique');
     assert.ok(sim.state.creatures.every(c=>c.id<sim.state.nextId));
     // 出生・死亡を含む状態も保存と復元で同じになる。
@@ -312,7 +313,7 @@ try {
   }
   // ---- 段階2：2本脚・腕・ヒレ ----
   {
-    const base={...mother.genes,legs:4,fins:false,arms:false,aquatic:.9};
+    const base={...mother.genes,form:undefined,legs:4,fins:false,arms:false,aquatic:.9};
     let bipeds=0, finned=0, sixes=0;
     for(let i=0;i<3000;i++){
       const {genes}=inherit(base,{...base},random(70000+i),mutationChance(100));
@@ -325,12 +326,12 @@ try {
     assert.ok(dryFins<finned/4,'Fins arise mainly in water-adapted lineages');
     // ヒレを持つ個体は水中を泳いで藻を食べ、ヒレのない個体は水に入らない。
     const seed=8801, settings=preset(7,seed), land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
-    sim.state.creatures.forEach((c,i)=>{if(i%2===0){c.genes.fins=true;c.genes.aquatic=.95;}});
+    sim.state.creatures.forEach((c,i)=>{c.genes.form=undefined;if(i%2===0){c.genes.fins=true;c.genes.aquatic=.95;}});
     let swum=false;
     for(let i=0;i<8000;i++){
       sim.step(.075,.6);
       for(const c of sim.state.creatures){
-        if(land.height(c.x,c.z)<-.14){assert.ok(c.genes.fins,'Only finned creatures may enter the water');swum=true;}
+        if(land.height(c.x,c.z)<-.14&&!c.flying){assert.ok(c.genes.fins,'Only finned creatures may enter the water');swum=true;}
       }
     }
     assert.ok(swum,'Finned creatures should swim');
@@ -375,7 +376,7 @@ try {
     assert.ok(plain.state.species.every(x=>x.tools===undefined),'No tools without arms');
     assert.ok(plain.state.nests.every(n=>(n.level??1)<2),'No dwellings without a tool-using species');
     // 知能の高い2本脚の種族は、道具を見つけ、住居を建て、集落をつくる。
-    for(const c of st.creatures){c.genes.diet='plant';c.genes.legs=2;c.genes.arms=true;c.genes.intelligence=.8+((c.id*.37)%.15);c.genes.social=.7;}
+    for(const c of st.creatures){c.genes.form=undefined;c.genes.diet='plant';c.genes.legs=2;c.genes.arms=true;c.genes.intelligence=.8+((c.id*.37)%.15);c.genes.social=.7;}
     st.species=[{id:0,key:speciesKey(st.creatures[0].genes),name:speciesName(0,seed),born:0,ancestor:null,peak:14}];
     for(const c of st.creatures)c.species=0;
     let sowed=0;
@@ -540,11 +541,11 @@ try {
     // 能力の判定。
     assert.ok(canFly({...mother.genes,wings:.9,size:.6})&&!canFly({...mother.genes,wings:.9,size:1.2})&&!canFly({...mother.genes,wings:.1}));
     assert.ok(canClimb({...mother.genes,arms:true,fins:false})&&!canClimb({...mother.genes,arms:true,fins:true}));
-    assert.ok(speciesKey({...mother.genes,wings:.9}).endsWith('-w')&&describe(speciesKey({...mother.genes,wings:.9})).includes('翼'));
+    assert.ok(speciesKey({...mother.genes,form:undefined,wings:.9}).endsWith('-w')&&describe(speciesKey({...mother.genes,wings:.9})).includes('翼'));
     // 翼のある小さな個体は飛び、空中では水や木の上でもよく、降りるときは通れる地面に降りる。木登りする個体は木に登る。
     const seed=8800, settings={...preset(0,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const flyer=st.creatures[0], climber=st.creatures[1];
-    Object.assign(flyer.genes,{wings:.9,size:.6});Object.assign(climber.genes,{arms:true,legs:2,fins:false,strength:.8,size:.6});
+    Object.assign(flyer.genes,{form:undefined,wings:.9,size:.6});Object.assign(climber.genes,{form:undefined,arms:true,legs:2,fins:false,strength:.8,size:.6});
     let flew=0, perched=0, routed=0;
     for(let i=0;i<20000;i++){
       sim.step(.075,Math.cos(i/4000)*.5+.5);
@@ -569,7 +570,7 @@ try {
     const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const A=spots.reduce((b,p)=>p.x+p.z<b.x+b.z?p:b), B=spots.filter(p=>Math.hypot(p.x-A.x,p.z-A.z)>12&&Math.hypot(p.x-A.x,p.z-A.z)<20).sort((a,b)=>b.x+b.z-(a.x+a.z))[0];
     st.creatures.forEach((c,i)=>{
-      const side=i%2;Object.assign(c.genes,{legs:2,arms:true,intelligence:.85,social:.8,curiosity:.8,diet:side?'mixed':'plant',aggression:side?.9:.2,fins:false,wings:0});c.species=side;
+      const side=i%2;Object.assign(c.genes,{form:undefined,legs:2,arms:true,intelligence:.85,social:.8,curiosity:.8,diet:side?'mixed':'plant',aggression:side?.9:.2,fins:false,wings:0});c.species=side;
       const home=side?B:A, p=spots.filter(q=>Math.hypot(q.x-home.x,q.z-home.z)<5&&Math.hypot(q.x-home.x,q.z-home.z)>1.2)[i%7*3]??home;
       c.x=p.x+.3;c.z=p.z+.3;c.hunger=.1;c.thirst=.1;c.fatigue=.1;
     });
@@ -627,7 +628,7 @@ try {
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {
       const cold={...preset(3,10200),disasters:0}, land=terrain(10200,cold), sim=ecosystem(10200,land,cold), st=sim.state;
-      for(const c of st.creatures)Object.assign(c.genes,{strength:.9,legs:4,fins:false,wings:0});
+      for(const c of st.creatures)Object.assign(c.genes,{form:undefined,strength:.9,legs:4,fins:false,wings:0});
       let sleptInCave=0;
       for(let i=0;i<30000;i++){
         sim.step(.075,Math.cos(i/4000)*.5+.5);
@@ -645,7 +646,7 @@ try {
       const A=spots.reduce((b,p)=>p.x+p.z<b.x+b.z?p:b);
       st.creatures.forEach((c,i)=>{
         const human=i<8;
-        Object.assign(c.genes,human?{legs:2,arms:true,intelligence:.85,social:.8,diet:'mixed',aggression:.6,fins:false,wings:0,strength:.7}:{diet:'plant',legs:4,arms:false,intelligence:.3,wings:0,fins:false});
+        Object.assign(c.genes,{form:undefined},human?{legs:2,arms:true,intelligence:.85,social:.8,diet:'mixed',aggression:.6,fins:false,wings:0,strength:.7}:{diet:'plant',legs:4,arms:false,intelligence:.3,wings:0,fins:false});
         c.species=human?0:1;c.hunger=.4;
         if(human){const p=spots.filter(q=>Math.hypot(q.x-A.x,q.z-A.z)<5&&Math.hypot(q.x-A.x,q.z-A.z)>1.2)[i*3]??A;c.x=p.x+.3;c.z=p.z+.3;}
       });
@@ -708,6 +709,80 @@ try {
   }
   console.log('Camera passed: home view, eye placement, ground picking, no clipping into ground, rocks or trunks, zoom-aware rotation.');
   console.log('World clock passed: world hour follows the day length, phases morning/day/evening/night.');
+  // ---- 段階11：生き物図鑑100種類と人間への進化 ----
+  {
+    const {bestiary,foundingForms,evolveForm,applyForm,canUse,legacyForm,stageNames}=await server.ssrLoadModule('/src/bestiary.ts');
+    const {speciesKey,describe,formOf}=await server.ssrLoadModule('/src/species.ts');
+    assert.equal(bestiary.length,100,'One hundred creature types');
+    assert.equal(new Set(bestiary.map(a=>a.name)).size,100,'Names are unique');
+    bestiary.forEach((a,i)=>{
+      assert.equal(a.id,i);assert.ok([0,2,4,6,8].includes(a.legs)&&['plant','mixed','meat'].includes(a.diet)&&a.scale>0&&a.demand>0);
+      if(a.mode==='fish')assert.ok(a.fins&&a.legs===0);
+      if(a.arms)assert.equal(a.legs,2);
+    });
+    // 人間への系統：6段階がそろい、文明人まで続く。
+    for(let k=1;k<=6;k++)assert.ok(bestiary.some(a=>a.primate===k),stageNames[k]);
+    // 世界の始まりは環境に合う7つの型で、肉食も草食・雑食も入る。
+    for(let b=0;b<12;b++){
+      const forms=foundingForms(b,random(900+b),7);
+      assert.equal(new Set(forms.map(f=>f.id)).size,forms.length);assert.ok(forms.length>=5,`${b}: ${forms.length}`);
+      assert.ok(forms.some(f=>f.diet!=='meat'),'Founders include grazers');
+      assert.ok(forms.every(f=>!f.primate||f.primate===1),'No humans at the start');
+    }
+    // 型の変化：同じなかまへ移りやすく、賢い霊長類は人間に近い段階へ進みやすい。
+    let ups=0, steps=0;
+    for(let i=0;i<400;i++){const from=bestiary.find(a=>a.primate===3);const to=evolveForm(from,.9,random(1200+i));steps++;if((to.primate??0)>3)ups++;assert.ok(to.primate,'Primates stay primates');}
+    assert.ok(ups/steps>.5,`climb ${ups}/${steps}`);
+    let walk=bestiary.find(a=>a.name==='リスザル'), reached=0;
+    for(let i=0;i<300&&reached<6;i++){walk=evolveForm(walk,.95,random(1500+i));reached=Math.max(reached,walk.primate??0);}
+    assert.equal(reached,6,'The lineage can reach civilization');
+    const lion=bestiary.find(a=>a.name==='ライオン');
+    for(let i=0;i<200;i++){const to=evolveForm(lion,.5,random(1800+i));assert.notEqual(to.id,lion.id);assert.ok(!to.primate||to.primate===1);}
+    // 体のつくりは型が決め、子は型を受け継ぐ。型が変わると種族の体の基本形も変わる。
+    const genes=applyForm({...mother.genes},bestiary.find(a=>a.name==='クモ'),1);
+    assert.ok(genes.legs===8&&!genes.arms&&genes.diet==='meat'&&formOf(speciesKey(genes))===genes.form);
+    assert.ok(describe(speciesKey(genes)).startsWith('クモのなかま'));
+    let changed=0;
+    for(let i=0;i<2000;i++){
+      const child=inherit(genes,{...genes},random(2100+i),mutationChance(100)).genes;
+      const form=bestiary[child.form];
+      assert.ok(child.legs===form.legs&&child.fins===form.fins&&child.arms===form.arms,'Body follows the type');
+      if(child.form!==genes.form){changed++;assert.notEqual(speciesKey(child),speciesKey(genes));}
+    }
+    assert.ok(changed>0&&changed<400,`type changes ${changed}`);
+    // 文明の段階で使える力：サルは道具を使えず、人類は農耕まで、文明人は交易もできる。型のない個体は制限なし。
+    const by=n=>({form:bestiary.find(a=>a.name===n).id});
+    assert.ok(!canUse(by('リスザル'),'tools')&&canUse(by('チンパンジー'),'tools')&&!canUse(by('チンパンジー'),'weapons'));
+    assert.ok(canUse(by('原人'),'weapons')&&!canUse(by('原人'),'fire')&&canUse(by('初期人類'),'fire'));
+    assert.ok(canUse(by('人類'),'farming')&&!canUse(by('人類'),'trade')&&canUse(by('文明人'),'trade')&&canUse({},'trade'));
+    assert.ok(!canUse(by('ライオン'),'tools'));
+    // 古い保存データ：型のない個体は、これまでの見た目と身につけた力に合う型になり、種族の体の基本形も書き直される。
+    assert.equal(legacyForm({diet:'plant',legs:2,fins:false},4).name,'初期人類');
+    assert.equal(legacyForm({diet:'meat',legs:4,fins:false}).name,'ライオン');
+    {
+      const seed=11100, settings={...preset(0,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+      const old=JSON.parse(JSON.stringify(sim.state));
+      for(const c of old.creatures){delete c.genes.form;c.genes.legs=4;c.genes.fins=false;c.genes.arms=false;c.genes.wings=0;}
+      for(const sp of old.species)sp.key=sp.key.replace(/-f\d+/,'');
+      const again=ecosystem(seed,terrain(seed,settings),settings,old);
+      assert.ok(again.state.creatures.every(c=>c.genes.form!==undefined));
+      for(const sp of again.state.species)if(again.state.creatures.some(c=>c.species===sp.id))assert.ok(/-f\d+/.test(sp.key));
+      for(let i=0;i<800;i++)again.step(.075,.6);
+    }
+    // 生きた世界：たくさんの型が暮らし、外から新しい生き物がやってきて、種族の数が保たれる。
+    {
+      const seed=11200, settings={...preset(10,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+      const seen=new Set();let arrivals=0;
+      for(let i=0;i<48000*1.5;i++){
+        sim.step(.075,Math.cos(i/4000)*.5+.5);
+        if(i%200===0)for(const c of sim.state.creatures)seen.add(c.genes.form);
+      }
+      arrivals=sim.state.speciesArchive.filter(s=>s.ancestor===null&&s.born>0).length;
+      const alive=sim.state.species.filter(s=>s.extinct===undefined).length;
+      assert.ok(seen.size>=8,`forms seen ${seen.size}`);assert.ok(arrivals>0,'New creatures arrive');assert.ok(alive>=4,`alive species ${alive}`);
+    }
+  }
+  console.log('Stage 11 passed: 100 creature types, founders by habitat, type evolution, human lineage to civilization, stage skills, legacy saves, arrivals.');
   console.log('Stage 10 passed: land grows outward with plants and saplings, caves on hillsides, weapons, roasting prey by the fire.');
   console.log('Stage 9 passed: settlement stores, gifts and trade, raids, friendship, spreading customs, festivals.');
   console.log('Stage 8 passed: path finding around obstacles, flight, tree climbing, winged species.');

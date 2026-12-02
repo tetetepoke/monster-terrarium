@@ -3,7 +3,8 @@ import { creatureView } from './creatures';
 import { animalMotif } from './animal-shape';
 import { lifeOf, type Genome, type State } from './ecosystem';
 import { worldAge } from './environment';
-import { describe } from './species';
+import { describe, formOf } from './species';
+import { archetype } from './bestiary';
 import type { SpeciesRecord } from './species-archive';
 import type { Settings } from './world';
 
@@ -87,12 +88,12 @@ export function speciesGuide(dialog:HTMLDialogElement, opener:HTMLButtonElement)
       const details=document.createElement('small');
       const status=document.createElement('span');
       button.type='button';
-      const animal=motif(entry);
-      icon.className='guide-icon';icon.textContent=animal?animals[animal][0]:'◇';
+      const animal=motif(entry), form=archetype(formOf(entry.key));
+      icon.className='guide-icon';icon.textContent=form?.emoji??(animal?animals[animal][0]:'◇');
       icon.setAttribute('aria-hidden','true');
       title.textContent=entry.name;
       const born=worldAge(settings,entry.born).days+1;
-      const kind=animal?animals[animal][1]+' · ':'';
+      const kind=form?'':animal?animals[animal][1]+' · ':'';
       const ancestor=entry.ancestor===null?'初期種族':`祖先 ${names.get(entry.ancestor)??'記録なし'}`;
       details.textContent=`${kind}${describe(entry.key)} · ${born}日目に誕生 · ${ancestor}`;
       status.textContent=entry.extinct===undefined?'現存':'絶滅';

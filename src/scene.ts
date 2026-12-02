@@ -532,9 +532,9 @@ export function makeScene(host:HTMLElement) {
       const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14&&!c.flying,holding,!!c.flying,armed);
       if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
       if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
-        const scale=a.root.scale.x/Math.max(.01,c.genes.size);
+        const scale=a.root.scale.x;
         shadowMatrix.position.set(a.root.position.x,a.root.position.y-a.lift+.078,a.root.position.z);
-        shadowMatrix.scale.set(c.genes.size*.80*scale,c.genes.size*1.16*scale,1);
+        shadowMatrix.scale.set(scale*.80,scale*1.16,1);
         shadowMatrix.updateMatrix();contactShadows.setMatrixAt(shadows++,shadowMatrix.matrix);
       }
     }

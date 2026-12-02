@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { growth, type Creature } from './ecosystem';
+import { animalMotif, bodySize } from './animal-shape';
 const sphere=new T.SphereGeometry(1,14,10);
 const simple=new T.IcosahedronGeometry(1,0);
 const cone=new T.ConeGeometry(1,1,7);
@@ -14,19 +15,12 @@ const stick=new T.CylinderGeometry(1,1,1,5);
 function shape(p:T.Object3D, mat:T.Material, x:number,y:number,z:number, sx:number,sy:number,sz:number, geo:T.BufferGeometry=sphere){
   const m=new T.Mesh(geo,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);p.add(m);return m;
 }
-export function animalMotif(g:Pick<Creature['genes'],'diet'|'fins'|'legs'>){
-  if(g.fins)return 'fish';
-  if(g.legs===2)return 'bird';
-  if(g.legs===6)return 'beetle';
-  if(g.diet==='meat')return 'lion';
-  return 'deer';
-}
 /** 夜の輪郭の明るさ（0〜1）。描画側が毎フレーム設定する。 */
 let nightGlow=0;
 export const setNightGlow=(value:number)=>{nightGlow=value;};
 export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'>){
   const g=c.genes, root=new T.Group(), body=new T.Group();
-  root.add(body);root.scale.setScalar(g.size*growth(c));
+  root.add(body);root.scale.setScalar(bodySize(g)*growth(c));
   const motif=animalMotif(g);
   const fish=motif==='fish', bird=motif==='bird', lion=motif==='lion', deer=motif==='deer', beetle=motif==='beetle';
   const inheritedColor=new T.Color().setHSL(g.hue,.56,.35+g.fur*.20);
@@ -209,7 +203,7 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
     // 夜は毛色をほのかに発光させ、暗い地面から体の輪郭を浮かび上がらせる。
     if(Math.abs(nightGlow-shownGlow)>.01){shownGlow=nightGlow;coat.emissive.copy(coat.color).multiplyScalar(nightGlow*.32);trim.emissive.copy(trim.color).multiplyScalar(nightGlow*.26);}
     presence+=((leaving?0:1)-presence)*(leaving?.045:.08);
-    root.scale.setScalar(g.size*growth(c)*Math.max(.001,presence));
+    root.scale.setScalar(bodySize(g)*growth(c)*Math.max(.001,presence));
     body.visible=!lod;distant.visible=lod;
     motion+=((c.moving?1:0)-motion)*(c.moving?.18:.06);
     const sleep=c.action==='sleep'&&!c.moving;

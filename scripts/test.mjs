@@ -4,6 +4,15 @@ const server=await createServer({server:{middlewareMode:true,ws:false},optimizeD
 try {
   const {terrain,preset,biomes}=await server.ssrLoadModule('/src/world.ts');
   const {ecosystem}=await server.ssrLoadModule('/src/ecosystem.ts');
+  const {bodySize,bodyRadius,foodDemand}=await server.ssrLoadModule('/src/animal-shape.ts');
+  const lion={diet:'meat',legs:4,fins:false,size:1};
+  const deer={...lion,diet:'plant'};
+  const beetle={...deer,legs:6};
+  assert.equal(bodySize(lion),1);
+  assert.equal(bodySize(deer),.85);
+  assert.equal(bodySize(beetle),.46);
+  assert.equal(bodySize({...beetle,fins:true}),1);
+  assert.ok(bodyRadius(beetle)<bodyRadius(deer)&&foodDemand(beetle)<foodDemand(deer)&&foodDemand(deer)<foodDemand(lion));
   const required=['walk','eat','sleep','drink','explore','hunt','play','flee'];
   const seen=new Set();
   for(const seed of [1,23,456,789]){
@@ -14,7 +23,7 @@ try {
     for(let i=0;i<3600;i++){
       sim.step(.075,Math.cos(i/400)*.5+.5);
       for(const c of sim.state.creatures){
-        assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creature must stay on walkable ground (or water with fins)');
+        assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,bodyRadius(c.genes))||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creature must stay on walkable ground (or water with fins)');
         assert.ok(c.health>=0&&c.health<=1);
         actions.add(c.action);
         if(c.action==='eat'||c.action==='drink'||c.action==='sleep')
@@ -158,7 +167,7 @@ try {
       const n=sim.state.creatures.length; peak=Math.max(peak,n);
       assert.ok(n<=populationLimit(sim.state),'Population must stay under the current island limit');
       if(i%400===0)for(const c of sim.state.creatures){
-        assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Newborns must stay on walkable ground (or water with fins)');
+        assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,bodyRadius(c.genes))||(c.genes.fins&&land.swimmable(c.x,c.z)),'Newborns must stay on walkable ground (or water with fins)');
         assert.ok(c.health>=0&&c.health<=1&&c.age>=0);
         if(c.generation>1){assert.equal(c.parents.length,2);assert.ok(c.parents.every(p=>ids.has(p)),'Parents must have existed');}
         ids.add(c.id);
@@ -364,7 +373,7 @@ try {
       for(let i=0;i<plan.steps;i++){
         resumed.step(CATCHUP_DT,.6);
         if(i%200===0)for(const c of resumed.state.creatures){
-          assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)));
+          assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,bodyRadius(c.genes))||(c.genes.fins&&land.swimmable(c.x,c.z)));
           assert.ok(c.health>=0&&c.health<=1&&c.hunger>=0&&c.hunger<=1);
         }
       }
@@ -391,7 +400,7 @@ try {
         for(const t of st.trees){if(!startIds.has(t.id)){sapling=true;if(t.growth>=TREE_SOLID)solidSapling=true;}}
         const standing=st.trees.filter(t=>t.growth>=TREE_SOLID).length;
         assert.equal(land.obstacles.length,rocks+standing,'Obstacles are rocks plus standing trees');
-        for(const c of st.creatures)assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creatures never end up inside a tree');
+        for(const c of st.creatures)assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,bodyRadius(c.genes))||(c.genes.fins&&land.swimmable(c.x,c.z)),'Creatures never end up inside a tree');
         for(const f of st.food)if(!f.water)assert.ok(land.walkable(f.x,f.z),'No plant inside a tree');
       }
     }
@@ -550,7 +559,7 @@ try {
       assert.ok(st.food.length>foods&&st.food.some(f=>Math.hypot(f.x,f.z)>base),'Plants reach the new land');
       assert.ok(st.history.log.some(e=>e.type==='frontier'));assert.equal(populationLimit(st),limit0+4);
       for(let i=0;i<4000;i++)sim.step(.075,.6);
-      for(const c of st.creatures)assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,c.genes.size*.43)||(c.genes.fins&&land.swimmable(c.x,c.z)));
+      for(const c of st.creatures)assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,bodyRadius(c.genes))||(c.genes.fins&&land.swimmable(c.x,c.z)));
       // 保存から読み込むと、元の広さの地形でも開拓した広さに合わせる。
       const restoredLand=terrain(seed,settings), again=ecosystem(seed,restoredLand,settings,JSON.parse(JSON.stringify(st)));
       assert.equal(restoredLand.half,base+2);again.step(.075,.6);

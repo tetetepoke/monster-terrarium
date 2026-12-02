@@ -4,6 +4,7 @@ import { MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEM
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
 import { creatureView, setNightGlow } from './creatures';
+import { makeRig } from './camera-rig';
 
 export function makeScene(host:HTMLElement) {
   const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});
@@ -34,7 +35,6 @@ export function makeScene(host:HTMLElement) {
   let water:T.ShaderMaterial|undefined;
   let swaying:T.MeshStandardMaterial[]=[];
   let contactShadows:T.InstancedMesh|undefined;
-  let animatedFocus:{id:number;until:number}|undefined;
   let groundMaterial:T.MeshStandardMaterial|undefined, crownMaterial:T.MeshStandardMaterial|undefined;
   let bushes:ReturnType<typeof plantBushes>|undefined, weather:ReturnType<typeof precipitation>|undefined;
   let flash=0, lastPlants=0;
@@ -54,9 +54,10 @@ export function makeScene(host:HTMLElement) {
   }
   const shadowTexture=new T.DataTexture(shadePixels,32,32);
   shadowTexture.magFilter=T.LinearFilter;shadowTexture.needsUpdate=true;
-  let azimuth=.42, tilt=.82, zoom=1, panX=0,panZ=0, preview=true,lastTouch=performance.now();
-  const target=new T.Vector3(), desired=new T.Vector3(), eye=new T.Vector3(), pointOfInterest=new T.Vector3();
-  const pointers=new Map<number,{x:number;y:number}>();
+  let preview=true, previewShift=1, lastTouch=performance.now();
+  const pointOfInterest=new T.Vector3();
+  // 視界をふさぐ手前の木や岩を半透明（網目状に間引く）にするための、視点と注視点。
+  const occluder={eye:{value:new T.Vector3()},focus:{value:new T.Vector3()}};
   let fps=30, lastFrame=0, lastPaint=0, samples=0, sum=0, lost=false;
   let dimensions=[0,0];
   const resize=()=>{
@@ -67,34 +68,44 @@ export function makeScene(host:HTMLElement) {
   window.addEventListener('resize',resize);resize();
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;});
   canvas.addEventListener('webglcontextrestored',()=>{lost=false;lastPaint=0;});
-  canvas.addEventListener('pointerdown',e=>{
-    canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});lastTouch=performance.now();
-  });
-  const end=(e:PointerEvent)=>pointers.delete(e.pointerId);
-  canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',end);canvas.addEventListener('lostpointercapture',end);
-  canvas.addEventListener('pointermove',e=>{
-    const p=pointers.get(e.pointerId);
-    if(!p)return;
-    const x=e.clientX,y=e.clientY,dx=x-p.x,dy=y-p.y;
-    lastTouch=performance.now();
-    if(pointers.size===1){
-      azimuth-=dx*.008;tilt=T.MathUtils.clamp(tilt+dy*.006,-.11,1.56);
-    }else if(pointers.size===2){
-      const q=[...pointers].find(([id])=>id!==e.pointerId)?.[1];
-      if(q){
-        zoom=T.MathUtils.clamp(zoom*Math.max(8,Math.hypot(p.x-q.x,p.y-q.y))/Math.max(8,Math.hypot(x-q.x,y-q.y)),.16,1.55);
-        const scale=land.half*.0026*zoom;
-        panX+=(-dx*Math.cos(azimuth)+dy*Math.sin(azimuth))*scale;
-        panZ+=(dx*Math.sin(azimuth)+dy*Math.cos(azimuth))*scale;
+  // 観察カメラ（camera-rig.ts）。動物の拾い上げと追尾の位置は、描画中のモデルから求める。
+  const projected=new T.Vector3();
+  let followListener:((name:number|undefined)=>void)|undefined;
+  const rig=makeRig(canvas,camera,{
+    ground:()=>land,
+    pickCreature(x,y){
+      const rect=canvas.getBoundingClientRect();
+      let best:number|undefined, range=Infinity;
+      for(const a of animals.values()){
+        if(a.leaving)continue;
+        const size=a.root.scale.x;
+        projected.copy(a.root.position);projected.y+=size*.6;projected.project(camera);
+        if(projected.z>1)continue;
+        const px=rect.left+(projected.x+1)/2*rect.width, py=rect.top+(1-projected.y)/2*rect.height;
+        // 画面上の大きさに応じた当たり判定（小さく見えても指で選べるよう最低28px）。
+        const depth=camera.position.distanceTo(a.root.position);
+        const radius=Math.max(28,size*.9/Math.max(.1,depth)*rect.height/(2*Math.tan(camera.fov*Math.PI/360)));
+        const d=Math.hypot(px-x,py-y);
+        if(d<radius&&d+depth*2<range){range=d+depth*2;best=a.creature.id;}
       }
-    }
-    pointers.set(e.pointerId,{x,y});
+      return best;
+    },
+    creatureAt(id){const a=animals.get(id);return a&&!a.leaving?a.root.position.clone():undefined;},
+    onFollow(id){followListener?.(id);},
+    onActivity(){lastTouch=performance.now();},
   });
-  canvas.addEventListener('wheel',e=>{
-    e.preventDefault();lastTouch=performance.now();zoom=T.MathUtils.clamp(zoom*Math.exp(e.deltaY*.0012),.16,1.55);
-  },{passive:false});
+  // 動作確認用（URLに ?camtest があるときだけ）：画面に見えている動物の位置を返す。
+  if(location.search.includes('camtest'))(window as unknown as {__animalScreen:()=>number[]|undefined}).__animalScreen=()=>{
+    const rect=canvas.getBoundingClientRect();
+    for(const a of [...animals.values()].sort((m,n)=>m.root.position.distanceTo(camera.position)-n.root.position.distanceTo(camera.position))){
+      projected.copy(a.root.position);projected.y+=a.root.scale.x*.6;projected.project(camera);
+      const x=rect.left+(projected.x+1)/2*rect.width, y=rect.top+(1-projected.y)/2*rect.height;
+      if(projected.z<1&&x>40&&x<rect.width-40&&y>120&&y<rect.height-160)return [x,y];
+    }
+    return undefined;
+  };
   function reset(){
-    animals.forEach(a=>{island.remove(a.root);a.dispose();});animals.clear();state=undefined;contactShadows=undefined;animatedFocus=undefined;
+    animals.forEach(a=>{island.remove(a.root);a.dispose();});animals.clear();state=undefined;contactShadows=undefined;
     const geometries=new Set<T.BufferGeometry>(), materials=new Set<T.Material>();
     island.traverse(o=>{
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
@@ -194,16 +205,40 @@ export function makeScene(host:HTMLElement) {
         if(f.type==='flower')push(blooms,x+.12,y+h*.69,z,.12,.12,.12,yaw,tint>.54?0xddbb63:tint>.25?0xe2d9ac:0xd5937e);
       }
     }
-    function instances(data:Instance[],geometry:T.BufferGeometry,sway=0,capacity=data.length){
+    function instances(data:Instance[],geometry:T.BufferGeometry,sway=0,capacity=data.length,occludes=false){
       const mat=new T.MeshStandardMaterial({roughness:1,flatShading:true});
-      if(sway){
-        const time={value:0};mat.userData.time=time;swaying.push(mat);
-        mat.customProgramCacheKey=()=>String(sway);
+      const time={value:0};
+      if(sway){mat.userData.time=time;swaying.push(mat);}
+      if(sway||occludes){
+        mat.customProgramCacheKey=()=>`${sway}|${occludes}`;
         mat.onBeforeCompile=shader=>{
-          shader.uniforms.breeze=time;
-          shader.vertexShader='uniform float breeze;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-            `#include <begin_vertex>
-             transformed.x += sin(breeze*1.5+instanceMatrix[3].x*.7+instanceMatrix[3].z*.39)*${sway.toFixed(3)}*(position.y+.5);`);
+          if(sway){
+            shader.uniforms.breeze=time;
+            shader.vertexShader='uniform float breeze;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+              `#include <begin_vertex>
+               transformed.x += sin(breeze*1.5+instanceMatrix[3].x*.7+instanceMatrix[3].z*.39)*${sway.toFixed(3)}*(position.y+.5);`);
+          }
+          if(occludes){
+            // 視点と注視点を結ぶ線の近くにある部分は、網目状に間引いて半透明に見せる（並べ替え不要で軽い）。
+            shader.uniforms.occEye=occluder.eye;shader.uniforms.occFocus=occluder.focus;
+            shader.vertexShader='varying vec3 vOccWorld;\n'+shader.vertexShader.replace('#include <project_vertex>',
+              `#include <project_vertex>
+               vOccWorld=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;`);
+            shader.fragmentShader='varying vec3 vOccWorld;\nuniform vec3 occEye;\nuniform vec3 occFocus;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',
+              `#include <clipping_planes_fragment>
+               {
+                 vec3 seg=occFocus-occEye; float len=length(seg);
+                 float t=clamp(dot(vOccWorld-occEye,seg)/max(len*len,1e-4),0.,1.);
+                 float gap=length(occEye+seg*t-vOccWorld);
+                 float radius=.35+len*.06;
+                 if(t>.02&&t<.9&&gap<radius){
+                   float fade=(1.-smoothstep(radius*.55,radius,gap))*smoothstep(.02,.12,t)*(1.-smoothstep(.75,.9,t));
+                   vec2 cell=floor(gl_FragCoord.xy);
+                   float dither=fract(52.9829189*fract(dot(cell,vec2(.06711056,.00583715))));
+                   if(dither<fade*.8)discard;
+                 }
+               }`);
+          }
         };
       }
       const im=new T.InstancedMesh(geometry,mat,Math.max(1,capacity)), dummy=new T.Object3D();
@@ -221,8 +256,8 @@ export function makeScene(host:HTMLElement) {
     const pine=(tint:number)=>settings.biome===1||settings.biome===3||tint<.53;
     const leafColor=(tint:number,j:number)=>new T.Color(leaves).lerp(new T.Color(grass),.12+j*.13+tint*.20);
     const snag=new T.Color(0x7a6d5c), charred=new T.Color(0x2a2522), bark=new T.Color(0x6a543a);
-    instances([],new T.CylinderGeometry(.63,1,1,7),0,treeCap);const trunkMesh=lastInstanced!;
-    crownMaterial=instances([],settings.biome===3?new T.ConeGeometry(1,1,8):new T.IcosahedronGeometry(1,1),.045,treeCap*3);const crownMesh=lastInstanced!;
+    instances([],new T.CylinderGeometry(.63,1,1,7),0,treeCap,true);const trunkMesh=lastInstanced!;
+    crownMaterial=instances([],settings.biome===3?new T.ConeGeometry(1,1,8):new T.IcosahedronGeometry(1,1),.045,treeCap*3,true);const crownMesh=lastInstanced!;
     const treeShadows=new T.InstancedMesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),treeCap);
     treeShadows.renderOrder=1;island.add(treeShadows);
     for(const m of [trunkMesh,crownMesh,treeShadows])m.frustumCulled=false;
@@ -246,7 +281,7 @@ export function makeScene(host:HTMLElement) {
     };
     drawTrees(land.features.filter(f=>f.type==='tree'));
     lake=lakeMesh;
-    instances(rock,new T.DodecahedronGeometry(1,0));
+    instances(rock,new T.DodecahedronGeometry(1,0),0,rock.length,true);
     instances(reeds,new T.ConeGeometry(1,1,4),.58);
     instances(blooms,new T.IcosahedronGeometry(1,0),.25);
     const groundShadows=new T.InstancedMesh(new T.PlaneGeometry(2,2),
@@ -328,38 +363,21 @@ export function makeScene(host:HTMLElement) {
       samples=0;sum=0;
     }
     const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;
-    const cruising=now-lastTouch>16000&&!preview;
+    // 巡回：しばらく触れずにいると、ゆっくり回りながら、生まれたばかりの個体や動いている個体を順に見に行く。
+    const cruising=now-lastTouch>45000&&!preview&&rig.following===undefined;
     if(cruising){
-      azimuth+=dt*.055;
-      if(now>nextFocus && state){
+      rig.drift(dt);
+      if(now>nextFocus&&state){
         const newest=state.creatures.reduce<Creature|undefined>((m,c)=>c.age<20&&(!m||c.id>m.id)?c:m,undefined);
         const interesting=newest??state.creatures.find(c=>c.moving&&(c.action==='court'||c.action==='hunt'||c.action==='play'));
-        if(interesting)animatedFocus={id:interesting.id,until:now+8500};
-        nextFocus=now+20000;
+        if(interesting)rig.flyTo(new T.Vector3(interesting.x,land.height(interesting.x,interesting.z),interesting.z),false);
+        nextFocus=now+25000;
       }
-    }else{
-      animatedFocus=undefined;
-      nextFocus=now+24000;
-    }
-    const focus=animatedFocus&&animatedFocus.until>now?state?.creatures.find(c=>c.id===animatedFocus?.id):undefined;
+    }else nextFocus=now+12000;
     const r=land.half;
-    panX=T.MathUtils.clamp(panX,-r*.75,r*.75);panZ=T.MathUtils.clamp(panZ,-r*.75,r*.75);
-    const range=r*(camera.aspect<1?3.12:preview?2.86:2.57)*zoom;
-    const shift=preview&&camera.aspect>=1?r*.49:0;
-    const zShift=preview&&camera.aspect<1?r*.53:0;
-    desired.set(panX-Math.cos(azimuth)*shift,-.25+zShift*.55,panZ+Math.sin(azimuth)*shift+zShift);
-    if(focus)desired.lerp(pointOfInterest.set(focus.x,land.height(focus.x,focus.z),focus.z),.55);
-    target.lerp(desired,1-Math.exp(-dt*(cruising?.44:8)));
-    eye.set(target.x+Math.sin(azimuth)*Math.cos(tilt)*range,
-      target.y+Math.sin(tilt)*range,target.z+Math.cos(azimuth)*Math.cos(tilt)*range);
-    const radial=Math.hypot(eye.x,eye.z);
-    eye.y=Math.max(eye.y,radial<r+.35?land.height(eye.x,eye.z)+.41:-2.2);
-    for(const o of land.obstacles){
-      const d=Math.hypot(eye.x-o.x,eye.z-o.z);
-      if(d<o.radius+.38&&eye.y<land.height(o.x,o.z)+o.height+.28)
-        eye.y=land.height(o.x,o.z)+o.height+.28;
-    }
-    camera.position.copy(eye);camera.lookAt(target);
+    previewShift+=((preview?1:0)-previewShift)*Math.min(1,dt*4);
+    const look=rig.update(dt,previewShift);
+    occluder.eye.value.copy(camera.position);occluder.focus.value.copy(look);
     if(meteor){
       camera.position.set(r*.8,r*1.18,r*(camera.aspect<1?3.9:2.95));
       pointOfInterest.set(0,r*(.50-.43*fall),0);
@@ -523,7 +541,9 @@ export function makeScene(host:HTMLElement) {
     if(contactShadows){contactShadows.count=shadows;contactShadows.instanceMatrix.needsUpdate=true;}
     renderer.render(scene,camera);
   }
-  return {build,observe,draw,startMeteor,clearMeteor,setPreview(value:boolean){preview=value;}};
+  return {build,observe,draw,startMeteor,clearMeteor,setPreview(value:boolean){preview=value;},
+    resetView(){rig.reset();},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
+    get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;}};
 }
 
 function makeMeteor(radius:number,surface:number){

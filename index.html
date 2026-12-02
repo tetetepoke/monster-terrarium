@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#101c18">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="./manifest.webmanifest">
@@ -25,7 +25,9 @@
     </form>
     <small>創造後はカメラ操作で世界を観察できます。</small>
   </section>
-  <div id="hint" hidden>ドラッグで回転 · ピンチで拡大 · 2本指で移動</div>
+  <div id="hint" hidden>ドラッグで回転 · 2本指で移動 · ピンチで拡大 · ダブルタップで近づく／動物を追う</div>
+  <button id="home-view" type="button" aria-label="初期視点に戻す" title="初期視点に戻す" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5M7 10v8h10v-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <output id="following" hidden></output>
   <section id="clock" aria-label="時計" hidden><time id="time"></time><div><span id="date"></span><span id="phase"></span><span id="age"></span></div></section>
   <section id="census" aria-label="生命の数" hidden><b id="population"></b><span id="generation"></span></section>
   <button id="guide-button" type="button" hidden>図鑑</button>

@@ -9,6 +9,7 @@ import { makeScene } from './scene';
 import { load, retire, save, type Snapshot } from './save';
 
 function get<T extends HTMLElement>(id:string){return document.getElementById(id) as T;}
+const homeView=get<HTMLButtonElement>('home-view'), followLabel=get('following');
 const host=get('view'), setup=get('setup'), status=get('status'), hint=get('hint'), clock=get('clock'), event=get('event'), census=get('census');
 const biome=get<HTMLSelectElement>('biome'), settingsPanel=get('settings');
 const form=setup.querySelector('form')!;
@@ -137,6 +138,17 @@ function updateTime(now:number){
 async function start(){
   let scene:ReturnType<typeof makeScene>;
   try{scene=makeScene(host);}catch{status.textContent='このブラウザでは WebGL 2 を利用できません。';return;}
+  // カメラ：初期視点に戻るボタンと、追尾中の表示。
+  homeView.addEventListener('click',()=>scene.resetView());
+  scene.onFollow(id=>{
+    followLabel.hidden=id===undefined;
+    if(id!==undefined){const name=scene.nameOf(id);followLabel.textContent=name?`「${name}」を追尾中`:'追尾中';}
+  });
+  let gestureTimer=0;
+  function showGestures(){
+    // 観察の始めに、操作方法を数秒だけ表示する。
+    hint.hidden=false;clearTimeout(gestureTimer);gestureTimer=window.setTimeout(()=>{hint.hidden=true;},7000);
+  }
   try{snapshot=await load();}catch{status.textContent='世界の保存データを読み込めません。ブラウザのストレージを確認してください。';return;}
   status.textContent='';
   let previewRequest=0;
@@ -160,7 +172,8 @@ async function start(){
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     startCatchUp(Date.now()-snapshot.saved);
-    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;
+    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;homeView.hidden=false;
+    showGestures();
     updateTime(Date.now());void keepAwake();
   }
   if(snapshot)observe();
@@ -261,6 +274,11 @@ async function start(){
   });
   window.addEventListener('pagehide',()=>void persist());
 }
+// iPhone Safari：ページ自体のピンチ拡大・ダブルタップ拡大・引っぱりスクロールを止める（操作はカメラだけに届ける）。
+for(const type of ['gesturestart','gesturechange','gestureend'])document.addEventListener(type,e=>e.preventDefault(),{passive:false});
+document.addEventListener('touchmove',e=>{if(e.touches.length>1||(e.target as Element|null)?.closest?.('#view'))e.preventDefault();},{passive:false});
+let lastTouchEnd=0;
+document.addEventListener('touchend',e=>{const now=Date.now();if(now-lastTouchEnd<350&&(e.target as Element|null)?.closest?.('#view'))e.preventDefault();lastTouchEnd=now;},{passive:false});
 void start();
 if(import.meta.env.PROD&&'serviceWorker' in navigator){
   window.addEventListener('load',()=>{void navigator.serviceWorker.register('./sw.js').catch(console.warn);});

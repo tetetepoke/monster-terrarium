@@ -611,6 +611,35 @@ try {
     assert.deepEqual([4.9,5,9.9,10,15.9,16,18.9,19,0].map(dayPhase),['night','morning','morning','day','day','evening','evening','night','night']);
     for(let h=0;h<24;h+=.5){const w=worldHour(at(Math.floor(h),(h%1)*60),at(0).getTime()-5e7,1);assert.ok(w>=0&&w<24);}
   }
+  // ---- 観察カメラ（camera-rig.ts の計算） ----
+  {
+    const T=await import('three');
+    const {homeView,eyeOf,pickGround,keepClear,rotateGain,distanceMax,DISTANCE_MIN,PITCH_MIN,PITCH_MAX}=await server.ssrLoadModule('/src/camera-rig.ts');
+    const land=terrain(4242,preset(0,4242));
+    // 初期視点は島全体が入る距離で、縦長の画面ではさらに引く。
+    const wide=homeView(land.half,16/9), tall=homeView(land.half,9/16);
+    assert.ok(tall.distance>wide.distance&&wide.distance<distanceMax(land.half)&&wide.distance>DISTANCE_MIN);
+    // 視点は注視点から distance 離れ、pitch の角度で見下ろす。
+    const eye=eyeOf({target:new T.Vector3(1,0,2),distance:5,azimuth:.3,pitch:.6});
+    assert.ok(Math.abs(eye.distanceTo(new T.Vector3(1,0,2))-5)<1e-9&&Math.abs(eye.y-5*Math.sin(.6))<1e-9);
+    // 画面中央の視線は地形と交わり、その点は地面の上にある。地平線より上を向いた視線は交わらない。
+    const hit=pickGround(land,new T.Ray(eyeOf(wide),new T.Vector3().subVectors(wide.target,eyeOf(wide)).normalize()));
+    assert.ok(hit&&Math.abs(hit.y-Math.max(land.height(hit.x,hit.z),-.02))<.02,'Center ray meets the ground');
+    assert.equal(pickGround(land,new T.Ray(new T.Vector3(0,5,0),new T.Vector3(0,1,0))),undefined);
+    // 地面・水面・岩の中には入らず、木の幹からは押し出される。
+    for(let i=0;i<300;i++){
+      const p=new T.Vector3(Math.cos(i)*land.half*.9*((i%7)/7),-3,Math.sin(i)*land.half*.9*((i%7)/7));
+      keepClear(land,p);assert.ok(p.y>=Math.max(land.height(p.x,p.z),0)+.159,'Eye stays above ground and water');
+    }
+    const rock=land.obstacles.find(o=>o.type==='rock');
+    if(rock){const p=keepClear(land,new T.Vector3(rock.x,land.height(rock.x,rock.z),rock.z));assert.ok(p.y>=land.height(rock.x,rock.z)+rock.height*.8);}
+    const tree={x:0,z:0,radius:.45,height:4,type:'tree'}, flat={half:10,height:()=>0,obstacles:[tree]};
+    const near=keepClear(flat,new T.Vector3(.1,1,0));assert.ok(Math.hypot(near.x,near.z)>=.319,'Eye is pushed out of tree trunks');
+    // 近いほど回転は細かくなる。角度の範囲は俯瞰から地上近くまで。
+    assert.ok(rotateGain(1,land.half)<rotateGain(distanceMax(land.half),land.half));
+    assert.ok(PITCH_MIN<.06&&PITCH_MAX>1.4);
+  }
+  console.log('Camera passed: home view, eye placement, ground picking, no clipping into ground, rocks or trunks, zoom-aware rotation.');
   console.log('World clock passed: world hour follows the day length, phases morning/day/evening/night.');
   console.log('Stage 10 passed: land grows outward with plants and saplings, caves on hillsides, weapons, roasting prey by the fire.');
   console.log('Stage 9 passed: settlement stores, gifts and trade, raids, friendship, spreading customs, festivals.');

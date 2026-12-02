@@ -83,6 +83,14 @@ export function creatureView(c:Creature){
     }
     shape(upper,trim,0,.43,-.18,.045,.25,.34,simple);
   }
+  // 翼：背中に1対。飛ぶときは大きく羽ばたき、地上ではたたむ。
+  const wings:T.Group[]=[];
+  if((g.wings??0)>.5)for(const side of [-1,1]){
+    const root=new T.Group();root.position.set(side*torsoWidth*.7,torsoHeight*.7,-.02);upper.add(root);
+    const span=.45+g.wings*.55;
+    shape(root,trim,side*span*.5,0,0,span*.5,.03,.3+g.wings*.12,simple);
+    wings.push(root);
+  }
   const head=new T.Group();
   head.position.set(0,headY,headZ);upper.add(head);
   shape(head,coat,0,.04,.08,headRadius,headRadius,.31);
@@ -181,11 +189,11 @@ export function creatureView(c:Creature){
   const baked=[...bakeShape(distant),...bakeShape(distantLegs)];
   distant.add(distantLegs);
   // motion は歩き具合（0〜1）。移動フラグは混雑で一瞬ずつ切り替わるため、そのまま使うと脚と体が震えて見える。
-  let sleeping=0, presence=0, motion=0, lowered=0, swim=0;
+  let sleeping=0, presence=0, motion=0, lowered=0, swim=0, fly=0;
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
   const healthy=coat.color.clone(), pale=new T.Color(0x9a9a8e);
   let shownSick=0;
-  function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false){
+  function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false,flying=false){
     if(tool)tool.visible=holding;
     // 病気の個体は毛色が褪せる。
     const ill=c.sick??0;
@@ -205,6 +213,8 @@ export function creatureView(c:Creature){
     fins.forEach((fin,i)=>fin.rotation.x=Math.sin(t*(4+swim*5)+i*Math.PI)*.35);
     distant.position.y=body.position.y;
     distantLegs.scale.y=1-swim*.92;
+    fly+=((flying?1:0)-fly)*.1;
+    wings.forEach((w,i)=>{const side=i?1:-1;w.rotation.z=side*(-(1-fly)*1.15+fly*Math.sin(t*14+c.id)*.75);});
     torso.scale.y=torsoHeight+Math.sin(t*2+c.id)*.017;
     lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'))-lowered)*.08;
     head.rotation.x=(bird?upright*.85:0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id);
@@ -214,7 +224,7 @@ export function creatureView(c:Creature){
     legs.forEach(({hip,knee},i)=>{
       const wave=Math.sin(gait+(i%2+Math.floor(i/2))*Math.PI)*motion;
       hip.scale.setScalar(1-swim*.92);
-      hip.rotation.x=wave*.58*(1-swim*.5)+(biped?.2:i<2?-.87:.82)*sleeping;
+      hip.rotation.x=wave*.58*(1-swim*.5)*(1-fly)+fly*-.7+(biped?.2:i<2?-.87:.82)*sleeping;
       knee.rotation.x=Math.max(0,-wave)*.48+sleeping*.85;
     });
     arms.forEach((arm,i)=>{arm.rotation.x=Math.sin(gait+(i?0:Math.PI))*.5*motion+lowered*-.9+sleeping*-.3;});

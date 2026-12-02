@@ -55,13 +55,14 @@ export function twoGroups(members: Creature[], half: number): [Creature[], Creat
   return first.length >= second.length ? [first, second] : [second, first];
 }
 
-export const speciesKey = (g: Genome) => `${g.diet}-${g.legs}-${g.fins ? 1 : 0}`;
+/** 体の基本形の組み合わせ。翼で飛べる系統には末尾に -w が付く（段階8より前の種族と同じ書式を保つため）。 */
+export const speciesKey = (g: Genome) => `${g.diet}-${g.legs}-${g.fins ? 1 : 0}${(g.wings ?? 0) > .5 ? '-w' : ''}`;
 
 const dietNames = { plant: '草食', mixed: '雑食', meat: '肉食' } as const;
 /** 種族の体の特徴を短く表す（例：2本脚・草食・ヒレ）。 */
 export function describe(key: string) {
-  const [diet, legs, fins] = key.split('-');
-  return [`${legs}本脚`, dietNames[diet as keyof typeof dietNames] ?? diet, fins === '1' ? 'ヒレ' : ''].filter(Boolean).join('・');
+  const [diet, legs, fins, wings] = key.split('-');
+  return [`${legs}本脚`, dietNames[diet as keyof typeof dietNames] ?? diet, fins === '1' ? 'ヒレ' : '', wings === 'w' ? '翼' : ''].filter(Boolean).join('・');
 }
 
 const first = ['ル', 'モ', 'ピ', 'ナ', 'コ', 'リ', 'ス', 'テ', 'ア', 'ノ', 'ク', 'ミ', 'ハ', 'ト', 'ユ', 'ソ'];

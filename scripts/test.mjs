@@ -135,5 +135,36 @@ try {
   assert.deepEqual(migrate(v3),v3,'The 1-hour day is applied only once');
   const created={...v3,settings:{...v3.settings,day:24}};
   assert.equal(migrate(created).settings.day,24,'Version 3 worlds keep their chosen day length');
+  // ---- 段階1：季節・天候・植物の生活環 ----
+  const {environment,yearLength,weatherSpan,seasonalTemperature}=await server.ssrLoadModule('/src/environment.ts');
+  const {PLANT_LIFE}=await server.ssrLoadModule('/src/ecosystem.ts');
+  const forest={...preset(0,51),day:1};
+  assert.deepEqual(environment(51,forest,12345),environment(51,forest,12345),'Weather must be reproducible');
+  const year=yearLength(forest);
+  assert.equal(year,16*3600);
+  const summer=seasonalTemperature(forest,year*.375), winter=seasonalTemperature(forest,year*.875);
+  assert.ok(summer>forest.temperature+5&&winter<forest.temperature-5,`seasons ${summer} / ${winter}`);
+  assert.equal(environment(51,forest,year*.1).season,'春');assert.equal(environment(51,forest,year*.4).season,'夏');
+  assert.equal(environment(51,forest,year*.6).season,'秋');assert.equal(environment(51,forest,year*.9).season,'冬');
+  const flat={...forest,seasons:0};
+  assert.equal(seasonalTemperature(flat,year*.375),flat.temperature,'No seasonal change when 季節変化 is 0');
+  const tally=(settings,seed)=>{const t={};for(let i=0;i<400;i++){const e=environment(seed,settings,(i+.5)*weatherSpan(settings));t[e.weather]=(t[e.weather]||0)+1;}return t;};
+  const ice=tally({...preset(3,52),day:1},52), desert=tally({...preset(2,53),day:1},53), jungle=tally({...preset(5,54),day:1},54);
+  assert.ok(!ice.rain&&!ice.storm&&ice.snow>0,`ice weather ${JSON.stringify(ice)}`);
+  assert.ok(!jungle.snow&&(jungle.rain??0)+(jungle.storm??0)>(desert.rain??0)+(desert.storm??0),'Humid worlds rain more than deserts');
+  for(let i=0;i<200;i++){const e=environment(55,forest,i*137.3);assert.ok(e.intensity>=0&&e.intensity<=1&&e.growth>=0&&e.snowCover>=0&&e.snowCover<=1);}
+  // 植物は育ち、種で広がり、寿命や食べ尽くしで枯れて入れ替わる。上限を超えない。
+  {
+    const seed=61, settings={...preset(6,seed),day:1}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+    const start=new Set(sim.state.food.map(f=>`${f.x},${f.z}`));
+    let maxPlants=0;
+    for(let i=0;i<48000*1.2;i++){sim.step(.075,.6);maxPlants=Math.max(maxPlants,sim.state.food.length);}
+    const now=sim.state.food;
+    assert.ok(now.some(f=>!start.has(`${f.x},${f.z}`)),'Seedlings must sprout');
+    assert.ok([...start].some(k=>!now.some(f=>`${f.x},${f.z}`===k)),'Some plants must wither');
+    assert.ok(maxPlants<=320&&now.every(f=>land.walkable(f.x,f.z)&&f.amount>=0&&f.amount<=1&&(f.age??0)<PLANT_LIFE*1.6));
+    assert.ok(sim.state.creatures.length>0);
+  }
+  console.log('Stage 1 passed: reproducible seasons and weather, climate-appropriate weather, plant growth, seeding and withering.');
   console.log(`Phase 3 passed: reproducible inheritance, mutation counts ${rare}/${usual}/${frequent}, breeding and generations in all presets, population limit, legacy save migration, one-time 1-hour day for version 2.`);
 }finally{await server.close();}

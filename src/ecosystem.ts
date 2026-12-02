@@ -1,5 +1,6 @@
 import { random, type Point, type Terrain, type Settings } from './world';
 import { geneticDistance, inherit, mutationChance } from './genetics';
+import { environment } from './environment';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
@@ -28,7 +29,11 @@ export type Creature = Point & {
   /** 障害物をよける側（1 または -1）。同じ側へよけ続け、左右に揺れないようにする。 */
   side?:number;
 };
-export type Food = Point & {amount:number};
+/** 食料になる植物。amount は実りの量（0〜1）。age は芽生えからの時間、bare は食べ尽くされた状態が続いた時間。 */
+export type Food = Point & {amount:number; age?:number; bare?:number};
+/** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
+export const PLANT_LIFE=1800;
+export const MAX_PLANTS=320;
 export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'};
 export type History = {births:number; deaths:number; generation:number; log:LifeEvent[]};
 export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:number; history:History };
@@ -88,6 +93,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   const state:State=saved??{elapsed:0,food,creatures:founders,nextId:founders.length,
     history:{births:0,deaths:0,generation:1,log:[]}};
+  // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
+  const plantCap=Math.min(MAX_PLANTS,Math.round(land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z)).length*settings.food/100*1.4)+10);
   const chance=mutationChance(settings.mutation);
   const aging=settings.evolution/100;
   function record(event:LifeEvent){
@@ -147,12 +154,44 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     a.fertility=b.fertility=0;
     a.cooldown=b.cooldown=45+rng()*35;
   }
+  /** 植物の成長・種による広がり・枯死。季節と天候で育ち方が変わる。 */
+  const seedBank=land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z));
+  function plants(dt:number, growth:number, temperature:number, rain:number){
+    // 乾燥による枯れは、その世界の平均より大きく暑く、雨のないときだけ。
+    const drought=temperature>settings.temperature+8&&rain===0&&settings.humidity<40;
+    const seedlings:Food[]=[];
+    for(const f of state.food){
+      f.age=(f.age??0)+dt;
+      f.amount=limit(f.amount+dt*(.0042*growth-(drought?.002:0)));
+      // 根が残るため、食べ尽くされても育つ季節なら回復する。育たない季節は枯れたとみなさない。
+      f.bare=f.amount<.05&&growth>.35?(f.bare??0)+dt:0;
+      // 実った植物は近くに種を落とす。混み合うほど芽生えにくい。
+      if(f.amount>.72&&f.age>90&&growth>.2&&rng()<dt*.0035*growth*(1-(state.food.length+seedlings.length)/plantCap)){
+        for(let i=0;i<6;i++){
+          const a=rng()*Math.PI*2, r=1+rng()*2.4, x=f.x+Math.cos(a)*r, z=f.z+Math.sin(a)*r;
+          if(land.walkable(x,z)&&[...state.food,...seedlings].every(p=>Math.hypot(p.x-x,p.z-z)>.75)){
+            seedlings.push({x,z,amount:.08,age:0,bare:0});break;
+          }
+        }
+      }
+    }
+    // 食べ尽くされたまま回復しない植物と、寿命を迎えた植物は枯れる。
+    const before=state.food.length;
+    state.food=state.food.filter(f=>(f.bare??0)<240&&(f.age??0)<PLANT_LIFE*(1+((f.x*7.3+f.z*3.1)%1+1)%1*.6));
+    // 植物が極端に減ったら、土の中に残った種から芽吹く（種子バンク）。完全に消えた世界でも植生は戻る。
+    if(growth>.25&&state.food.length+seedlings.length<plantCap*.2&&seedBank.length&&rng()<dt*.15*growth){
+      const f=seedBank[Math.floor(rng()*seedBank.length)];
+      if([...state.food,...seedlings].every(p=>Math.hypot(p.x-f.x,p.z-f.z)>.75))seedlings.push({x:f.x,z:f.z,amount:.05,age:0,bare:0});
+    }
+    if(seedlings.length||state.food.length!==before)state.food=state.food.concat(seedlings);
+  }
   function step(dt:number, daylight:number){
     state.elapsed+=dt;
+    const env=environment(seed,settings,state.elapsed);
     const born:Creature[]=[];
     const living=state.creatures.length;
     const crowd=living/capacity(state,settings);
-    for(const f of state.food)f.amount=limit(f.amount+dt*.007*(.4+settings.humidity/80));
+    plants(dt,env.growth,env.temperature,env.rain);
     for(const c of state.creatures){
       if(c.health<=0)continue;
       const g=c.genes;
@@ -160,13 +199,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const threat=nearest(c,state.creatures.filter(p=>p!==c&&p.action==='hunt'&&p.peer===c.id));
       c.age+=dt*aging;
       c.cooldown=Math.max(0,c.cooldown-dt*aging);
-      const strain=climateStress(g,settings.temperature);
+      const strain=climateStress(g,env.temperature);
       c.hunger=limit(c.hunger+dt*.0046*g.metabolism*(1+strain*1.1)*(adult?1:.8));
-      c.thirst=limit(c.thirst+dt*(.004+Math.max(0,settings.temperature-20)*.0001*(1.2-g.heat*.6)));
+      c.thirst=limit(c.thirst+dt*(.004+Math.max(0,env.temperature-20)*.0001*(1.2-g.heat*.6))*(1-env.rain*.6));
       c.fatigue=limit(c.fatigue+dt*(c.action==='hunt'?.014:.0045));
       c.stress=limit(c.stress+dt*(threat&&distance(c,threat)<7?.13:-.09));
       c.alert=c.stress;
-      c.temperature+=(settings.temperature+daylight*4-c.temperature)*dt*.05;
+      c.temperature+=(env.temperature+daylight*4-c.temperature)*dt*.05;
       const ready=adult&&!elder&&c.cooldown<=0&&c.hunger<.6&&c.thirst<.65&&c.health>.6;
       c.fertility=limit(c.fertility+dt*(ready?.018*(.5+g.fertility)*(1.3-Math.min(1.2,crowd*.8))*(1-strain*.85):-.05));
       const close=nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet===g.diet&&p.action!=='sleep'));
@@ -189,7 +228,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const options:{action:Action; score:number; target:Point; peer?:number}[]=[
           {action:'walk',score:.16+rng()*.12,target:drift},
           {action:'explore',score:.19+g.curiosity*.17*(adult?1:.6)+rng()*.12,target:drift},
-          {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+(elder?.08:0),target:rest},
+          {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+(elder?.08:0)+env.storm*.25+env.snow*.1,target:rest},
         ];
         if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(distance(c,meal),16)*.024),target:meal});
         if(pond)options.push({action:'drink',score:c.thirst*1.52-distance(c,pond)*.013,target:pond});

@@ -38,7 +38,7 @@ function announce(){
   const born=species.find(s=>alive.has(s.id)&&!heard!.species.has(s.id));
   const lost=species.find(s=>heard!.species.has(s.id)&&!alive.has(s.id));
   // 文明の出来事（道具・最初の住居・集落）。記録の時刻で新しいものだけを拾う。
-  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||e.type==='trade'||e.type==='friendship'||e.type==='raid'||e.type==='custom'||e.type==='festival'||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
+  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||e.type==='trade'||e.type==='friendship'||e.type==='raid'||e.type==='custom'||e.type==='festival'||e.type==='frontier'||e.type==='weapons'||e.type==='cooking'||(e.type==='cave'&&!history.log.some(o=>o.type==='cave'&&o.species===e.species&&o.t<e.t))||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
   const nameOf=(id?:number)=>species.find(s=>s.id===id)?.name??'ある種族';
   // 集落の呼び名：種族名＋その種族の何番目の集落か（例「アムゴの第2集落」）。
   const townOf=(id?:number)=>{
@@ -61,6 +61,10 @@ function announce(){
       civic.type==='friendship'?`「${townOf(civic.id)}」と「${townOf(civic.other)}」が親しくなりました`:
       civic.type==='raid'?`「${townOf(civic.id)}」の者が「${townOf(civic.other)}」の蓄えを奪いました`:
       civic.type==='custom'?`「${townOf(civic.other)}」の${customNames[civic.custom!]}が「${townOf(civic.id)}」に伝わりました`:
+      civic.type==='frontier'?(civic.species!==undefined?`種族「${nameOf(civic.species)}」が新しい土地を切り開きました（島が広がりました）`:'海辺に新しい土地が現れました（島が広がりました）'):
+      civic.type==='cave'?`種族「${nameOf(civic.species)}」が丘に洞穴を掘りました`:
+      civic.type==='weapons'?`種族「${nameOf(civic.species)}」が木と石で武器を作りました`:
+      civic.type==='cooking'?`種族「${nameOf(civic.species)}」が獲物を火で焼いて食べるようになりました`:
       civic.type==='festival'?`「${townOf(civic.id)}」で${customNames[civic.custom??'dance']}の祭りが始まりました`:
       `「${nameOf(civic.species)}」の集落が無人になりました`;
   }
@@ -131,9 +135,19 @@ async function start(){
     cancelAnimationFrame(previewRequest);
     previewRequest=requestAnimationFrame(()=>scene.build(randomSeed,settings));
   }
+  let builtFrontier=0;
+  /** 開拓で島が広がったら、地形の描画を作り直す（段階10）。 */
+  function regrow(){
+    if(!sim||!snapshot||(sim.state.frontier??0)===builtFrontier)return;
+    builtFrontier=sim.state.frontier??0;
+    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier);
+    sim=ecosystem(snapshot.seed,land,snapshot.settings,sim.state);
+    scene.observe(sim.state);
+  }
   function observe(){
     if(!snapshot)return;
-    const land=scene.build(snapshot.seed,snapshot.settings);
+    builtFrontier=snapshot.state.frontier??0;
+    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     startCatchUp(Date.now()-snapshot.saved);
@@ -212,6 +226,7 @@ async function start(){
       // 早送り：1フレームあたり約25ミリ秒ぶん計算し、残りの時間で描画する。
       const until=performance.now()+25;
       while(catching.left>0&&performance.now()<until){sim.step(CATCHUP_DT,daylight);catching.left--;}
+      regrow();
       status.textContent=`留守のあいだの時間を進めています… ${Math.floor((1-catching.left/catching.total)*100)}%`;
       if(catching.left<=0){
         const {history}=snapshot.state, born=history.births-catching.births, ended=history.deaths-catching.deaths;
@@ -226,6 +241,7 @@ async function start(){
     while(accumulator>=.075){
       sim?.step(.075,daylight);accumulator-=.075;
     }
+    regrow();
     scene.draw(now,snapshot?daylight:.94);
   }
   requestAnimationFrame(frame);

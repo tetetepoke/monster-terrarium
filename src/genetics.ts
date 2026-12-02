@@ -1,9 +1,10 @@
 // 遺伝子の伝達と突然変異。Three.js・DOM・IndexedDBに依存しない純粋な関数だけを置く。
 // 乱数は呼び出し側が渡すシード付き乱数のみを使い、同じ入力から同じ子を作る。
 import type { Genome } from './ecosystem';
+import { applyForm, archetype, evolveForm } from './bestiary';
 
 type Rng = () => number;
-type NumericGene = { [K in keyof Genome]: Genome[K] extends number ? K : never }[keyof Genome];
+type NumericGene = Exclude<{ [K in keyof Genome]-?: Genome[K] extends number ? K : never }[keyof Genome], 'form'>;
 
 // 連続値の遺伝子と、その取りうる範囲。突然変異の幅は範囲に比例させる。
 export const numericGenes: Record<Exclude<NumericGene, 'eyes' | 'legs' | 'wings'>, [number, number]> = {
@@ -64,6 +65,16 @@ export function inherit(a: Genome, b: Genome, rng: Rng, chance: number): { genes
     const i = diets.indexOf(child.diet);
     child.diet = diets[Math.max(0, Math.min(2, i + (rng() < .5 ? -1 : 1)))];
     mutations++;
+  }
+  // 図鑑の型（段階11）：型を持つ系統では、体のつくり（脚・ヒレ・翼・腕・食性）は型が決める。
+  // まれに近い型へ移り（新しい種族になる）、数値の遺伝子は新しい型へ少しだけ寄る（親の種族と交配できる近さを保つ）。
+  // 霊長類は人間へ向かう系統のため、型の変化が起きやすい。
+  const inheritedForm = archetype(rng() < .5 ? a.form ?? b.form : b.form ?? a.form);
+  if (inheritedForm) {
+    let form = inheritedForm;
+    const shift = inheritedForm.primate ? .1 + chance * .5 : rare;
+    if (rng() < shift) { form = evolveForm(inheritedForm, child.intelligence, rng); mutations++; }
+    applyForm(child, form, form === inheritedForm ? 0 : .2);
   }
   return { genes: child, mutations };
 }

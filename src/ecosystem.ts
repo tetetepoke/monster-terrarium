@@ -4,19 +4,22 @@ import { environment } from './environment';
 import { SPECIATION, speciesKey, speciesName, twoGroups, type Species } from './species';
 import { makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, type Grid } from './path';
+import { applyForm, archetype, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
 import { MAX_FRONTIER, terrain } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
 import { bodyRadius, foodDemand } from './animal-shape';
 import type { TerrainMark } from './weathering';
 export type Genome = {
-  head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
+  head:number; body:number; size:number; eyes:number; eyeSize:number; legs:0|2|4|6|8; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
   scales:number; shell:number; hue:number; pattern:number; glow:number; speed:number; strength:number;
   cold:number; heat:number; aquatic:number; diet:'plant'|'meat'|'mixed'; metabolism:number;
   intelligence:number; curiosity:number; aggression:number; social:number; fertility:number; lifespan:number;
   /** 病気へのかかりにくさと治りやすさ（段階7で追加。旧データの個体は0.5として読み込む）。 */
   immunity:number;
+  /** 図鑑の型の番号（段階11、bestiary.ts）。古い個体は読み込み時に決まる。 */
+  form?:number;
 };
 export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest';
 type Memory = {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
@@ -73,7 +76,7 @@ export type Food = Point & {amount:number; age?:number; bare?:number; water?:boo
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
 export const MAX_PLANTS=420;
-export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'|'relocation'|'nestReuse'|'contest'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'|'territory'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom};
+export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'|'relocation'|'nestReuse'|'contest'|'arrival'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'|'territory'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom};
 /** 巣。子を産んだ親が作り、家族が眠る。使われないと朽ちて消える。level 2 は道具を使う種族が建てた住居。 */
 export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number; vacantAt?:number; lastOccupied?:number; scarcity?:number};
 /** 集落。同じ種族の住居が近くに3軒以上集まると生まれる。 */
@@ -163,19 +166,39 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     .filter(()=>rng()<settings.food/100).map(({x,z})=>({x,z,amount:.6+rng()*.4}));
   const shore=land.features.filter(f=>f.type==='reed'&&land.walkable(f.x,f.z));
   const founders:Creature[]=[];
+  // 世界の始まりの種族（段階11）：環境に合う図鑑の型を7つ選び、それぞれ2体ずつ。
+  const forms=saved?[]:foundingForms(settings.biome,rng,7);
   if(!saved)for(let id=0;id<14;id++){
+    const form=forms[Math.floor(id/2)%Math.max(1,forms.length)];
     const genes:Genome={head:rng(),body:rng(),size:.55+rng()*.45,eyes:rng()>.83?4:2,eyeSize:rng(),
       legs:rng()>.75?6:4,legLength:rng(),arms:false,wings:0,fins:false,tail:.4+rng()*.6,horns:rng(),ears:rng(),
       fur:rng(),scales:rng(),shell:rng(),hue:id%5===0?.045+rng()*.035:.18+rng()*.29,pattern:rng(),glow:rng(),
       speed:.8+rng()*.7,strength:rng(),cold:rng(),heat:rng(),aquatic:rng(),
       diet:id%5===0?'meat':id%4===0?'mixed':'plant',metabolism:.75+rng()*.65,intelligence:rng(),
       curiosity:rng(),aggression:id%5===0?.6+rng()*.4:rng()*.25,social:rng(),fertility:rng(),lifespan:90+rng()*120,immunity:rng()};
+    if(form){
+      applyForm(genes,form,.75);
+      genes.aggression=form.diet==='meat'?Math.max(genes.aggression,.6):Math.min(genes.aggression,.4);
+      genes.hue=rng();
+    }
     // 初期個体は若い成体から始め、観察を始めて間もなく世代交代が見えるようにする。
     const age=lifeOf(genes)*(.22+rng()*.12);
-    founders.push({...place((x,z)=>founders.every(c=>Math.hypot(x-c.x,z-c.z)>1.2)),id,genes,hunger:.28+rng()*.47,thirst:rng()*.53,fatigue:rng()*.63,
+    founders.push({...place((x,z)=>land.walkable(x,z,bodyRadius(genes))&&founders.every(c=>Math.hypot(x-c.x,z-c.z)>1.2)),id,genes,hunger:.28+rng()*.47,thirst:rng()*.53,fatigue:rng()*.63,
       age,health:1,stress:0,alert:0,loneliness:0,temperature:settings.temperature,fertility:0,
       action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:id%4===0,target:place(),rethink:0,
       generation:1,parents:[],offspring:0,cooldown:8+rng()*22,species:-1});
+  }
+  // 段階11より前の個体と卵は、これまでの見た目に対応する図鑑の型を持たせ、種族の体の基本形も書き直す。
+  if(saved){
+    // 道具・武器・火を身につけていた種族は、その段階の人間への系統（類人猿・原人・初期人類）として続ける。
+    const reached=(id:number)=>{const sp=saved.species.find(x=>x.id===id);return sp?.cooking!==undefined?4:sp?.weapons!==undefined?3:sp?.tools!==undefined?2:0;};
+    const legacy=(g:Genome,species:number)=>{if(g.form===undefined)applyForm(g,legacyForm(g,reached(species)),0);};
+    for(const c of saved.creatures)legacy(c.genes,c.species);
+    for(const e of saved.eggs??[])legacy(e.genes,e.species);
+    for(const sp of saved.species){
+      const member=saved.creatures.find(c=>c.species===sp.id)??saved.eggs?.find(e=>e.species===sp.id);
+      if(member&&!/-f\d+/.test(sp.key))sp.key=speciesKey(member.genes);
+    }
   }
   const species:Species[]=[];
   for(const c of founders){
@@ -212,7 +235,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   const chance=mutationChance(settings.mutation);
   const speciesOf=(c:Creature)=>state.species.find(s=>s.id===c.species);
   /** 道具を使えるか：腕があり、知能が一定以上で、その種族が道具の使い方を知っている。 */
-  const usesTools=(c:Creature)=>c.genes.arms&&c.genes.intelligence>.4&&speciesOf(c)?.tools!==undefined;
+  const usesTools=(c:Creature)=>c.genes.arms&&c.genes.intelligence>.4&&speciesOf(c)?.tools!==undefined&&canUse(c.genes,'tools');
   const homeTown=(c:Creature)=>nearest(c,towns.filter(t=>t.species===c.species&&t.abandoned===undefined&&distance(t,c)<18));
   function setTie(a:Settlement,b:Settlement,value:number){
     const v=Math.max(-1,Math.min(1,value));
@@ -426,6 +449,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 収容力に近いほど成功しにくい。失敗しても短い待ち時間のあと再び相手を探す。
     // 個体数がごく少ないときは繁殖が成功しやすい（小集団が偶然で絶滅しにくくする）。
     const scarce=population<8?1.5:1;
+    // 多様性（段階11）：数の多い種族は収容力に近づくと先に増えにくくなり、少ない種族は残りの余地を使える。
+    const own=state.creatures.filter(p=>p.species===a.species).length, share=own/Math.max(1,state.creatures.length);
+    const kinds=new Set(state.creatures.map(p=>p.species)).size;
+    if(kinds>=3){room-=Math.max(0,share-.3)*1.6;if(own<=4)room=Math.max(room,.45);}
     if(room<=0||rng()>room*scarce*(.55+(a.genes.fertility+b.genes.fertility)*.22)){
       a.cooldown=b.cooldown=25+rng()*20;a.fertility*=.4;return;
     }
@@ -547,6 +574,41 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
    * 集団の平均の遺伝子が十分に離れていれば、少ないほうを新しい種族として独立させる。
    */
   let speciationClock=0;
+  /**
+   * 新しい生き物の到来（段階11）：島の外から、まだいない型のつがいがときどきやってくる。
+   * 種族が少ないほど来やすい（6種族未満で約20分に1回、それ以上で約90分に1回）。
+   */
+  function arrive(dt:number){
+    const alive=state.species.filter(s=>s.extinct===undefined).length;
+    if(rng()>=dt/(alive<6?1200:5400))return;
+    if(state.creatures.length+(state.eggs?.length??0)+2>populationLimit(state))return;
+    const template=state.creatures[Math.floor(rng()*state.creatures.length)]?.genes;
+    if(!template)return;
+    const present=new Set(state.creatures.map(c=>c.genes.form));
+    const options=foundingForms(settings.biome,rng,7).filter(f=>!present.has(f.id));
+    // 霊長類がいない森の世界には、ときどきサルがやってくる（人間への系統が途絶えたままにならないよう）。
+    const monkey=bestiary.find(f=>f.primate===1)!;
+    const noPrimates=!state.creatures.some(c=>archetype(c.genes.form)?.primate);
+    const form=noPrimates&&monkey.homes.includes(settings.biome)&&rng()<.4?monkey:options[Math.floor(rng()*options.length)];
+    if(!form)return;
+    const make=()=>applyForm({...template,form:undefined,hue:rng(),eyes:rng()>.85?4:2,legLength:rng(),tail:.4+rng()*.6,horns:rng(),ears:rng(),pattern:rng(),
+      aggression:form.diet==='meat'?.6+rng()*.3:rng()*.3,fertility:.4+rng()*.4,lifespan:110+rng()*90,intelligence:.3+rng()*.3,size:.55+rng()*.4},form,1);
+    const pair=[make(),make()];
+    // 島の縁に2体そろって現れる（泳ぐ型は水辺でもよい）。
+    const radius=Math.max(...pair.map(bodyRadius));
+    const fits=(x:number,z:number)=>land.walkable(x,z,radius)||(form.fins&&land.swimmable(x,z));
+    const first=place((x,z)=>Math.hypot(x,z)>land.half*.55&&fits(x,z));
+    if(!fits(first.x,first.z))return;
+    const id=nextSpeciesId(archive);
+    addSpecies({id,key:speciesKey(pair[0]),name:speciesName(id,seed),born:state.elapsed,ancestor:null,peak:2},pair[0]);
+    pair.forEach((genes,k)=>{
+      const at={x:first.x+(k?.9:0),z:first.z+(k?.4:0)}, spot=fits(at.x,at.z)?at:first;
+      state.creatures.push({...spot,id:state.nextId++,genes,hunger:.3,thirst:.3,fatigue:.2,age:lifeOf(genes)*.25,health:1,stress:0,alert:0,loneliness:0,
+        temperature:settings.temperature,fertility:0,action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:rng()<.2,target:place(),rethink:0,
+        generation:1,parents:[],offspring:0,cooldown:20,species:id});
+    });
+    record({t:state.elapsed,type:'arrival',id,generation:state.history.generation,species:id});
+  }
   function speciate(dt:number){
     speciationClock+=dt;
     if(speciationClock<90)return;
@@ -649,7 +711,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   /** 洞穴を掘れるか：力が強く脚が4本以上、または道具を使う種族。ヒレのある体は掘らない。 */
   /** 武器を持っているか：道具を使い、種族が武器の作り方を知っている。 */
-  const armed=(c:Creature)=>usesTools(c)&&speciesOf(c)?.weapons!==undefined;
+  const armed=(c:Creature)=>usesTools(c)&&speciesOf(c)?.weapons!==undefined&&canUse(c.genes,'weapons');
   const digger=(c:Creature)=>!c.genes.fins&&((c.genes.strength>.6&&c.genes.legs>=4)||usesTools(c));
   /** 洞穴に向く場所：丘の斜面（高さ0.7以上で、1m先が0.25以上高い）。入口は下り側を向く。 */
   function caveSite(c:Creature):(Point&{yaw:number})|undefined{
@@ -672,11 +734,14 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const living=state.creatures.length;
     const support=capacity(state,settings);
     const crowd=state.creatures.reduce((sum,c)=>sum+foodDemand(c.genes),0)/support;
+    const counts=new Map<number,number>();
+    for(const c of state.creatures)counts.set(c.species,(counts.get(c.species)??0)+1);
     plants(dt,env.growth,env.temperature,env.rain);
     nature.tick(dt,env);
     incubate(dt,env.temperature,born);
     disease(dt);
     speciate(dt);
+    arrive(dt);
     frontier(dt,living/support);
     observeTerritories(dt);
     // 巣は使われないと少しずつ朽ちる（約30分で消える）。
@@ -732,7 +797,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       c.alert=c.stress;
       c.temperature+=(env.temperature+daylight*4-c.temperature)*dt*.05;
       const ready=adult&&!elder&&c.cooldown<=0&&c.hunger<.6&&c.thirst<.65&&c.health>.6;
-      c.fertility=limit(c.fertility+dt*(ready?.018*(.5+g.fertility)*(1.3-Math.min(1.2,crowd*.8))*(1-strain*.85):-.05));
+      // 多様性（段階11）：数の多い種族ほど子が生まれにくく、少ない種族ほど生まれやすい（同じ食べ物や場所の取り合い）。
+      const share=(counts.get(c.species)??1)/Math.max(1,living), niche=counts.size<3?1:Math.max(.2,Math.min(1.35,1.45-share*2.1));
+      c.fertility=limit(c.fertility+dt*(ready?.018*(.5+g.fertility)*(1.3-Math.min(1.2,crowd*.8))*(1-strain*.85)*niche:-.05));
       const close=nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet===g.diet&&p.action!=='sleep'));
       c.loneliness=limit(c.loneliness+dt*(close&&distance(c,close)<4?-.12:.027));
       c.rethink-=dt;
@@ -753,7 +820,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             (g.fins||!f.water)&&foodCost(f)<bestMeal+2):undefined;
         const meal=familiarFood??plant;
         const pond=nearest(c,shore.filter(reachable));
-        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!(usesTools(c)&&(p.species===c.species||state.creatures.filter(o=>o.species===p.species).length<=5))&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
+        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         // 同じ種族の巣が近くにあれば、そこで眠る。
         const occupied=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&distance(n,c)<14&&reachable(n)));
@@ -803,11 +870,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         if(prey&&g.diet!=='plant')options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
         if(parent&&distance(c,parent)>2.2&&c.age<lifeOf(g)*MATURITY*.7)options.push({action:'follow',score:.55+(1-c.age/(lifeOf(g)*MATURITY))*.3-c.fatigue*.3,target:parent,peer:parent.id});
         // 道具を使う種族：巣を住居に建て替え、集落の周りに種をまく。
-        if(adult&&usesTools(c)&&c.hunger<.6&&c.fatigue<.65){
+        // 住居と集落は火を使う初期人類から、種まき（農耕）は人類から（図鑑の型を持つ系統の場合）。
+        if(adult&&usesTools(c)&&canUse(g,'fire')&&c.hunger<.6&&c.fatigue<.65){
           const site=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,c)<16));
           if(site)options.push({action:'build',score:.32+g.intelligence*.3-c.hunger*.2-distance(c,site)*.01,target:site});
           const town=nearest(c,towns.filter(t=>t.species===c.species&&t.abandoned===undefined&&distance(t,c)<18));
-          if(town&&state.food.filter(f=>!f.water&&distance(f,town)<6).length<10){
+          if(town&&canUse(g,'farming')&&state.food.filter(f=>!f.water&&distance(f,town)<6).length<10){
             for(let i=0;i<8;i++){
               const a=rng()*Math.PI*2, r=2+rng()*4, x=town.x+Math.cos(a)*r, z=town.z+Math.sin(a)*r;
               if(land.walkable(x,z)&&state.food.every(f=>Math.hypot(f.x-x,f.z-z)>.9)){options.push({action:'sow',score:.3+g.intelligence*.25-c.hunger*.2,target:{x,z}});break;}
@@ -817,13 +885,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 集落の暮らし（段階9）：空腹なら蓄えを食べ、祭りに加わり、ほかの集落を訪ねる。
         const own=homeTown(c);
         if(own&&(own.store??0)>.08&&c.hunger>.6)options.push({action:'eat',score:c.hunger*1.45-distance(c,own)*.02,target:own});
-        if(own&&own.festival!==undefined&&adult&&c.hunger<.6&&c.thirst<.6&&c.fatigue<.7){
+        if(own&&own.festival!==undefined&&adult&&canUse(g,'trade')&&c.hunger<.6&&c.thirst<.6&&c.fatigue<.7){
           const a=rng()*Math.PI*2, r=1.5+rng()*.8, x=own.x+Math.cos(a)*r, z=own.z+Math.sin(a)*r;
           if(passable(g,x,z))options.push({action:'celebrate',score:.62+g.social*.3,target:{x,z}});
         }
         const destination=c.visit!==undefined?towns.find(t=>t.id===c.visit&&t.abandoned===undefined):undefined;
         if(destination)options.push({action:'visit',score:.62,target:destination});
-        else if(own&&adult&&usesTools(c)&&!visiting.has(c.species)&&state.elapsed-(own.sent??-1e9)>600&&c.hunger<.45&&c.thirst<.5&&c.fatigue<.5){
+        else if(own&&adult&&usesTools(c)&&canUse(g,'trade')&&!visiting.has(c.species)&&state.elapsed-(own.sent??-1e9)>600&&c.hunger<.45&&c.thirst<.5&&c.fatigue<.5){
           const others=towns.filter(t=>t!==own&&t.abandoned===undefined&&distance(t,own)<36);
           const gift=(own.store??0)>.3, raider=g.diet!=='plant'&&((own.store??0)<.15||g.aggression>.7);
           const host=gift?others[Math.floor(rng()*others.length)]:raider?others.find(t=>tie(own,t)<.1&&(t.store??0)>.2&&t.species!==c.species):undefined;
@@ -1094,12 +1162,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }
       // 道具の発見：腕があり知能の高い成体が、まれに道具の使い方を見つける。種族全体に伝わる。
       const kind=speciesOf(c);
-      if(kind&&kind.tools===undefined&&adult&&g.arms&&g.intelligence>.55&&rng()<dt*.0012*(g.intelligence-.5)*2){
+      if(kind&&kind.tools===undefined&&adult&&g.arms&&g.intelligence>.55&&canUse(g,'tools')&&rng()<dt*.0012*(g.intelligence-.5)*2){
         kind.tools=state.elapsed;
         record({t:state.elapsed,type:'tools',id:c.id,generation:c.generation,species:c.species});
       }
       // 武器の発見（段階10）：道具を使う種族の賢い成体が、立っている木と岩のそばで、木と石を組み合わせた武器を作る。
-      if(kind&&kind.tools!==undefined&&kind.weapons===undefined&&adult&&g.arms&&g.intelligence>.65&&rng()<dt*.002&&
+      if(kind&&kind.tools!==undefined&&kind.weapons===undefined&&adult&&g.arms&&g.intelligence>.65&&canUse(g,'weapons')&&rng()<dt*.002&&
         standingTrees().some(t=>distance(t,c)<3)&&land.features.some(f=>f.type==='rock'&&distance(f,c)<3)){
         kind.weapons=state.elapsed;
         record({t:state.elapsed,type:'weapons',id:c.id,generation:c.generation,species:c.species});

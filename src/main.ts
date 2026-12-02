@@ -1,7 +1,8 @@
 import './style.css';
 import { biomes, fields, preset } from './world';
 import { dayPhase, dayPhaseNames, daylightAt, environment, weatherNames, worldAge, worldHour } from './environment';
-import { describe } from './species';
+import { describe, formOf } from './species';
+import { archetype, stageNames } from './bestiary';
 import { speciesGuide } from './species-guide';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { customNames, ecosystem } from './ecosystem';
@@ -80,7 +81,11 @@ function announce(){
   else if(born){
     told='born';
     const parent=species.find(s=>s.id===born.ancestor);
-    message=parent&&parent.key===born.key?`「${parent.name}」から新しい種族「${born.name}」が分かれました`:`新しい種族「${born.name}」が誕生しました（${describe(born.key)}）`;
+    const form=archetype(formOf(born.key)), stage=form?.primate??0;
+    // 人間への系統（原人より先）は特別に伝える。
+    message=born.ancestor===null?`${form?.emoji??''} 島の外から「${born.name}」（${form?form.name+'のなかま':describe(born.key)}）がやってきました`:
+      stage>=3&&!(parent&&parent.key===born.key)?`${form!.emoji} ついに${stageNames[stage]}が現れました ― 種族「${born.name}」`:
+      parent&&parent.key===born.key?`「${parent.name}」から新しい種族「${born.name}」が分かれました`:`新しい種族「${born.name}」が誕生しました（${describe(born.key)}）`;
   }
   else if(lost){told='lost';message=`種族「${lost.name}」が絶滅しました`;}
   else if(now.generation>heard.generation)message=`第${now.generation}世代の生命体が誕生しました`;

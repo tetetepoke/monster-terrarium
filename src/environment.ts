@@ -81,3 +81,19 @@ export function environment(seed: number, s: Settings, elapsed: number): Environ
   const season = year < .25 ? '春' : year < .5 ? '夏' : year < .75 ? '秋' : '冬';
   return { year, season, weather, intensity, rain, snow, fog, storm, temperature, growth, snowCover, autumn };
 }
+
+/**
+ * 世界の時刻（0〜24時）。描画の昼夜と同じ計算：生まれた時刻からの現実の経過を、1日の長さ（時間）に合わせて速める。
+ * 1日24時間の世界では現実の時刻と同じになる。
+ */
+export function worldHour(date: Date, born: number, dayHours: number) {
+  const local = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+  const hour = (local + (date.getTime() - born) / 3600000 * (24 / dayHours - 1)) % 24;
+  return hour < 0 ? hour + 24 : hour;
+}
+/** 世界の時刻の明るさ（0〜1）。 */
+export const daylightAt = (hour: number) => Math.max(0, Math.min(1, .25 + Math.cos((hour - 12) / 24 * Math.PI * 2) * .9));
+export type DayPhase = 'morning' | 'day' | 'evening' | 'night';
+export const dayPhaseNames: Record<DayPhase, string> = { morning: '朝', day: '昼', evening: '夕', night: '夜' };
+/** 世界の時刻の区分：朝5〜10時、昼10〜16時、夕16〜19時、夜19〜5時。 */
+export const dayPhase = (hour: number): DayPhase => hour >= 5 && hour < 10 ? 'morning' : hour >= 10 && hour < 16 ? 'day' : hour >= 16 && hour < 19 ? 'evening' : 'night';

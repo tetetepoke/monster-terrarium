@@ -8,7 +8,7 @@ import { applyForm, archetype, bestiary, canUse, foundingForms, legacyForm } fro
 import { MAX_FRONTIER, terrain } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
-import { bodyRadius, foodDemand } from './animal-shape';
+import { bodyRadius, foodDemand, waterOnly } from './animal-shape';
 import type { TerrainMark } from './weathering';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:0|2|4|6|8; legLength:number;
@@ -183,7 +183,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     }
     // 初期個体は若い成体から始め、観察を始めて間もなく世代交代が見えるようにする。
     const age=lifeOf(genes)*(.22+rng()*.12);
-    founders.push({...place((x,z)=>land.walkable(x,z,bodyRadius(genes))&&founders.every(c=>Math.hypot(x-c.x,z-c.z)>1.2)),id,genes,hunger:.28+rng()*.47,thirst:rng()*.53,fatigue:rng()*.63,
+    founders.push({...place((x,z)=>(waterOnly(genes)?land.swimmable(x,z):land.walkable(x,z,bodyRadius(genes)))&&founders.every(c=>Math.hypot(x-c.x,z-c.z)>1.2)),id,genes,hunger:.28+rng()*.47,thirst:rng()*.53,fatigue:rng()*.63,
       age,health:1,stress:0,alert:0,loneliness:0,temperature:settings.temperature,fertility:0,
       action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:id%4===0,target:place(),rethink:0,
       generation:1,parents:[],offspring:0,cooldown:8+rng()*22,species:-1});
@@ -250,8 +250,14 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   const nature=makeNature(land,settings,state,rng,e=>record(e));
   // 経路探索のマス目。陸だけを通る体と、水中も泳げる体の2種類。木が変わったら作り直す。
+  let waterGrid:{version:number;grid:Grid}|undefined;
   let grids:{land:Grid;swim:Grid;version:number}|undefined;
-  function grid(fins:boolean){
+  function grid(g:Genome){
+    if(waterOnly(g)){
+      if(!waterGrid||waterGrid.version!==land.half)waterGrid={version:land.half,grid:makeGrid(land.half,(x,z)=>land.swimmable(x,z))};
+      return waterGrid.grid;
+    }
+    const fins=g.fins;
     if(!grids||grids.version!==nature.version()+land.half*1000){
       grids={version:nature.version()+land.half*1000,land:makeGrid(land.half,(x,z)=>land.walkable(x,z,.4)),swim:makeGrid(land.half,(x,z)=>land.walkable(x,z,.4)||land.swimmable(x,z))};
     }
@@ -276,7 +282,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   const avoid=(c:Creature)=>c.memory.avoid??[];
   /** 通れる場所か。ヒレを持つ個体は水中も泳いで通れる。 */
-  const passable=(g:Genome,x:number,z:number)=>land.walkable(x,z,bodyRadius(g))||(g.fins&&land.swimmable(x,z));
+  // 魚のように脚のない水の生き物は水の中だけ、ヒレと脚のある生き物は水と陸の両方を動ける。
+  const passable=(g:Genome,x:number,z:number)=>waterOnly(g)?land.swimmable(x,z):land.walkable(x,z,bodyRadius(g))||(g.fins&&land.swimmable(x,z));
   const inWater=(p:Point)=>land.height(p.x,p.z)<-.14;
   function nearest<T extends Point>(from:Point, choices:T[]):T|undefined{
     let best:T|undefined, range=Infinity;
@@ -466,7 +473,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         if(eggs.length>=MAX_EGGS)break;
         const nest=nestFor(a), base:Point=nest??a;
         let spot:Point={x:base.x,z:base.z};
-        for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if(land.walkable(x,z,.1)){spot={x,z};break;}}
+        for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if(waterOnly(genes)?land.swimmable(x,z):land.walkable(x,z,.1)){spot={x,z};break;}}
         const generation=Math.max(a.generation,b.generation)+1;
         const egg:Egg={...spot,id:state.nextId++,genes,parents:[a.id,b.id],generation,species:a.species,laid:state.elapsed,
           hatch:state.elapsed+INCUBATION*(.8+rng()*.4)/aging,warmth:1,nocturnal:rng()<.5?a.nocturnal:b.nocturnal};
@@ -596,7 +603,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const pair=[make(),make()];
     // 島の縁に2体そろって現れる（泳ぐ型は水辺でもよい）。
     const radius=Math.max(...pair.map(bodyRadius));
-    const fits=(x:number,z:number)=>land.walkable(x,z,radius)||(form.fins&&land.swimmable(x,z));
+    const fits=(x:number,z:number)=>waterOnly(pair[0])?land.swimmable(x,z):land.walkable(x,z,radius)||(form.fins&&land.swimmable(x,z));
     const first=place((x,z)=>Math.hypot(x,z)>land.half*.55&&fits(x,z));
     if(!fits(first.x,first.z))return;
     const id=nextSpeciesId(archive);
@@ -638,6 +645,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   let shallows:Point[]=[];
   const survey=()=>{shallows=[];for(let x=-land.half;x<land.half;x+=1.1)for(let z=-land.half;z<land.half;z+=1.1)if(land.swimmable(x,z)&&land.height(x,z)>-1.6)shallows.push({x,z});};
   survey();
+  // 以前の版で陸に上がっていた魚などは、いちばん近い水の中へ戻す（卵も同じ）。
+  for(const c of [...state.creatures,...(state.eggs??[])]){
+    if(!waterOnly(c.genes)||land.swimmable(c.x,c.z))continue;
+    const water=nearest(c,shallows)??nearest(c,(()=>{const all:Point[]=[];for(let x=-land.half;x<land.half;x+=.8)for(let z=-land.half;z<land.half;z+=.8)if(land.swimmable(x,z))all.push({x,z});return all;})());
+    if(water){c.x=water.x;c.z=water.z;if('target' in c)c.target={...water};}
+  }
   const algaeCap=Math.min(60,Math.round(shallows.length*.22*(.5+settings.food/200)));
   const spread=(p:Point)=>((p.x*7.3+p.z*3.1)%1+1)%1;
   function plants(dt:number, growth:number, temperature:number, rain:number){
@@ -827,7 +840,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const vacant=nearest(c,state.nests.filter(n=>availableNest(n,c)&&distance(n,c)<6&&reachable(n)));
         const home=nearest<Point>(c,[...(occupied?[occupied]:[]),
           ...state.caves!.filter(v=>v.species===c.species&&v.progress>=1&&distance(v,c)<14&&reachable(v))]);
-        const rest=home??vacant??c.memory.bed??{x:c.x,z:c.z};
+        const rest=waterOnly(g)?{x:c.x,z:c.z}:home??vacant??c.memory.bed??{x:c.x,z:c.z};
         const danger=threat??nature.hazard(c)??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
         // 群れ：社交的な個体は、同じ種族の仲間の近くを歩き回る。
         const kin=state.creatures.filter(p=>p!==c&&p.species===c.species&&distance(c,p)<11);
@@ -927,6 +940,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 行動の継続ボーナス。目的地に着く前や欲求が満たされる前に別の行動へ乗り換え続ける迷いを防ぐ。
         const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5,relocate:.25};
         for(const o of options)if(o.action===c.action&&(need[o.action]??0)>.12)o.score+=.32;
+        // 水の中だけで暮らす生き物は、陸の目的地（陸の草・巣・陸の獲物など）を選ばない。
+        if(waterOnly(g))for(let i=options.length-1;i>0;i--)if(!land.swimmable(options[i].target.x,options[i].target.z))options.splice(i,1);
+        if(waterOnly(g)&&!land.swimmable(options[0].target.x,options[0].target.z))options[0].target={x:c.x,z:c.z};
         options.sort((a,b)=>b.score-a.score);
         const decision=options[0];
         if(decision.site){
@@ -951,7 +967,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 遠くの目的地へは経路探索で道筋を求める（湖や林を回り込む）。
         c.path=undefined;
         if(!decision.peer&&!c.flying&&distance(c,c.target)>3.5&&c.action!=='flee'){
-          const route=findPath(grid(g.fins),c,c.target);
+          const route=findPath(grid(g),c,c.target);
           if(route&&route.length>1)c.path=route;
         }
       }

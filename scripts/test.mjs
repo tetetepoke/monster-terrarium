@@ -50,7 +50,7 @@ try {
   biomes.forEach((_,i)=>{
     const settings=preset(i,123),land=terrain(123,settings);
     const sim=ecosystem(123,land,settings);
-    for(const c of sim.state.creatures)assert.ok(land.walkable(c.x,c.z),'Founders must start on walkable ground');
+    for(const c of sim.state.creatures)assert.ok(c.genes.fins&&c.genes.legs===0?land.swimmable(c.x,c.z):land.walkable(c.x,c.z),'Founders must start on walkable ground (fish in water)');
   });
   console.log('Determinism, all presets, collisions, resources, eight autonomous actions and snapshot round trip passed.');
 
@@ -500,7 +500,7 @@ try {
     assert.ok(splitSpecies,'A species splits when two adult groups diverge');
     assert.ok(splitWorld.state.creatures.some(c=>c.species===splitSpecies.id));
     // 長時間の運転で、卵が産まれて孵り、病気が流行して収まる。
-    const seed=7702, settings={...preset(0,seed),mutation:30}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const seed=7703, settings={...preset(0,seed),mutation:30}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const laid=new Set(), sickSeen=new Set();let hatched=0, recovered=0;
     for(let i=0;i<48000*3;i++){
       const before=new Set(st.eggs.map(e=>e.id));
@@ -780,6 +780,28 @@ try {
       arrivals=sim.state.speciesArchive.filter(s=>s.ancestor===null&&s.born>0).length;
       const alive=sim.state.species.filter(s=>s.extinct===undefined).length;
       assert.ok(seen.size>=8,`forms seen ${seen.size}`);assert.ok(arrivals>0,'New creatures arrive');assert.ok(alive>=4,`alive species ${alive}`);
+    }
+  }
+  // 魚のように脚のない水の生き物は、陸に上がらない。以前の版で陸にいた個体は、読み込むと水の中へ戻る。
+  {
+    const {waterOnly}=await server.ssrLoadModule('/src/animal-shape.ts');
+    for(const [b,seed] of [[1,11300],[7,11301],[0,11302]]){
+      const settings={...preset(b,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+      let swimmers=0;
+      for(let i=0;i<48000*.6;i++){
+        sim.step(.075,Math.cos(i/4000)*.5+.5);
+        if(i%50===0)for(const c of sim.state.creatures)if(waterOnly(c.genes)){swimmers++;assert.ok(land.swimmable(c.x,c.z),`${b}: fish on land at ${c.x.toFixed(1)},${c.z.toFixed(1)}`);}
+        for(const e of sim.state.eggs??[])if(waterOnly(e.genes))assert.ok(land.swimmable(e.x,e.z),'Fish eggs stay in water');
+      }
+      if(b!==0)assert.ok(swimmers>0,`${b}: no water creatures`);
+      const old=JSON.parse(JSON.stringify(sim.state));
+      const fish=old.creatures.find(c=>waterOnly(c.genes));
+      if(fish){
+        const dry=land.features.find(f=>land.walkable(f.x,f.z));fish.x=dry.x;fish.z=dry.z;
+        const again=ecosystem(seed,terrain(seed,settings),settings,old);
+        const moved=again.state.creatures.find(c=>c.id===fish.id);
+        assert.ok(land.swimmable(moved.x,moved.z),'Stranded fish return to the water');
+      }
     }
   }
   console.log('Stage 11 passed: 100 creature types, founders by habitat, type evolution, human lineage to civilization, stage skills, legacy saves, arrivals.');

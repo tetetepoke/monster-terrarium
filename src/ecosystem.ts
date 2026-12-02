@@ -2,7 +2,8 @@ import { random, type Point, type Terrain, type Settings } from './world';
 import { averageGenes, geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
 import { SPECIATION, speciesKey, speciesName, twoGroups, type Species } from './species';
-import { makeNature, type Disaster, type DisasterKind, type Tree } from './nature';
+import { makeNature, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
+import { findPath, makeGrid, type Grid } from './path';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:2|4|6; legLength:number;
   arms:boolean; wings:number; fins:boolean; tail:number; horns:number; ears:number; fur:number;
@@ -12,7 +13,7 @@ export type Genome = {
   /** 病気へのかかりにくさと治りやすさ（段階7で追加。旧データの個体は0.5として読み込む）。 */
   immunity:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow';
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb';
 type Memory = {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
@@ -38,7 +39,17 @@ export type Creature = Point & {
   sick?:number;
   /** 病気が治ってから、再びかからない残り時間（シミュレーション秒）。 */
   immune?:number;
+  /** 目的地までの経由地点（経路探索の結果）。 */
+  path?:Point[];
+  /** 飛んでいるか（翼のある個体）。 */
+  flying?:boolean;
+  /** 登っている木のID（木登りする個体）。 */
+  perch?:number;
 };
+/** 飛べるか：十分な翼があり、体が小さめ。 */
+export const canFly=(g:Genome)=>(g.wings??0)>.5&&g.size<.85;
+/** 木に登れるか：腕がある、または力が強く体が小さい。ヒレのある体は登れない。 */
+export const canClimb=(g:Genome)=>!g.fins&&(g.arms||(g.strength>.55&&g.size<.75));
 /** 卵。甲羅や鱗の発達した系統が産む。巣で温められて孵る。 */
 export type Egg = Point & {id:number; genes:Genome; parents:number[]; generation:number; species:number; laid:number; hatch:number; warmth:number; nocturnal:boolean};
 export const MAX_EGGS=24;
@@ -152,6 +163,26 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   /** 道具を使えるか：腕があり、知能が一定以上で、その種族が道具の使い方を知っている。 */
   const usesTools=(c:Creature)=>c.genes.arms&&c.genes.intelligence>.4&&speciesOf(c)?.tools!==undefined;
   const nature=makeNature(land,settings,state,rng,e=>record(e));
+  // 経路探索のマス目。陸だけを通る体と、水中も泳げる体の2種類。木が変わったら作り直す。
+  let grids:{land:Grid;swim:Grid;version:number}|undefined;
+  function grid(fins:boolean){
+    if(!grids||grids.version!==nature.version()){
+      grids={version:nature.version(),land:makeGrid(land.half,(x,z)=>land.walkable(x,z,.4)),swim:makeGrid(land.half,(x,z)=>land.walkable(x,z,.4)||land.swimmable(x,z))};
+    }
+    return fins?grids.swim:grids.land;
+  }
+  const standingTrees=()=>(state.trees??[]).filter(t=>t.dead===undefined&&t.growth>=TREE_SOLID);
+  /** 木から降りる：木の根元のまわりで通れる場所へ。見つからなければ木の上に残る。 */
+  function descend(c:Creature,tree?:Point){
+    const at=tree??c, r=.45+c.genes.size*.43+.12;
+    for(let i=0;i<12;i++){
+      const a=i/12*Math.PI*2+rng()*.3, x=at.x+Math.cos(a)*r, z=at.z+Math.sin(a)*r;
+      if(land.walkable(x,z,c.genes.size*.43)&&state.creatures.every(p=>p===c||p.flying||p.perch!==undefined||Math.hypot(p.x-x,p.z-z)>(c.genes.size+p.genes.size)*.43)){
+        c.x=x;c.z=z;c.perch=undefined;c.action='walk';c.target={x,z};c.rethink=0;return true;
+      }
+    }
+    return false;
+  }
   const aging=settings.evolution/100;
   function record(event:LifeEvent){
     state.history.log.push(event);
@@ -435,13 +466,15 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       c.age+=dt*aging;
       c.cooldown=Math.max(0,c.cooldown-dt*aging);
       const strain=climateStress(g,env.temperature);
-      const swimming=g.fins&&inWater(c);
+      const swimming=g.fins&&inWater(c)&&!c.flying;
       const efficiency=habitatEfficiency(g,swimming);
       // The previous step's locomotion incurs a cost, including during offline catch-up.
       const travelCost=c.moving?1+.45*(1/efficiency-1):1;
       c.hunger=limit(c.hunger+dt*.0046*g.metabolism*(1+strain*1.1)*travelCost*(adult?1:.8)*(1+(c.sick??0)*.5));
       c.thirst=limit(c.thirst+dt*(.004+Math.max(0,env.temperature-20)*.0001*(1.2-g.heat*.6))*(1-env.rain*.6));
       c.fatigue=limit(c.fatigue+dt*(c.action==='hunt'?.014:.0045)*travelCost);
+      // 飛ぶのは疲れ、空腹が早まる。
+      if(c.flying&&c.moving){c.hunger=limit(c.hunger+dt*.002);c.fatigue=limit(c.fatigue+dt*.003);}
       if(swimming)c.thirst=limit(c.thirst-dt*.2);
       c.stress=limit(c.stress+dt*(threat&&distance(c,threat)<7?.13:-.09));
       c.alert=c.stress;
@@ -451,7 +484,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const close=nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet===g.diet&&p.action!=='sleep'));
       c.loneliness=limit(c.loneliness+dt*(close&&distance(c,close)<4?-.12:.027));
       c.rethink-=dt;
-      if(c.rethink<=0){
+      if(c.rethink<=0&&c.perch===undefined){
         const avoid=c.memory.avoid??[];
         const reachable=(p:Point)=>avoid.every(a=>distance(a,p)>1.2);
         let plant:Food|undefined;
@@ -468,7 +501,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             (g.fins||!f.water)&&foodCost(f)<bestMeal+2):undefined;
         const meal=familiarFood??plant;
         const pond=nearest(c,shore.filter(reachable));
-        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
+        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         // 同じ種族の巣が近くにあれば、そこで眠る。
         const home=nearest(c,state.nests.filter(n=>n.species===c.species&&distance(n,c)<14&&reachable(n)));
@@ -520,6 +553,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           }
         }
         if(mate)options.push({action:'court',score:c.fertility*1.15+g.social*.12-distance(c,mate)*.02-c.hunger*.3,target:mate,peer:mate.id});
+        // 木登り：登れる個体は、危険が迫ると近くの木に逃げ、眠るときも木の上を選ぶことがある。
+        const roost=canClimb(g)&&c.perch===undefined&&!c.flying?nearest(c,standingTrees().filter(t=>distance(c,t)<6&&reachable(t))):undefined;
+        if(roost&&danger&&distance(c,danger)<7)options.push({action:'climb',score:1.15+c.stress,target:roost});
+        else if(roost&&c.fatigue>.45)options.push({action:'climb',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+.04,target:roost});
         if(danger&&distance(c,danger)<7){
           const a=Math.atan2(c.z-danger.z,c.x-danger.x);
           options.push({action:'flee',score:1.08+c.stress,target:{x:c.x+Math.cos(a)*6,z:c.z+Math.sin(a)*6}});
@@ -535,27 +572,54 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         c.peer=decision.peer;
         c.rethink=c.action==='flee'?.75:2.2+rng()*2.2;
         c.best=undefined;
+        // 飛べる個体は、遠くへ行くときと逃げるときに飛び立つ。
+        if(canFly(g)&&(distance(c,c.target)>4||c.action==='flee'))c.flying=true;
+        // 遠くの目的地へは経路探索で道筋を求める（湖や林を回り込む）。
+        c.path=undefined;
+        if(!decision.peer&&!c.flying&&distance(c,c.target)>3.5&&c.action!=='flee'){
+          const route=findPath(grid(g.fins),c,c.target);
+          if(route&&route.length>1)c.path=route;
+        }
       }
       const peer=state.creatures.find(p=>p.id===c.peer&&p.health>0);
       if(peer)c.target={x:peer.x,z:peer.z};
       else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'))c.rethink=0;
+      // 木の上：その木が立っている限りとどまり、疲れていれば眠る。危険が去り、休めたか、飢えや渇きが強くなれば降りる。
+      let perched=false;
+      if(c.perch!==undefined){
+        const tree=standingTrees().find(t=>t.id===c.perch);
+        if(!tree)descend(c);
+        else{
+          perched=true;c.x=tree.x;c.z=tree.z;c.target={x:c.x,z:c.z};c.flying=false;
+          const hunted=state.creatures.some(p=>p.genes.diet!=='plant'&&p.action==='hunt'&&distance(p,c)<8);
+          if(c.fatigue>.15){c.action='sleep';c.fatigue=limit(c.fatigue-dt*.14);}else c.action='climb';
+          c.stress=limit(c.stress-dt*.1);
+          if(!hunted&&(c.fatigue<.12||c.hunger>.6||c.thirst>.6)&&descend(c,tree))perched=false;
+        }
+      }
       const gap=distance(c,c.target);
-      const reach=c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.6:.58;
+      const reach=c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.6:c.action==='climb'?.45+g.size*.43+.3:.58;
       c.moving=false;
       let arrived=gap<=reach+.02;
       if(!arrived){
         const pace=(adult?1:.85)*(elder?.8:1);
         // 体型による速さ：2本脚は少し遅い。ヒレを持つ個体は水中で速く、陸で遅い。
         const body=(g.legs===2&&!swimming?.88:1)*efficiency*(1-(c.sick??0)*.4);
-        const speed=g.speed*pace*body*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
-        const direction=Math.atan2(c.target.x-c.x,c.target.z-c.z);
-        const free=(x:number,z:number)=>passable(g,x,z)&&state.creatures.every(p=>p===c||p.health<=0||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43);
-        const stride=Math.min(dt*speed,gap-reach);
+        const speed=g.speed*pace*body*(c.flying?1.6:1)*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
+        // 経路があれば、次の経由地点へ向かう。
+        while(c.path&&c.path.length>1&&distance(c,c.path[0])<.45){c.path.shift();c.best=undefined;}
+        const waypoint=c.path&&c.path.length>1?c.path[0]:undefined;
+        const aim=waypoint??c.target;
+        const direction=Math.atan2(aim.x-c.x,aim.z-c.z);
+        // 飛んでいる個体は、島の上ならどこでも通れる（水・木・ほかの個体を越える）。
+        const free=c.flying?(x:number,z:number)=>Math.hypot(x,z)<land.half-.35:
+          (x:number,z:number)=>passable(g,x,z)&&state.creatures.every(p=>p===c||p.health<=0||p.flying||p.perch!==undefined||Math.hypot(p.x-x,p.z-z)>(g.size+p.genes.size)*.43);
+        const stride=waypoint?Math.min(dt*speed,distance(c,waypoint)):Math.min(dt*speed,gap-reach);
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
         // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
         const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
-        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'?.75:c.action==='hunt'||c.action==='court'?.45:0;
-        if(blocked&&gap<reach+settle)arrived=true;
+        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'?.75:c.action==='hunt'||c.action==='court'?.45:0;
+        if(blocked&&!waypoint&&gap<reach+settle)arrived=true;
         else{
           // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
           // 抜けられない場合は下の「3秒近づけない」処理で回り道をする。
@@ -568,7 +632,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
         // 3秒近づけない（行き止まりで往復している場合を含む）なら、その目的地を届かない場所として覚え、
         // 近くの通れる場所へ回り道してから考え直す。
-        const now=distance(c,c.target);
+        const now=distance(c,aim);
         if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt;
         if(c.stuck>3){
           if(c.action==='eat'||c.action==='drink'||c.action==='sleep'){
@@ -577,13 +641,28 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           }
           for(let i=0;i<20;i++){
             const a=rng()*Math.PI*2, r=1.5+rng()*3.5, x=c.x+Math.cos(a)*r, z=c.z+Math.sin(a)*r;
-            if(passable(g,x,z)){c.action='walk';c.target={x,z};c.peer=undefined;c.rethink=1.6+rng();break;}
+            if(passable(g,x,z)){c.action='walk';c.target={x,z};c.peer=undefined;c.path=undefined;c.rethink=1.6+rng();break;}
           }
           c.stuck=0;c.best=undefined;
         }
       }else{c.stuck=0;c.best=undefined;}
-      if(!arrived){
+      // 飛んでいる個体は、着いた場所に降りられるときだけ着地する。降りられなければ近くの降りられる場所へ向かう。
+      if(arrived&&c.flying&&!perched){
+        if(passable(g,c.x,c.z)&&state.creatures.every(p=>p===c||p.flying||p.perch!==undefined||Math.hypot(p.x-c.x,p.z-c.z)>(g.size+p.genes.size)*.43))c.flying=false;
+        else{
+          arrived=false;
+          for(let i=0;i<16;i++){const a=rng()*Math.PI*2, r=.6+rng()*2.5, x=c.x+Math.cos(a)*r, z=c.z+Math.sin(a)*r;if(passable(g,x,z)){c.target={x,z};break;}}
+        }
+      }
+      if(arrived)c.path=undefined;
+      if(perched){
+        /* 木の上 */
+      }else if(!arrived){
         /* 移動中 */
+      }else if(c.action==='climb'){
+        const tree=nearest(c,standingTrees().filter(t=>distance(t,c)<reach+.9));
+        if(tree){c.perch=tree.id;c.x=tree.x;c.z=tree.z;c.flying=false;}
+        else c.rethink=0;
       }else if(c.action==='sleep'){
         c.fatigue=limit(c.fatigue-dt*.14);c.memory.bed={x:c.x,z:c.z};
         const nest=state.nests.find(n=>n.species===c.species&&distance(n,c)<1.6);

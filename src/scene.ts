@@ -25,7 +25,7 @@ export function makeScene(host:HTMLElement) {
   const island=new T.Group();scene.add(island);
   let land=terrain(1,preset(0,1));
   let seed:number|undefined, config:Settings|undefined;
-  type View=ReturnType<typeof creatureView>&{creature:Creature;leaving:boolean};
+  type View=ReturnType<typeof creatureView>&{creature:Creature;leaving:boolean;lift:number};
   let animals=new Map<number,View>();
   let state:State|undefined;
   let water:T.ShaderMaterial|undefined;
@@ -283,7 +283,7 @@ export function makeScene(host:HTMLElement) {
       alive.add(c.id);
       const known=animals.get(c.id);
       if(known){known.creature=c;continue;}
-      const view=Object.assign(creatureView(c),{creature:c,leaving:false});
+      const view=Object.assign(creatureView(c),{creature:c,leaving:false,lift:0});
       view.root.position.set(c.x,land.height(c.x,c.z),c.z);view.root.rotation.y=c.angle;
       animals.set(c.id,view);island.add(view.root);
     }
@@ -423,16 +423,20 @@ export function makeScene(host:HTMLElement) {
         // シミュレーションは約13回/秒で進むため、描画では位置を補間して段差のない動きにする。
         const tx=c.x, tz=c.z, p=a.root.position;
         if(Math.hypot(p.x-tx,p.z-tz)>2){p.x=tx;p.z=tz;}else{p.x+=(tx-p.x)*.3;p.z+=(tz-p.z)*.3;}
-        p.y=Math.max(land.height(p.x,p.z),-.02);
+        // 飛んでいる個体は空中に、木に登った個体は木の上に描く。
+        const tree=c.perch!==undefined?state?.trees?.find(t=>t.id===c.perch):undefined;
+        const lift=c.flying?1.6:tree?tree.height*tree.growth*.55:0;
+        a.lift+=(lift-a.lift)*.08;
+        p.y=Math.max(land.height(p.x,p.z),-.02)+a.lift;
         a.root.rotation.y+=Math.atan2(Math.sin(c.angle-a.root.rotation.y),Math.cos(c.angle-a.root.rotation.y))*.19;
       }
       const kind=state?.species.find(s=>s.id===c.species);
       const holding=c.genes.arms&&c.genes.intelligence>.4&&kind?.tools!==undefined;
-      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14,holding);
+      const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14&&!c.flying,holding,!!c.flying);
       if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
       if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
         const scale=a.root.scale.x/Math.max(.01,c.genes.size);
-        shadowMatrix.position.set(a.root.position.x,a.root.position.y+.078,a.root.position.z);
+        shadowMatrix.position.set(a.root.position.x,a.root.position.y-a.lift+.078,a.root.position.z);
         shadowMatrix.scale.set(c.genes.size*.80*scale,c.genes.size*1.16*scale,1);
         shadowMatrix.updateMatrix();contactShadows.setMatrixAt(shadows++,shadowMatrix.matrix);
       }

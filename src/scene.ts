@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { terrain, random, preset, type Settings } from './world';
+import { terrain, random, preset, type Point, type Settings } from './world';
 import { MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
@@ -35,6 +35,8 @@ export function makeScene(host:HTMLElement) {
   let groundMaterial:T.MeshStandardMaterial|undefined, crownMaterial:T.MeshStandardMaterial|undefined;
   let bushes:ReturnType<typeof plantBushes>|undefined, weather:ReturnType<typeof precipitation>|undefined;
   let flash=0, lastPlants=0;
+  let drawTrees:((list:(Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean})[])=>void)|undefined, lake:T.Mesh|undefined, flood=0;
+  let blaze:T.InstancedMesh|undefined;
   let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
   const fireMaterial=new T.MeshBasicMaterial({color:0xffa24a});
   let nextFocus=0;
@@ -93,7 +95,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=undefined;groundMaterial=crownMaterial=undefined;
+    weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   function build(worldSeed:number,settings:Settings){
@@ -164,8 +166,8 @@ export function makeScene(host:HTMLElement) {
           gl_FragColor=vec4(col,(.57+fres*.37)*fade);
         }`
     });
-    const lake=new T.Mesh(new T.CircleGeometry(r,96),water);
-    lake.rotation.x=-Math.PI/2;lake.position.y=0;lake.renderOrder=2;island.add(lake);
+    const lakeMesh=new T.Mesh(new T.CircleGeometry(r,96),water);
+    lakeMesh.rotation.x=-Math.PI/2;lakeMesh.position.y=0;lakeMesh.renderOrder=2;island.add(lakeMesh);
 
     type Instance={x:number;y:number;z:number;sx:number;sy:number;sz:number;yaw:number;color:T.Color};
     const trunk:Instance[]=[], crown:Instance[]=[], rock:Instance[]=[], reeds:Instance[]=[], blooms:Instance[]=[], roots:Instance[]=[];
@@ -175,14 +177,7 @@ export function makeScene(host:HTMLElement) {
     for(const f of land.features){
       const {x,z,yaw,height:h,tint}=f, y=land.height(x,z);
       if(f.type==='tree'){
-        push(roots,x,y+.10,z,1+h*.24,1+h*.24,1,yaw,0xffffff);
-        push(trunk,x,y+h*.30,z,.22+h*.029,h*.68,.22+h*.029,yaw,0x6a543a);
-        const pine=settings.biome===1||settings.biome===3||tint<.53;
-        for(let j=0;j<3;j++){
-          const w=h*(.245-j*.056);
-          const color=new T.Color(leaves).lerp(new T.Color(grass),.12+j*.13+tint*.20);
-          push(crown,x+Math.sin(yaw)*j*.07,y+h*(.50+j*.19),z,w,pine?h*.52:h*.32,w,yaw+j,color);
-        }
+        // 木は段階6から生態系が育て・枯らすため、下の treeLayer で描く。
       }else if(f.type==='rock'){
         push(rock,x,y+h*.13,z,f.radius,h*.65,f.radius*.82,yaw,new T.Color(0x748279).lerp(new T.Color(0xadb296),tint*.62));
       }else{
@@ -193,7 +188,7 @@ export function makeScene(host:HTMLElement) {
         if(f.type==='flower')push(blooms,x+.12,y+h*.69,z,.12,.12,.12,yaw,tint>.54?0xddbb63:tint>.25?0xe2d9ac:0xd5937e);
       }
     }
-    function instances(data:Instance[],geometry:T.BufferGeometry,sway=0){
+    function instances(data:Instance[],geometry:T.BufferGeometry,sway=0,capacity=data.length){
       const mat=new T.MeshStandardMaterial({roughness:1,flatShading:true});
       if(sway){
         const time={value:0};mat.userData.time=time;swaying.push(mat);
@@ -205,16 +200,46 @@ export function makeScene(host:HTMLElement) {
              transformed.x += sin(breeze*1.5+instanceMatrix[3].x*.7+instanceMatrix[3].z*.39)*${sway.toFixed(3)}*(position.y+.5);`);
         };
       }
-      const im=new T.InstancedMesh(geometry,mat,data.length), dummy=new T.Object3D();
+      const im=new T.InstancedMesh(geometry,mat,Math.max(1,capacity)), dummy=new T.Object3D();
+      im.count=data.length;
       data.forEach((v,i)=>{
         dummy.position.set(v.x,v.y,v.z);dummy.scale.set(v.sx,v.sy,v.sz);dummy.rotation.set(0,v.yaw,0);
         dummy.updateMatrix();im.setMatrixAt(i,dummy.matrix);im.setColorAt(i,v.color);
       });
-      island.add(im);
+      island.add(im);lastInstanced=im;
       return mat;
     }
-    instances(trunk,new T.CylinderGeometry(.63,1,1,7));
-    crownMaterial=instances(crown,settings.biome===3?new T.ConeGeometry(1,1,8):new T.IcosahedronGeometry(1,1),.045);
+    let lastInstanced:T.InstancedMesh|undefined;
+    // 木：育ち具合・枯れ・焼けを反映して描き直せるよう、上限ぶんの枠を確保する。
+    const treeCount=land.features.filter(f=>f.type==='tree').length, treeCap=Math.round(treeCount*1.3)+16;
+    const pine=(tint:number)=>settings.biome===1||settings.biome===3||tint<.53;
+    const leafColor=(tint:number,j:number)=>new T.Color(leaves).lerp(new T.Color(grass),.12+j*.13+tint*.20);
+    const snag=new T.Color(0x7a6d5c), charred=new T.Color(0x2a2522), bark=new T.Color(0x6a543a);
+    instances([],new T.CylinderGeometry(.63,1,1,7),0,treeCap);const trunkMesh=lastInstanced!;
+    crownMaterial=instances([],settings.biome===3?new T.ConeGeometry(1,1,8):new T.IcosahedronGeometry(1,1),.045,treeCap*3);const crownMesh=lastInstanced!;
+    const treeShadows=new T.InstancedMesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),treeCap);
+    treeShadows.renderOrder=1;island.add(treeShadows);
+    for(const m of [trunkMesh,crownMesh,treeShadows])m.frustumCulled=false;
+    type TreeLook=Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean};
+    drawTrees=(list:TreeLook[])=>{
+      const dummy=new T.Object3D();let n=0,k=0;
+      for(const t of list.slice(0,treeCap)){
+        const h=t.height*(.18+.82*(t.growth??1)), y=land.height(t.x,t.z);
+        shadowMatrix.position.set(t.x,y+.10,t.z);shadowMatrix.scale.set(1+h*.24,1+h*.24,1);shadowMatrix.updateMatrix();treeShadows.setMatrixAt(n,shadowMatrix.matrix);
+        dummy.position.set(t.x,y+h*.30,t.z);dummy.scale.set(.22+h*.029,h*.68,.22+h*.029);dummy.rotation.set(0,t.yaw,0);dummy.updateMatrix();
+        trunkMesh.setMatrixAt(n,dummy.matrix);trunkMesh.setColorAt(n,t.burnt?charred:bark);n++;
+        if(t.burnt)continue;
+        for(let j=0;j<3;j++){
+          const w=h*(.245-j*.056)*(t.dead!==undefined?.55:1);
+          dummy.position.set(t.x+Math.sin(t.yaw)*j*.07,y+h*(.50+j*.19),t.z);dummy.scale.set(w,pine(t.tint)?h*.52:h*.32,w);dummy.rotation.set(0,t.yaw+j,0);dummy.updateMatrix();
+          crownMesh.setMatrixAt(k,dummy.matrix);crownMesh.setColorAt(k,t.dead!==undefined?snag:leafColor(t.tint,j));k++;
+        }
+      }
+      trunkMesh.count=treeShadows.count=n;crownMesh.count=k;
+      for(const m of [trunkMesh,crownMesh,treeShadows]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true;}
+    };
+    drawTrees(land.features.filter(f=>f.type==='tree'));
+    lake=lakeMesh;
     instances(rock,new T.DodecahedronGeometry(1,0));
     instances(reeds,new T.ConeGeometry(1,1,4),.58);
     instances(blooms,new T.IcosahedronGeometry(1,0),.25);
@@ -235,6 +260,8 @@ export function makeScene(host:HTMLElement) {
     roofs=new T.InstancedMesh(new T.ConeGeometry(1,1,9),new T.MeshStandardMaterial({color:0x8a6a3e,roughness:1,flatShading:true}),MAX_NESTS);
     fires=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,MAX_SETTLEMENTS);
     for(const m of [walls,roofs,fires]){m.count=0;m.frustumCulled=false;island.add(m);}
+    // 災害の炎（噴火口・山火事）。
+    blaze=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,24);blaze.count=0;blaze.frustumCulled=false;island.add(blaze);
     lastPlants=0;
     return land;
   }
@@ -260,7 +287,7 @@ export function makeScene(host:HTMLElement) {
     }
     for(const view of animals.values())if(!alive.has(view.creature.id))view.leaving=true;
   }
-  const noon=new T.Color(0x89aaa1), night=new T.Color(0x112522), dusk=new T.Color(0x947c65), storm=new T.Color(0x5d6866), lightning=new T.Color(0xdfe6f2);
+  const noon=new T.Color(0x89aaa1), night=new T.Color(0x112522), dusk=new T.Color(0x947c65), storm=new T.Color(0x5d6866), lightning=new T.Color(0xdfe6f2), ember=new T.Color(0x7a3b26);
   function draw(now:number,light:number){
     if(lost||now-lastPaint<1000/fps-1)return;
     const gap=now-lastPaint;lastPaint=now;
@@ -310,7 +337,10 @@ export function makeScene(host:HTMLElement) {
     if(env&&env.storm>.3&&Math.random()<dt*.22*env.storm)flash=1;
     flash*=Math.exp(-dt*8);
     const lit=light*(1-cloud*.38);
-    sky.copy(night).lerp(dusk,Math.min(lit*2.8,1)).lerp(noon,lit).lerp(storm,cloud*.45).lerp(lightning,flash*.6);
+    const disaster=state?.disaster??null;
+    const heat=disaster&&disaster.kind!=='flood'?Math.min(1,(state!.elapsed-disaster.started)/30,(disaster.until-state!.elapsed)/30):0;
+    sky.copy(night).lerp(dusk,Math.min(lit*2.8,1)).lerp(noon,lit).lerp(storm,cloud*.45).lerp(lightning,flash*.6)
+      .lerp(ember,heat*(disaster?.kind==='eruption'?.55:.22));
     const fog=scene.fog as T.FogExp2;
     fog.color.copy(sky);fog.density=.010+(env?env.fog*.045+env.rain*.01+env.snow*.014:0);
     hemisphere.intensity=.61+lit*1.45+flash*2.2;sun.intensity=(.21+lit*1.88)*(1-cloud*.55);
@@ -322,6 +352,7 @@ export function makeScene(host:HTMLElement) {
       if(crownMaterial){crownMaterial.color.setRGB(1+env.autumn*.3,1-env.autumn*.18,1-env.autumn*.55);crownMaterial.emissive.setScalar(glow*.9);}
       if(bushes&&state&&now-lastPlants>400){
         lastPlants=now;bushes.update(state.food,land.height,env);
+        if(state.trees&&drawTrees)drawTrees(state.trees);
         if(nests&&walls&&roofs){
           const list=state.nests.slice(0,MAX_NESTS);
           let n1=0,n2=0;
@@ -342,6 +373,26 @@ export function makeScene(host:HTMLElement) {
         }
       }
       weather?.update(env,now*.001,lit,renderer.getPixelRatio());
+      // 洪水：水面が上がり、低い土地が水につかる。
+      const rising=disaster?.kind==='flood'?Math.max(0,Math.min(1,(state!.elapsed-disaster.started)/60,(disaster.until-state!.elapsed)/60)):0;
+      flood+=(rising-flood)*.05;
+      if(lake)lake.position.y=flood*.5;
+      if(blaze){
+        const flame=new T.Object3D();let n=0;
+        if(disaster&&disaster.kind!=='flood'&&heat>0){
+          const spots=disaster.kind==='eruption'?8:16;
+          for(let i=0;i<spots&&n<24;i++){
+            const a=i/spots*Math.PI*2+(disaster.kind==='wildfire'?now*.0002:0);
+            const rr=disaster.kind==='eruption'?(i===0?0:1.3):disaster.radius*.92;
+            const x=disaster.x+Math.cos(a)*rr, z=disaster.z+Math.sin(a)*rr;
+            if(Math.hypot(x,z)>land.half-.3)continue;
+            const big=disaster.kind==='eruption'?(i===0?6:2.2):1.5, flicker=1+Math.sin(now*.017+i*1.7)*.18;
+            flame.position.set(x,land.height(x,z)+.2*big*flicker,z);flame.scale.set(.16*big,.45*big*flicker*heat,.16*big);flame.updateMatrix();
+            blaze.setMatrixAt(n++,flame.matrix);
+          }
+        }
+        blaze.count=n;blaze.instanceMatrix.needsUpdate=true;
+      }
       if(fires&&state){
         const towns=(state.settlements??[]).filter(t=>t.abandoned===undefined).slice(0,MAX_SETTLEMENTS);
         const flame=new T.Object3D();

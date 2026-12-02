@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { terrain, random, preset, type Settings } from './world';
-import { MAX_POPULATION, type Creature, type State } from './ecosystem';
+import { MAX_PLANTS, MAX_POPULATION, type Creature, type State } from './ecosystem';
+import { environment, type Environment } from './environment';
+import { plantBushes, precipitation } from './weather-view';
 import { creatureView } from './creatures';
 
 export function makeScene(host:HTMLElement) {
@@ -30,6 +32,9 @@ export function makeScene(host:HTMLElement) {
   let swaying:T.MeshStandardMaterial[]=[];
   let contactShadows:T.InstancedMesh|undefined;
   let animatedFocus:{id:number;until:number}|undefined;
+  let groundMaterial:T.MeshStandardMaterial|undefined, crownMaterial:T.MeshStandardMaterial|undefined;
+  let bushes:ReturnType<typeof plantBushes>|undefined, weather:ReturnType<typeof precipitation>|undefined;
+  let flash=0, lastPlants=0;
   let nextFocus=0;
   const shadowMatrix=new T.Object3D();
   shadowMatrix.rotation.x=-Math.PI/2;
@@ -86,6 +91,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
+    weather?.dispose();weather=undefined;bushes=undefined;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   function build(worldSeed:number,settings:Settings){
@@ -118,7 +124,8 @@ export function makeScene(host:HTMLElement) {
       rgb.push(shade.r,shade.g,shade.b);
     }
     geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3));geo.computeVertexNormals();
-    island.add(new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,roughness:1,side:T.DoubleSide})));
+    groundMaterial=new T.MeshStandardMaterial({vertexColors:true,roughness:1,side:T.DoubleSide});
+    island.add(new T.Mesh(geo,groundMaterial));
     const sides=[], count=160;
     for(let i=0;i<count;i++){
       const a=i/count*Math.PI*2,b=(i+1)/count*Math.PI*2;
@@ -202,9 +209,10 @@ export function makeScene(host:HTMLElement) {
         dummy.updateMatrix();im.setMatrixAt(i,dummy.matrix);im.setColorAt(i,v.color);
       });
       island.add(im);
+      return mat;
     }
     instances(trunk,new T.CylinderGeometry(.63,1,1,7));
-    instances(crown,settings.biome===3?new T.ConeGeometry(1,1,8):new T.IcosahedronGeometry(1,1),.045);
+    crownMaterial=instances(crown,settings.biome===3?new T.ConeGeometry(1,1,8):new T.IcosahedronGeometry(1,1),.045);
     instances(rock,new T.DodecahedronGeometry(1,0));
     instances(reeds,new T.ConeGeometry(1,1,4),.58);
     instances(blooms,new T.IcosahedronGeometry(1,0),.25);
@@ -215,6 +223,9 @@ export function makeScene(host:HTMLElement) {
       shadowMatrix.updateMatrix();groundShadows.setMatrixAt(i,shadowMatrix.matrix);
     });
     groundShadows.renderOrder=1;island.add(groundShadows);
+    bushes=plantBushes(MAX_PLANTS);island.add(bushes.mesh);
+    weather=precipitation(r);island.add(weather.points);
+    lastPlants=0;
     return land;
   }
   function observe(next:State){
@@ -239,7 +250,7 @@ export function makeScene(host:HTMLElement) {
     }
     for(const view of animals.values())if(!alive.has(view.creature.id))view.leaving=true;
   }
-  const noon=new T.Color(0x89aaa1), night=new T.Color(0x112522), dusk=new T.Color(0x947c65);
+  const noon=new T.Color(0x89aaa1), night=new T.Color(0x112522), dusk=new T.Color(0x947c65), storm=new T.Color(0x5d6866), lightning=new T.Color(0xdfe6f2);
   function draw(now:number,light:number){
     if(lost||now-lastPaint<1000/fps-1)return;
     const gap=now-lastPaint;lastPaint=now;
@@ -283,11 +294,25 @@ export function makeScene(host:HTMLElement) {
         eye.y=land.height(o.x,o.z)+o.height+.28;
     }
     camera.position.copy(eye);camera.lookAt(target);
-    sky.copy(night).lerp(dusk,Math.min(light*2.8,1)).lerp(noon,light);
-    (scene.fog as T.FogExp2).color.copy(sky);
-    hemisphere.intensity=.61+light*1.45;sun.intensity=.21+light*1.88;
-    sun.color.setRGB(1,.65+light*.28,.45+light*.45);
-    if(water){water.uniforms.time.value=now*.001;water.uniforms.light.value=light;}
+    // 季節と天候。世界を観察中だけ反映し、創造前のプレビューは晴れの見た目にする。
+    const env:Environment|undefined=state&&config&&seed!==undefined?environment(seed,config,state.elapsed):undefined;
+    const cloud=env?Math.min(1,(env.weather==='cloudy'?env.intensity*.55:0)+env.rain*.8+env.snow*.45+env.fog*.5+env.storm*.3):0;
+    if(env&&env.storm>.3&&Math.random()<dt*.22*env.storm)flash=1;
+    flash*=Math.exp(-dt*8);
+    const lit=light*(1-cloud*.38);
+    sky.copy(night).lerp(dusk,Math.min(lit*2.8,1)).lerp(noon,lit).lerp(storm,cloud*.45).lerp(lightning,flash*.6);
+    const fog=scene.fog as T.FogExp2;
+    fog.color.copy(sky);fog.density=.010+(env?env.fog*.045+env.rain*.01+env.snow*.014:0);
+    hemisphere.intensity=.61+lit*1.45+flash*2.2;sun.intensity=(.21+lit*1.88)*(1-cloud*.55);
+    sun.color.setRGB(1,.65+lit*.28,.45+lit*.45);
+    if(water){water.uniforms.time.value=now*.001;water.uniforms.light.value=lit;}
+    if(env){
+      const glow=env.snowCover*(.1+.32*lit);
+      if(groundMaterial)groundMaterial.emissive.setScalar(glow);
+      if(crownMaterial){crownMaterial.color.setRGB(1+env.autumn*.3,1-env.autumn*.18,1-env.autumn*.55);crownMaterial.emissive.setScalar(glow*.9);}
+      if(bushes&&state&&now-lastPlants>400){lastPlants=now;bushes.update(state.food,land.height,env);}
+      weather?.update(env,now*.001,lit,renderer.getPixelRatio());
+    }
     for(const m of swaying)m.userData.time.value=now*.001;
     sync();
     let shadows=0;

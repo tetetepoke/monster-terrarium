@@ -1,5 +1,6 @@
 import './style.css';
 import { biomes, fields, preset } from './world';
+import { environment, weatherNames } from './environment';
 import { ecosystem } from './ecosystem';
 import { makeScene } from './scene';
 import { load, save, type Snapshot } from './save';
@@ -53,7 +54,8 @@ function updateTime(now:number){
   daylight=Math.max(0,Math.min(1,.25+solar*.9));
   if(!snapshot)return;
   get('time').textContent=times.format(date);
-  get('date').textContent=dates.format(date);
+  const env=environment(snapshot.seed,snapshot.settings,snapshot.state.elapsed);
+  get('date').textContent=`${dates.format(date)}　${env.season}・${weatherNames[env.weather]} ${Math.round(env.temperature)}℃`;
   get('age').textContent=`誕生から ${Math.max(0,Math.floor((now-snapshot.born)/86400000))} 日`;
   clock.style.setProperty('--shift',`${Math.floor(now/60000)%5*2}px`);
   clock.style.opacity=String(.67+daylight*.28);

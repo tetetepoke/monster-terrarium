@@ -438,7 +438,22 @@ try {
     const groupB=Array.from({length:5},(_,i)=>({...base,id:200+i,x:8+i*.3,z:8,genes:{...base.genes,speed:1.9,fur:.9,head:.9,body:.9,tail:.9,cold:.9}}));
     const [big,small]=twoGroups([...groupA,...groupB],17);
     assert.equal(big.length,6);assert.ok(small.every(c=>c.id>=200),'Separated populations are told apart');
-    // 長時間の運転で、卵が産まれて孵り、病気が流行して収まり、数値の遺伝子の違いで種族が分かれる。
+    // Force the preconditions for speciation without depending on unrelated ecosystem balance.
+    const splitSettings=preset(0,7701);
+    const splitWorld=ecosystem(7701,terrain(7701,splitSettings),splitSettings);
+    splitWorld.state.creatures=[...groupA,...groupB].map(c=>{
+      const fraction=c.id<200?.25:.75;
+      const genes={...base.genes};
+      for(const [key,[min,max]] of Object.entries(numericGenes))genes[key]=min+(max-min)*fraction;
+      return {...c,genes,age:lifeOf(genes)*.4,hunger:.1,thirst:.1,health:1,action:'sleep',
+        memory:{},moving:false,rethink:200,target:{x:c.x,z:c.z}};
+    });
+    splitWorld.state.nextId=300;
+    for(let i=0;i<1210;i++)splitWorld.step(.075,1);
+    const splitSpecies=splitWorld.state.species.find(s=>s.ancestor===base.species&&s.born>0);
+    assert.ok(splitSpecies,'A species splits when two adult groups diverge');
+    assert.ok(splitWorld.state.creatures.some(c=>c.species===splitSpecies.id));
+    // 長時間の運転で、卵が産まれて孵り、病気が流行して収まる。
     const seed=7702, settings={...preset(0,seed),mutation:30}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const laid=new Set(), sickSeen=new Set();let hatched=0, recovered=0;
     for(let i=0;i<48000*3;i++){
@@ -456,8 +471,6 @@ try {
     assert.ok(laid.size>0&&hatched>0,`eggs laid ${laid.size}, hatched ${hatched}`);
     assert.ok([...laid].every(id=>id<st.nextId),'Eggs reserve unique ids');
     assert.ok(sickSeen.size>0&&recovered>0,`sick ${sickSeen.size}, recovered ${recovered}`);
-    const geneticSplits=st.species.filter(s=>s.born>0&&st.species.some(o=>o.id===s.ancestor&&o.key===s.key));
-    assert.ok(geneticSplits.length>0,'A species splits by genetic divergence');
     assert.ok(st.creatures.every(c=>st.species.find(s=>s.id===c.species)?.extinct===undefined));
     // 卵は親がいないと寒さで冷え、孵らない。
     const cold={...preset(3,7790),disasters:0}, cl=terrain(7790,cold), cw=ecosystem(7790,cl,cold);

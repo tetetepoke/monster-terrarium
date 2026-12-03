@@ -936,7 +936,7 @@ try {
     const {bestiary,foundingForms,evolveForm,applyForm,canUse,legacyForm,stageNames}=await server.ssrLoadModule('/src/bestiary.ts');
     const {speciesKey,describe,formOf}=await server.ssrLoadModule('/src/species.ts');
     assert.equal(bestiary.length,103,'Original creature type IDs and three livestock forms');
-    assert.equal(new Set(bestiary.map(a=>a.name)).size,100,'Names are unique');
+    assert.equal(new Set(bestiary.map(a=>a.name)).size,bestiary.length,'Names are unique');
     bestiary.forEach((a,i)=>{
       assert.equal(a.id,i);assert.ok([0,2,4,6,8].includes(a.legs)&&['plant','mixed','meat'].includes(a.diet)&&a.scale>0&&a.demand>0);
       if(a.mode==='fish')assert.ok(a.fins&&a.legs===0);
@@ -1158,7 +1158,7 @@ try {
   }
   console.log('Stage 12.1 passed: fences keep other animals out, civilized people hunt and roast their catch.');
   console.log('Stage 12 passed: leaders, orders for hunting, building, fishing, fences and bigger houses, fences keep animals out.');
-  console.log('Stage 11 passed: 100 creature types, founders by habitat, type evolution, human lineage to civilization, stage skills, legacy saves, arrivals.');
+  console.log('Stage 11 passed: creature catalog, founders by habitat, type evolution, human lineage to civilization, stage skills, legacy saves, arrivals.');
   console.log('Stage 10 passed: land grows outward with plants and saplings, caves on hillsides, weapons, roasting prey by the fire.');
   console.log('Stage 9 passed: settlement stores, gifts and trade, raids, friendship, spreading customs, festivals.');
   console.log('Stage 8 passed: path finding around obstacles, flight, tree climbing, winged species.');

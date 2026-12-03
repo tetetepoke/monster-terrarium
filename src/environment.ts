@@ -17,6 +17,8 @@ export type Environment = {
   growth: number;
   /** 地面と木に積もる雪の量（0〜1、描画用）。 */
   snowCover: number;
+  /** 風（PROJECT LIVING WORLD Phase 3）：風が吹いていく向き（ラジアン、x=sin・z=cos）と強さ（0〜1）。匂いは風下へ遠く届く。 */
+  windAngle: number; wind: number;
   /** 紅葉の度合い（0〜1、描画用）。 */
   autumn: number;
 };
@@ -79,7 +81,11 @@ export function environment(seed: number, s: Settings, elapsed: number): Environ
   const snowCover = clamp((1.5 - base) / 7) * clamp(s.humidity / 35) * (s.seasons > 0 || s.temperature < 1 ? 1 : 0);
   const autumn = s.seasons / 100 * clamp(1 - Math.abs(year - .62) / .13);
   const season = year < .25 ? '春' : year < .5 ? '夏' : year < .75 ? '秋' : '冬';
-  return { year, season, weather, intensity, rain, snow, fog, storm, temperature, growth, snowCover, autumn };
+  // 風：向きはゆっくり回り、嵐や雨のときは強い（シードと時刻だけで決まる）。
+  const phase = seed * .000137 % (Math.PI * 2);
+  const windAngle = phase + Math.sin(elapsed / 900 + seed % 7) * 1.4 + elapsed / 5400;
+  const wind = clamp(.25 + .2 * Math.sin(elapsed / 300 + seed % 13) + storm * .6 + rain * .2);
+  return { year, season, weather, intensity, rain, snow, fog, storm, temperature, growth, snowCover, autumn, windAngle, wind };
 }
 
 /**

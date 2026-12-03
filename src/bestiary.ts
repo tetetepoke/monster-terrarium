@@ -30,7 +30,9 @@ export type Look = {
   /** 触手の数（タコ・クラゲ）。 */
   tentacles?: number;
   /** 服：毛皮・上着・色のある衣（人間への系統）。 */
-  clothes?: 'pelt' | 'tunic' | 'robe';
+  clothes?: 'pelt' | 'tunic' | 'robe' | 'armor';
+  /** 髷（侍）。 */
+  topknot?: boolean;
 };
 export type Archetype = {
   id: number; name: string; emoji: string; family: Family; mode: Mode;
@@ -164,10 +166,11 @@ const specs: Spec[] = [
   S({ name: 'ブタ', emoji: '🐖', family: 'mammal', mode: 'quad', diet: 'mixed', legs: 4, scale: .76, homes: [], genes: { strength: .45, aggression: .13 }, look: { color: 0xb98676, ears: 'point', tail: 'curl', snout: .75, leg: .65, body: [1.10,1.05,1.13] } }),
   S({ name: 'ニワトリ', emoji: '🐔', family: 'bird', mode: 'bird', diet: 'mixed', legs: 2, scale: .43, homes: [], genes: { strength: .3, size: .67 }, look: { color: 0xebdbba, accent: 0xaa3826, crest: true, beak: 'short', tail: 'fan', wingStyle: 'feather' } }),
   S({ name: 'ウシ', emoji: '🐄', family: 'mammal', mode: 'quad', diet: 'plant', legs: 4, scale: 1.15, demand: 1.25, homes: [], genes: { strength: .76, size: .95 }, look: { color: 0xe2d2b6, accent: 0x4d382c, horns: 'twin', marks: 'spots', ears: 'round', snout: .55, tail: 'tuft', body: [1.1,1.15,1.25] } }),
-
+  // 段階13：文明人のさらに先（104番目）。番号を変えないよう末尾に追加する。
+  S({ name: '侍', emoji: '⚔️', family: 'primate', mode: 'biped', diet: 'mixed', legs: 2, scale: 1.02, primate: 7, homes: [], genes: { intelligence: .97, social: .97, curiosity: .9, strength: .85, aggression: .5, fur: .05, lifespan: 250 }, look: { color: 0xd6a57c, accent: 0x8a2b25, ears: 'round', tail: 'none', snout: 0, hair: true, clothes: 'armor', topknot: true } }),
 ];
 
-/** 図鑑（100種類）。番号は保存データの遺伝子 form と対応するため、並びを変えない（追加は末尾へ）。 */
+/** 図鑑（101種類：100種類＋侍）。番号は保存データの遺伝子 form と対応するため、並びを変えない（追加は末尾へ）。 */
 export const bestiary: Archetype[] = specs.map((s, id) => ({
   ...s, id, fins: s.fins ?? (s.mode === 'fish' || s.mode === 'tentacle'), wings: s.wings ?? false,
   arms: s.arms ?? (s.legs === 2 && s.mode !== 'bird' && s.mode !== 'dino'),
@@ -177,17 +180,19 @@ export const archetype = (id: number | undefined) => id === undefined ? undefine
 export const archetypeByName = (name: string) => bestiary.find(a => a.name === name)!;
 export const HUMAN = archetypeByName('人類').id;
 /** 人間への系統の段階：1サル 2類人猿 3原人 4初期人類 5人類 6文明人。 */
-export const stageNames = ['', 'サル', '類人猿', '原人', '初期人類', '人類', '文明人'];
+export const stageNames = ['', 'サル', '類人猿', '原人', '初期人類', '人類', '文明人', '侍'];
 /**
  * 文明の段階で使える力（段階11）。図鑑の型を持たない個体（テストなどで体を直接決めた個体）はこれまでどおりすべて使える。
  * 道具：類人猿から。武器：原人から。火で焼く・住居・集落：初期人類から。種まき（農耕）：人類から。交易・祭り：文明人から。
  */
-export type Skill = 'tools' | 'weapons' | 'fishing' | 'fire' | 'fence' | 'farming' | 'house' | 'trade';
+export type Skill = 'tools' | 'weapons' | 'fishing' | 'fire' | 'fence' | 'farming' | 'house' | 'trade' | 'field' | 'castle';
 /** 釣り：原人から。柵：初期人類から。大きな家：人類から（段階12）。 */
-const skillStage: Record<Skill, number> = { tools: 2, weapons: 3, fishing: 3, fire: 4, fence: 4, farming: 5, house: 5, trade: 6 };
+/** 畑を耕して作物を育てる：文明人から。城：侍から。 */
+const skillStage: Record<Skill, number> = { tools: 2, weapons: 3, fishing: 3, fire: 4, fence: 4, farming: 5, house: 5, trade: 6, field: 6, castle: 7 };
 export function canUse(genes: Pick<Genome, 'form'>, skill: Skill) {
   const form = archetype(genes.form);
-  if (!form) return true;
+  // 畑と城は、図鑑の型を持つ文明人・侍だけ（型のない昔の系統は、これまでどおり段階12までの力を使える）。
+  if (!form) return skill !== 'field' && skill !== 'castle';
   return (form.primate ?? 0) >= skillStage[skill];
 }
 
@@ -204,10 +209,12 @@ const familyKin: Record<Family, Family[]> = {
 export function evolveForm(from: Archetype, intelligence: number, rng: Rng): Archetype {
   if (from.primate) {
     const up = bestiary.filter(a => a.primate === from.primate! + 1), down = bestiary.filter(a => a.primate === from.primate! - 1);
-    const climb = .45 + Math.max(0, intelligence - .5) * 1.1;
+    // 文明人から侍へは、ほかの段階より進みにくい（文明人の暮らしを長く見られるように）。
+    const climb = (.45 + Math.max(0, intelligence - .5) * 1.1) * (from.primate >= 6 ? .3 : 1);
     const same = bestiary.filter(a => a.primate === from.primate && a.id !== from.id);
     let pool = rng() < climb && up.length ? up : down.length && rng() < .5 ? down : same;
-    if (!pool.length) pool = up.length ? up : down;
+    // 文明人で進みも戻りもしなかったときは、文明人のまま。
+    if (!pool.length) pool = from.primate >= 6 ? [from] : up.length ? up : down;
     return pool[Math.floor(rng() * pool.length)];
   }
   const kin = familyKin[from.family];

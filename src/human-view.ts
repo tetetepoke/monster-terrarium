@@ -10,9 +10,11 @@ const stages=[
   {file:'early-human',height:1.59},
   {file:'village-human',height:1.68},
   {file:'civilized-human',height:1.71},
+  // 侍（段階13）：文明人の体に、赤い鎧・髷・刀を足す。
+  {file:'civilized-human',height:1.73,armor:true},
 ] as const;
 type Stage=typeof stages[number];
-type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'> & Partial<Pick<Creature,'stress'>>;
+type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'|'load'> & Partial<Pick<Creature,'stress'>>;
 type View={
   root:T.Group;
   update(t:number,lod:boolean,leaving?:boolean,swimming?:boolean,holding?:boolean,flying?:boolean,armed?:boolean,leader?:boolean):boolean;
@@ -63,6 +65,7 @@ const propStone=new T.MeshStandardMaterial({color:0x9ca0a0});
 const tearMaterial=new T.MeshStandardMaterial({color:0x87c8ed,roughness:.3});
 const smileMaterial=new T.MeshStandardMaterial({color:0x472520,roughness:1});
 const cloth=new T.MeshStandardMaterial({color:0xa32922});
+const armorRed=new T.MeshStandardMaterial({color:0x8a2b25,roughness:.5}), lacquer=new T.MeshStandardMaterial({color:0x1d1a1c,roughness:.45}), gold=new T.MeshStandardMaterial({color:0xd8a640,roughness:.4,metalness:.3}), blade=new T.MeshStandardMaterial({color:0xd9dde2,roughness:.25,metalness:.6});
 const berry=new T.MeshStandardMaterial({color:0xe3a253});
 
 function instance(template:Model,g:Genome){
@@ -88,7 +91,7 @@ function instance(template:Model,g:Genome){
   return {rig,object,head,headScale,materials:[...materials.values()].map(material=>({material,color:material.color.clone()}))};
 }
 
-function nearRig(object:T.Object3D){
+function nearRig(object:T.Object3D,armor=false){
   const node=(name:string)=>object.getObjectByName(name)??new T.Object3D();
   const arms=['L','R'].map(side=>({shoulder:node('Shoulder'+side),elbow:node('Elbow'+side)}));
   const legs=['L','R'].map(side=>({hip:node('Hip'+side),knee:node('Knee'+side),foot:node('Foot'+side)}));
@@ -112,7 +115,23 @@ function nearRig(object:T.Object3D){
   const mouth=new T.Mesh(itemGeometry,smileMaterial);
   mouth.position.set(0,.059,.105);mouth.scale.set(.023,.007,.006);smile.add(mouth);
   head.add(tears,smile);
-  return {arms,legs,head,torso,kit,stone,band,basket,tears,smile};
+  // 侍の鎧：赤い胴に黒い縞と金の帯、肩の大袖、腰の草摺、髷。刀は槍の代わり。
+  let katana:T.Group|undefined;
+  if(armor){
+    const plate=(parent:T.Object3D,m:T.Material,x:number,y:number,z:number,sx:number,sy:number,sz:number)=>{const p=new T.Mesh(itemGeometry,m);p.position.set(x,y,z);p.scale.set(sx,sy,sz);parent.add(p);return p;};
+    plate(torso,armorRed,0,.16,.005,.19,.2,.13);
+    for(let i=0;i<3;i++)plate(torso,lacquer,0,.24-i*.07,.006,.195,.012,.135);
+    plate(torso,gold,0,.03,.006,.2,.014,.138);
+    plate(torso,lacquer,0,-.05,0,.21,.075,.145);
+    for(const arm of arms)plate(arm.shoulder,armorRed,0,-.03,0,.07,.07,.07);
+    const knot=plate(head,lacquer,0,.2,-.02,.022,.022,.06);knot.rotation.x=-.3;
+    katana=new T.Group();
+    const hilt=new T.Mesh(shaftGeometry,lacquer);hilt.scale.set(1,.45,1);
+    const edge=new T.Mesh(itemGeometry,blade);edge.position.set(0,.43,0);edge.scale.set(.012,.33,.005);
+    katana.add(hilt,edge);katana.rotation.x=1.18;katana.position.set(0,-.23,.03);katana.visible=false;arms[1].elbow.add(katana);
+    kit.visible=false;
+  }
+  return {arms,legs,head,torso,kit,stone,band,basket,tears,smile,katana,armor};
 }
 
 export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,night:()=>number):View{
@@ -125,7 +144,7 @@ export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,nig
   const getNear=()=>nearLoad??=model(stage,false).then(template=>{
     if(!template||gone)return;
     near=instance(template,c.genes);
-    pose=nearRig(near.object);
+    pose=nearRig(near.object,'armor' in stage&&stage.armor);
     const hair=near.materials.find(({material})=>material.name==='Hair')?.material;
     if(hair&&((c.id%5!==0)===female)){
       const tiedHair=new T.Mesh(itemGeometry,hair);
@@ -173,9 +192,12 @@ export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,nig
         torso.rotation.y=ease(torso.rotation.y,frame.twist);
         head.rotation.x=ease(head.rotation.x,-elder*.16+frame.nod);
         head.rotation.y=ease(head.rotation.y,frame.turn);
-        const carrying=(c.provisions?.amount??0)>.02;
+        // かごを持つ：食べ物を運ぶときと、木・石・藁の資材を運ぶとき（段階13）。
+        const carrying=(c.provisions?.amount??0)>.02||c.load!==undefined;
         const chopping=kind==='chop';
-        kit.visible=(holding||chopping)&&!carrying&&kind!=='sleep';
+        const katana=pose.katana;
+        if(katana){katana.visible=(holding||armed)&&!carrying&&kind!=='sleep'&&!chopping;}
+        kit.visible=(holding||chopping)&&!carrying&&kind!=='sleep'&&!(katana?.visible);
         kit.rotation.z=chopping?-Math.PI*.43:0;
         stone.visible=armed||chopping;
         band.visible=leader;basket.visible=carrying&&kind!=='sleep';

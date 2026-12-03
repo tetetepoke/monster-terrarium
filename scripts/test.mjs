@@ -160,6 +160,72 @@ try {
     assert.equal(parent.gesture?.kind,'grief','A nearby parent reacts to a loss');
     console.log('Human actions passed: 16 distinct poses, seeking cover, warning and grief.');
   }
+  {
+    const {applyForm,archetypeByName}=await server.ssrLoadModule('/src/bestiary.ts');
+    const {inFormation}=await server.ssrLoadModule('/src/civilization.ts');
+    const seed=8821, settings={...preset(0,seed),disasters:0};
+    const flat=()=>({...terrain(seed,settings),features:[{type:'rock',x:5,z:0,height:1,radius:.5,yaw:0,tint:0}],
+      walkable:(x,z)=>Math.hypot(x,z)<17,swimmable:()=>false,height:()=>1});
+    const setup=()=>{
+      const sim=ecosystem(seed,flat(),settings);
+      const st=sim.state;
+      st.creatures=st.creatures.slice(0,9);
+      for(const [i,c] of st.creatures.entries()){
+        const type=i<5?'文明人':['シカ','イノシシ','ウシ','ニワトリ'][i-5];
+        applyForm(c.genes,archetypeByName(type),1);
+        Object.assign(c,{x:i<5?Math.cos(i*1.257)*2:9,z:i<5?Math.sin(i*1.257)*2:(i-5)*1.2,
+          species:i<5?0:i-4,health:1,age:330,stress:0,hunger:.36,thirst:0,fatigue:0,cooldown:100,rethink:0,action:'walk',memory:{}});
+        if(i>=5)c.rethink=100;
+        c.target={x:c.x,z:c.z};
+      }
+      st.nextId=20;
+      st.species=st.creatures.filter((c,i)=>i===0||i>=5).map(c=>({id:c.species,key:'fixture-'+c.species,
+        name:'test',born:0,ancestor:null,peak:1,...(c.species===0?{tools:0,weapons:0}:{})}));
+      st.nests=[{id:0,x:0,z:2,species:0,strength:1,built:0,level:2},{id:1,x:0,z:-2,species:0,strength:1,built:0,level:2}];
+      st.nextNest=2;
+      const town={id:0,x:0,z:0,species:0,founded:0,store:.6,fence:1,custom:'dance',wildlifeChecked:0};
+      st.settlements.push(town);
+      return {sim,st,town};
+    };
+    const {sim,st,town}=setup();
+    const hunters=st.creatures.slice(0,5), [leader]=hunters, quarry=st.creatures[5];
+    town.leader=leader.id;
+    town.order={kind:'hunt',target:quarry.id,until:100,party:hunters.slice(0,4).map(c=>c.id)};
+    sim.step(.05,1);
+    assert.ok(!town.order?.launched,'Four hunters cannot launch a hunt');
+    town.order={kind:'hunt',target:quarry.id,until:100,party:hunters.map(c=>c.id)};
+    sim.step(.05,1);
+    assert.ok(town.order?.launched,'Five nearby adults can launch together');
+    assert.ok(inFormation(hunters,town,4.5));
+    assert.equal(quarry.health,1,'No strike yet while the party is far from the quarry');
+    hunters.forEach((c,i)=>Object.assign(c,{x:quarry.x-1,z:quarry.z+i*.65,action:'hunt',peer:quarry.id,rethink:10}));
+    hunters[4].x=1;
+    sim.step(.05,1);
+    assert.equal(quarry.health,1,'A separated party cannot damage prey');
+    hunters[4].x=quarry.x-1;
+    sim.step(.05,1);
+    assert.ok(quarry.health<1,'A coordinated party may strike when all five are near its prey');
+    const {sim:farm,st:stock,town:pen}=setup();
+    const [farmer]=stock.creatures, pig=stock.creatures[6], cow=stock.creatures[7], hen=stock.creatures[8];
+    Object.assign(farmer,{x:pig.x-.45,z:pig.z,action:'herd',peer:pig.id,rethink:10,target:{x:pig.x,z:pig.z}});
+    farm.step(.05,1);
+    assert.equal(pig.pen,pen.id,'A caught wild boar belongs to the village pen');
+    assert.equal(archetypeByName('ブタ').id,pig.genes.form);
+    Object.assign(cow,{id:16,x:2,z:0,pen:pen.id,productAt:0,hunger:.1});
+    Object.assign(hen,{id:18,x:2,z:1,pen:pen.id,productAt:0,hunger:.1});
+    farm.step(.05,1);
+    assert.equal(pen.produce?.egg,1);
+    assert.equal(pen.produce?.milk,1);
+    assert.ok(pen.store>.7);
+    const {sim:escape,st:world}=setup();
+    const person=world.creatures[0], bear=world.creatures[5];
+    applyForm(bear.genes,archetypeByName('クマ'),1);
+    Object.assign(person,{x:8,z:6,rethink:10});
+    Object.assign(bear,{x:10,z:6,action:'walk',peer:undefined,rethink:10});
+    escape.step(.05,1);
+    assert.ok(['hide','flee'].includes(person.action),'A bear prompts retreat before it starts hunting');
+    console.log('Civilization passed: bear avoidance, five-person rendezvous, pig capture, eggs and milk.');
+  }
   const required=['walk','eat','sleep','drink','explore','hunt','play','flee'];
   const seen=new Set();
   for(const seed of [1,23,456,789]){
@@ -869,7 +935,7 @@ try {
   {
     const {bestiary,foundingForms,evolveForm,applyForm,canUse,legacyForm,stageNames}=await server.ssrLoadModule('/src/bestiary.ts');
     const {speciesKey,describe,formOf}=await server.ssrLoadModule('/src/species.ts');
-    assert.equal(bestiary.length,100,'One hundred creature types');
+    assert.equal(bestiary.length,103,'Original creature type IDs and three livestock forms');
     assert.equal(new Set(bestiary.map(a=>a.name)).size,100,'Names are unique');
     bestiary.forEach((a,i)=>{
       assert.equal(a.id,i);assert.ok([0,2,4,6,8].includes(a.legs)&&['plant','mixed','meat'].includes(a.diet)&&a.scale>0&&a.demand>0);
@@ -1082,7 +1148,7 @@ try {
       for(const c of st.creatures){
         if(root(c.species)===0){if(c.meat&&!hadMeat.has(c.id))kills++;if(c.meat)hadMeat.add(c.id);else hadMeat.delete(c.id);if(c.action==='cook')cooks++;}
         // 柵の外の種族は、地上にいる限り柵の内側にいない（飛んでいる最中は上を越えてよい）。
-        else if(!c.flying&&!c.genes.fins&&Math.hypot(c.x-t.x,c.z-t.z)<FENCE_RADIUS-.3)inside++;
+        else if(c.pen!==t.id&&!c.flying&&!c.genes.fins&&Math.hypot(c.x-t.x,c.z-t.z)<FENCE_RADIUS-.3)inside++;
       }
     }
     assert.ok(fencedSeconds>=300,'Observe an occupied fenced settlement for at least five simulated minutes');

@@ -39,7 +39,7 @@ export function makeScene(host:HTMLElement) {
   const island=new T.Group();scene.add(island);
   let land=terrain(1,preset(0,1));
   let seed:number|undefined, config:Settings|undefined;
-  type View=ReturnType<typeof creatureView>&{creature:Creature;leaving:boolean;lift:number};
+  type View=ReturnType<typeof creatureView>&{creature:Creature;leaving:boolean;lift:number;form:number|undefined};
   let animals=new Map<number,View>();
   let state:State|undefined;
   let water:T.ShaderMaterial|undefined;
@@ -405,8 +405,9 @@ export function makeScene(host:HTMLElement) {
     for(const c of state.creatures){
       alive.add(c.id);
       const known=animals.get(c.id);
-      if(known){known.creature=c;continue;}
-      const view=Object.assign(creatureView(c),{creature:c,leaving:false,lift:0});
+      if(known&&known.form===c.genes.form){known.creature=c;continue;}
+      if(known){island.remove(known.root);known.dispose();}
+      const view=Object.assign(creatureView(c),{creature:c,leaving:false,lift:0,form:c.genes.form});
       view.root.position.set(c.x,land.height(c.x,c.z),c.z);view.root.rotation.y=c.angle;
       animals.set(c.id,view);island.add(view.root);
     }

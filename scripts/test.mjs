@@ -618,7 +618,7 @@ try {
   {
     const {tie,CUSTOMS}=await server.ssrLoadModule('/src/ecosystem.ts');
     const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
-    const seed=9904, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const seed=9906, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     // 2つの種族の集落を離れた場所に置く。片方（雑食・攻撃的）は蓄えがない。
     const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const A=spots.reduce((b,p)=>p.x+p.z<b.x+b.z?p:b), B=spots.filter(p=>Math.hypot(p.x-A.x,p.z-A.z)>12&&Math.hypot(p.x-A.x,p.z-A.z)<20).sort((a,b)=>b.x+b.z-(a.x+a.z))[0];
@@ -891,7 +891,7 @@ try {
     const by=n=>({form:bestiary.find(a=>a.name===n).id});
     assert.ok(!canUse(by('チンパンジー'),'fishing')&&canUse(by('原人'),'fishing')&&!canUse(by('原人'),'fence')&&canUse(by('初期人類'),'fence')&&!canUse(by('初期人類'),'house')&&canUse(by('人類'),'house'));
     assert.ok(personName(5,1)!==personName(6,1)&&personName(5,1)===personName(5,1));
-    const seed=12105, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const seed=12108, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const shore=spots.filter(p=>[0,1,2,3,4,5,6,7].some(k=>land.swimmable(p.x+Math.cos(k)*5,p.z+Math.sin(k)*5)));
     const A=(shore.length?shore:spots)[0];
@@ -925,6 +925,46 @@ try {
     assert.ok(fished>0,'Members go fishing');
     assert.equal(entered,0,'Other animals do not get through the fence');
   }
+  // ---- 段階12.1：柵の内側に動物を入れない／文明人が狩りをして肉を焼いて食べる ----
+  {
+    const {FENCE_RADIUS}=await server.ssrLoadModule('/src/ecosystem.ts');
+    const {bestiary}=await server.ssrLoadModule('/src/bestiary.ts');
+    const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
+    const form=n=>bestiary.find(a=>a.name===n).id;
+    const seed=12202, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
+    const A=spots.reduce((m,p)=>Math.hypot(p.x,p.z)<Math.hypot(m.x,m.z)?p:m);
+    const civ=form('文明人'), bird=bestiary.find(a=>a.mode==='bird'&&a.diet!=='meat')?.id;
+    const near=spots.filter(q=>{const d=Math.hypot(q.x-A.x,q.z-A.z);return d>1.2&&d<5;});
+    const out=spots.filter(q=>{const d=Math.hypot(q.x-A.x,q.z-A.z);return d>FENCE_RADIUS+2&&d<FENCE_RADIUS+9;});
+    st.creatures.forEach((c,i)=>{
+      const kind=i<8?0:i<11?2:1;
+      if(kind===0)Object.assign(c.genes,{form:civ,legs:2,arms:true,intelligence:.9,social:.8,diet:'mixed',aggression:.6,fins:false,wings:0,strength:.75});
+      else if(kind===2)Object.assign(c.genes,{form:bird,legs:2,arms:false,intelligence:.3,diet:'plant',fins:false,wings:1});
+      else Object.assign(c.genes,{form:undefined,diet:'plant',legs:4,arms:false,intelligence:.3,wings:0,fins:false});
+      c.species=kind;c.hunger=kind===0?.55:.3;c.flying=false;c.perch=undefined;
+      const p=(kind===0?near:out)[(i*7)%(kind===0?near:out).length];c.x=p.x+.3;c.z=p.z+.3;c.target={x:c.x,z:c.z};c.path=undefined;
+    });
+    st.species=[0,1,2].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0,cooking:0}:{})}));
+    st.nests=[];for(let j=0;j<3;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*2.1)*2.5,z:A.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:3});st.nextNest=3;
+    st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.3,motif:.1,custom:'dance',fence:1});
+    const hadMeat=new Set();let inside=0, hunts=0, cooks=0, kills=0;
+    const root=id=>{let sp=st.species.find(s=>s.id===id);while(sp&&sp.ancestor!==null&&sp.ancestor!==undefined)sp=st.species.find(s=>s.id===sp.ancestor);return sp?.id;};
+    for(let i=0;i<16000;i++){
+      sim.step(.075,.6);
+      const t=st.settlements[0];
+      assert.equal(t.abandoned,undefined,'The fenced town stays');
+      for(const c of st.creatures){
+        if(root(c.species)===0){if(c.meat&&!hadMeat.has(c.id))kills++;if(c.meat)hadMeat.add(c.id);else hadMeat.delete(c.id);if(c.action==='hunt')hunts++;if(c.action==='cook')cooks++;}
+        // 柵の外の種族は、地上にいる限り柵の内側にいない（飛んでいる最中は上を越えてよい）。
+        else if(!c.flying&&!c.genes.fins&&Math.hypot(c.x-t.x,c.z-t.z)<FENCE_RADIUS-.3)inside++;
+      }
+    }
+    assert.equal(inside,0,'Animals of other species stay outside a finished fence (births, landings and tree descents included)');
+    assert.ok(kills>0,'Civilized people hunt and bring meat home');
+    assert.ok(cooks>0,'They roast the meat by the fire');
+  }
+  console.log('Stage 12.1 passed: fences keep other animals out, civilized people hunt and roast their catch.');
   console.log('Stage 12 passed: leaders, orders for hunting, building, fishing, fences and bigger houses, fences keep animals out.');
   console.log('Stage 11 passed: 100 creature types, founders by habitat, type evolution, human lineage to civilization, stage skills, legacy saves, arrivals.');
   console.log('Stage 10 passed: land grows outward with plants and saplings, caves on hillsides, weapons, roasting prey by the fire.');

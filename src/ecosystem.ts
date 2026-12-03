@@ -1,9 +1,9 @@
 import { random, type Point, type Terrain, type Settings } from './world';
 import { averageGenes, geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
-import { SPECIATION, speciesKey, speciesName, twoGroups, type Species } from './species';
+import { SPECIATION, formOf, speciesKey, speciesName, twoGroups, type Species } from './species';
 import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
-import { findPath, makeGrid, type Grid } from './path';
+import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
 import { MAX_FRONTIER, terrain } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
@@ -268,17 +268,23 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   const nature=makeNature(land,settings,state,rng,e=>record(e));
   // 経路探索のマス目。陸だけを通る体と、水中も泳げる体の2種類。木が変わったら作り直す。
   let waterGrid:{version:number;grid:Grid}|undefined;
-  let grids:{land:Grid;swim:Grid;version:number}|undefined;
+  let grids:{byRadius:Map<string,Grid>;version:number}|undefined;
   function grid(g:Genome){
     if(waterOnly(g)){
       if(!waterGrid||waterGrid.version!==land.half)waterGrid={version:land.half,grid:makeGrid(land.half,(x,z)=>land.swimmable(x,z))};
       return waterGrid.grid;
     }
-    const fins=g.fins;
-    if(!grids||grids.version!==nature.version()+land.half*1000){
-      grids={version:nature.version()+land.half*1000,land:makeGrid(land.half,(x,z)=>land.walkable(x,z,.4)),swim:makeGrid(land.half,(x,z)=>land.walkable(x,z,.4)||land.swimmable(x,z))};
+    // 体の大きな動物は狭いすき間を通れないため、体の大きさに合わせたマス目を使う。
+    const radius=bodyRadius(g)<=.45?.4:bodyRadius(g)<=.62?.6:.8;
+    const version=nature.version()+land.half*1000;
+    if(!grids||grids.version!==version)grids={version,byRadius:new Map()};
+    const key=`${g.fins?'swim':'land'}${radius}`;
+    let made=grids.byRadius.get(key);
+    if(!made){
+      made=g.fins?makeGrid(land.half,(x,z)=>land.walkable(x,z,radius)||land.swimmable(x,z)):makeGrid(land.half,(x,z)=>land.walkable(x,z,radius));
+      grids.byRadius.set(key,made);
     }
-    return fins?grids.swim:grids.land;
+    return made;
   }
   const standingTrees=()=>(state.trees??[]).filter(t=>t.dead===undefined&&t.growth>=TREE_SOLID);
   /** 木から降りる：木の根元のまわりで通れる場所へ。見つからなければ木の上に残る。 */
@@ -287,7 +293,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 木の根元が混み合っていれば、少しずつ遠くへ降りる場所を探す（木の上から降りられず飢えないように）。
     for(let i=0;i<36;i++){
       const r=base+Math.floor(i/12)*.7, a=i/12*Math.PI*2+rng()*.3, x=at.x+Math.cos(a)*r, z=at.z+Math.sin(a)*r;
-      if(land.walkable(x,z,bodyRadius(c.genes))&&state.creatures.every(p=>p===c||p.flying||p.perch!==undefined||Math.hypot(p.x-x,p.z-z)>(bodyRadius(c.genes)+bodyRadius(p.genes)))){
+      if(land.walkable(x,z,bodyRadius(c.genes))&&(i>=24||!foreignFence(c,x,z))&&state.creatures.every(p=>p===c||p.flying||p.perch!==undefined||Math.hypot(p.x-x,p.z-z)>(bodyRadius(c.genes)+bodyRadius(p.genes)))){
         c.x=x;c.z=z;c.perch=undefined;c.action='walk';c.target={x,z};c.rethink=0;return true;
       }
     }
@@ -321,7 +327,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const living=parent??state.species.find(s=>s.key===key&&s.extinct===undefined);
     if(living){child.species=living.id;return;}
     const id=nextSpeciesId(archive);
-    addSpecies({id,key,name:speciesName(id,seed),born:state.elapsed,ancestor:a.species,peak:1,tools:speciesOf(a)?.tools},child.genes);
+    // 新しい種族は、親の種族が身につけた知恵（道具・武器・火で焼くこと）を受け継ぐ。
+        // 人間への系統の型では、原人より先は道具と武器を、初期人類より先は火で焼くことも最初から知っている。
+        const parentKind=speciesOf(a), stage=archetype(child.genes.form)?.primate??0;
+        addSpecies({id,key,name:speciesName(id,seed),born:state.elapsed,ancestor:a.species,peak:1,
+          tools:parentKind?.tools??(stage>=3?state.elapsed:undefined),weapons:parentKind?.weapons??(stage>=3?state.elapsed:undefined),
+          cooking:parentKind?.cooking??(stage>=4?state.elapsed:undefined)},child.genes);
     child.species=id;
     record({t:state.elapsed,type:'species',id:child.id,generation:child.generation,species:id});
     // 記録は直近の40種族まで（絶滅した古い種族から消す）。
@@ -491,7 +502,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         if(eggs.length>=MAX_EGGS)break;
         const nest=nestFor(a), base:Point=nest??a;
         let spot:Point={x:base.x,z:base.z};
-        for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if(waterOnly(genes)?land.swimmable(x,z):land.walkable(x,z,.1)){spot={x,z};break;}}
+        for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if((waterOnly(genes)?land.swimmable(x,z):land.walkable(x,z,.1))&&!foreignFence(a,x,z)){spot={x,z};break;}}
+        // 柵で囲まれたほかの種族の集落の中には卵を産まない（生まれた子が柵の内側に現れないように）。
+        if(foreignFence(a,spot.x,spot.z))continue;
         // 水の中だけで暮らす子（親が水辺の生き物で、型が魚へ変わった場合など）の卵は、水の中でしか育たない。
         if(waterOnly(genes)&&!land.swimmable(spot.x,spot.z))continue;
         const generation=Math.max(a.generation,b.generation)+1;
@@ -506,7 +519,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       for(let i=0;i<24&&!spot;i++){
         const angle=rng()*Math.PI*2, r=.7+rng()*1.3;
         const x=a.x+Math.cos(angle)*r, z=a.z+Math.sin(angle)*r;
-        if(passable(genes,x,z)&&[...state.creatures,...born].every(p=>Math.hypot(p.x-x,p.z-z)>(bodyRadius(genes)+bodyRadius(p.genes))))spot={x,z};
+        if(passable(genes,x,z)&&!foreignFence(a,x,z)&&[...state.creatures,...born].every(p=>Math.hypot(p.x-x,p.z-z)>(bodyRadius(genes)+bodyRadius(p.genes))))spot={x,z};
       }
       if(!spot)break;
       const generation=Math.max(a.generation,b.generation)+1;
@@ -545,7 +558,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       let spot:Point|undefined;
       for(let i=0;i<10&&!spot;i++){
         const t=rng()*Math.PI*2, r=i?.4+rng()*1.2:0, x=e.x+Math.cos(t)*r, z=e.z+Math.sin(t)*r;
-        if(passable(g,x,z)&&[...state.creatures,...born].every(p=>Math.hypot(p.x-x,p.z-z)>(bodyRadius(g)*.45+bodyRadius(p.genes))))spot={x,z};
+        // 柵ができる前に産まれた卵は柵の中でもかえる（その子は外へ出ていく）。それ以外は柵の外を選ぶ。
+        if(passable(g,x,z)&&(i>=6||!foreignFence({species:e.species} as Creature,x,z))&&[...state.creatures,...born].every(p=>Math.hypot(p.x-x,p.z-z)>(bodyRadius(g)*.45+bodyRadius(p.genes))))spot={x,z};
       }
       if(!spot)continue;
       const child:Creature={...spot,id:e.id,genes:g,hunger:.25,thirst:.2,fatigue:.3,age:0,health:1,stress:0,alert:0,loneliness:0,
@@ -624,7 +638,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 島の縁に2体そろって現れる（泳ぐ型は水辺でもよい）。
     const radius=Math.max(...pair.map(bodyRadius));
     const fits=(x:number,z:number)=>waterOnly(pair[0])?land.swimmable(x,z):land.walkable(x,z,radius)||(form.fins&&land.swimmable(x,z));
-    const first=place((x,z)=>Math.hypot(x,z)>land.half*.55&&fits(x,z));
+    // 柵で囲まれた集落の中には現れない。
+    const outsideFences=(x:number,z:number)=>towns.every(t=>t.abandoned!==undefined||(t.fence??0)<1||Math.hypot(x-t.x,z-t.z)>FENCE_RADIUS+1);
+    const first=place((x,z)=>Math.hypot(x,z)>land.half*.55&&fits(x,z)&&outsideFences(x,z));
+    if(!outsideFences(first.x,first.z))return;
     if(!fits(first.x,first.z))return;
     const id=nextSpeciesId(archive);
     addSpecies({id,key:speciesKey(pair[0]),name:speciesName(id,seed),born:state.elapsed,ancestor:null,peak:2,arrived:state.elapsed},pair[0]);
@@ -760,17 +777,30 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   /** 洞穴の中にいるか（眠っている個体は外から狙われにくく、寒さ暑さもしのげる）。 */
   const inCave=(c:Creature)=>c.action==='sleep'&&!c.moving&&state.caves!.some(v=>v.progress>=1&&distance(v,c)<1.2);
+  /**
+   * 集落の仲間の種族か：同じ種族、親子の種族（集落の住人から分かれた種族など）、または人間への系統（原人より先）どうし。
+   * 柵は仲間を通し、それ以外の動物を防ぐ。
+   */
+  function kinship(species:number,other:number){
+    if(species===other)return true;
+    const a=archive.find(s=>s.id===species), b=archive.find(s=>s.id===other);
+    if(a?.ancestor===other||b?.ancestor===species)return true;
+    const fa=archetype(formOf(a?.key??'')), fb=archetype(formOf(b?.key??''));
+    return (fa?.primate??0)>=3&&(fb?.primate??0)>=3;
+  }
+  /** その場所が、柵で囲まれたほかの種族の集落の中か。 */
+  const foreignFence=(c:Creature,x:number,z:number)=>towns.some(t=>t.abandoned===undefined&&(t.fence??0)>=1&&!kinship(t.species,c.species)&&Math.hypot(x-t.x,z-t.z)<FENCE_RADIUS);
   /** 柵：ほかの種族の動物は、柵のできた集落の内側へ進めない（外へ出るのは自由）。 */
   function fenceStops(c:Creature,x:number,z:number){
     for(const t of towns){
-      if(t.abandoned!==undefined||(t.fence??0)<1||t.species===c.species)continue;
+      if(t.abandoned!==undefined||(t.fence??0)<1||kinship(t.species,c.species))continue;
       const now=Math.hypot(c.x-t.x,c.z-t.z), next=Math.hypot(x-t.x,z-t.z);
       if(next<FENCE_RADIUS&&next<now)return true;
     }
     return false;
   }
   /** 柵の内側にいる住人は、外の捕食者から狙われない。 */
-  const fencedIn=(hunter:Creature,prey:Creature)=>towns.some(t=>t.abandoned===undefined&&(t.fence??0)>=1&&t.species===prey.species&&hunter.species!==t.species&&
+  const fencedIn=(hunter:Creature,prey:Creature)=>towns.some(t=>t.abandoned===undefined&&(t.fence??0)>=1&&kinship(t.species,prey.species)&&!kinship(t.species,hunter.species)&&
     distance(prey,t)<FENCE_RADIUS&&distance(hunter,t)>=FENCE_RADIUS);
   /** 集落の近くの水辺（陸の上で、すぐ隣が水の場所）。 */
   function shoreNear(t:Settlement):Point|undefined{
@@ -929,7 +959,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       c.rethink-=dt;
       if(c.rethink<=0&&c.perch===undefined){
         const avoid=c.memory.avoid??[];
-        const reachable=(p:Point)=>avoid.every(a=>distance(a,p)>1.2);
+        // 行けない場所：最近つまずいた場所と、水や陸で隔てられた別の場所（分かれた池の藻など）。
+        const region=regionOf(grid(g),c);
+        const reachable=(p:Point)=>avoid.every(a=>distance(a,p)>1.2)&&(region===0||regionOf(grid(g),p)===region);
         let plant:Food|undefined;
         let bestMeal=Infinity;
         const foodCost=(f:Food)=>distance(c,f)/habitatEfficiency(g,Boolean(f.water));
@@ -944,7 +976,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             (g.fins||!f.water)&&foodCost(f)<bestMeal+2):undefined;
         const meal=familiarFood??plant;
         const pond=nearest(c,shore.filter(reachable));
-        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<13&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!fencedIn(c,p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
+        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<(armed(c)?22:13)&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!fencedIn(c,p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         // 同じ種族の巣が近くにあれば、そこで眠る。
         const occupied=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&distance(n,c)<14&&reachable(n)));
@@ -1024,7 +1056,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const clutch=adult&&g.diet!=='plant'&&c.hunger>.35?nearest(c,state.eggs!.filter(e=>e.species!==c.species&&distance(c,e)<10&&
           !state.creatures.some(p=>p.species===e.species&&isAdult(p)&&distance(p,e)<2))):undefined;
         if(clutch)options.push({action:'hunt',score:c.hunger*1.3-distance(c,clutch)*.03,target:clutch});
-        if(prey&&g.diet!=='plant')options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
+        // 武器を持つ人間は、お腹がすくと積極的に狩りに出る（獲物は集落のたき火で焼いて食べる）。
+        if(prey&&g.diet!=='plant')options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23+(armed(c)&&homeTown(c)&&c.hunger>.3?.25:0)-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
         if(parent&&distance(c,parent)>2.2&&c.age<lifeOf(g)*MATURITY*.7)options.push({action:'follow',score:.55+(1-c.age/(lifeOf(g)*MATURITY))*.3-c.fatigue*.3,target:parent,peer:parent.id});
         // 道具を使う種族：巣を住居に建て替え、集落の周りに種をまく。
         // 住居と集落は火を使う初期人類から、種まき（農耕）は人類から（図鑑の型を持つ系統の場合）。
@@ -1042,7 +1075,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 集落の暮らし（段階9）：空腹なら蓄えを食べ、祭りに加わり、ほかの集落を訪ねる。
         const own=homeTown(c);
         // 柵の内側に取り残されたほかの種族の動物は、柵の外へ出ていく。
-        const trapped=!c.flying?towns.find(t=>t.abandoned===undefined&&(t.fence??0)>=1&&t.species!==c.species&&distance(c,t)<FENCE_RADIUS):undefined;
+        const trapped=!g.fins?towns.find(t=>t.abandoned===undefined&&(t.fence??0)>=1&&!kinship(t.species,c.species)&&distance(c,t)<FENCE_RADIUS):undefined;
         if(trapped){
           const a=Math.atan2(c.z-trapped.z,c.x-trapped.x), out={x:trapped.x+Math.cos(a)*(FENCE_RADIUS+1.5),z:trapped.z+Math.sin(a)*(FENCE_RADIUS+1.5)};
           if(passable(g,out.x,out.z))options.push({action:'walk',score:1.3,target:out});
@@ -1120,6 +1153,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 行動の継続ボーナス。目的地に着く前や欲求が満たされる前に別の行動へ乗り換え続ける迷いを防ぐ。
         const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5,relocate:.25,fish:.5,fence:.5,gather:.25,provision:.25,pantry:c.hunger};
         for(const o of options)if(o.action===c.action&&(need[o.action]??0)>.12)o.score+=.32;
+        // 柵で囲まれたほかの種族の集落の中は、目的地に選ばない（中に取り残されたときに外へ出る行き先は除く）。
+        if(!trapped)for(let i=options.length-1;i>0;i--)if(foreignFence(c,options[i].target.x,options[i].target.z))options.splice(i,1);
         // 水の中だけで暮らす生き物は、陸の目的地（陸の草・巣・陸の獲物など）を選ばない。
         if(waterOnly(g))for(let i=options.length-1;i>0;i--)if(!land.swimmable(options[i].target.x,options[i].target.z))options.splice(i,1);
         if(waterOnly(g)&&!land.swimmable(options[0].target.x,options[0].target.z))options[0].target={x:c.x,z:c.z};
@@ -1207,7 +1242,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 3秒近づけない（行き止まりで往復している場合を含む）なら、その目的地を届かない場所として覚え、
         // 近くの通れる場所へ回り道してから考え直す。
         const now=distance(c,aim);
-        if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt;
+        // まったく動けない（四方を仲間にふさがれている）ときは、早めに回り道へ切り替える。
+        if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt*(c.moving?1:3);
         if(c.stuck>3){
           if(c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='relocate'){
             c.memory.avoid=[...avoid(c),{x:c.target.x,z:c.target.z}].slice(-6);
@@ -1222,10 +1258,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }else{c.stuck=0;c.best=undefined;}
       // 飛んでいる個体は、着いた場所に降りられるときだけ着地する。降りられなければ近くの降りられる場所へ向かう。
       if(arrived&&c.flying&&!perched){
-        if(passable(g,c.x,c.z)&&state.creatures.every(p=>p===c||p.flying||p.perch!==undefined||Math.hypot(p.x-c.x,p.z-c.z)>(bodyRadius(g)+bodyRadius(p.genes))))c.flying=false;
+        // 柵で囲まれたほかの種族の集落の中には降りない。
+        if(passable(g,c.x,c.z)&&!foreignFence(c,c.x,c.z)&&state.creatures.every(p=>p===c||p.flying||p.perch!==undefined||Math.hypot(p.x-c.x,p.z-c.z)>(bodyRadius(g)+bodyRadius(p.genes))))c.flying=false;
         else{
           arrived=false;
-          for(let i=0;i<16;i++){const a=rng()*Math.PI*2, r=.6+rng()*2.5, x=c.x+Math.cos(a)*r, z=c.z+Math.sin(a)*r;if(passable(g,x,z)){c.target={x,z};break;}}
+          for(let i=0;i<16;i++){const a=rng()*Math.PI*2, r=.6+rng()*(i<8?2.5:FENCE_RADIUS*2), x=c.x+Math.cos(a)*r, z=c.z+Math.sin(a)*r;if(passable(g,x,z)&&!foreignFence(c,x,z)){c.target={x,z};break;}}
         }
       }
       if(arrived)c.path=undefined;
@@ -1286,7 +1323,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }else c.rethink=0;
       }else if(c.action==='eat'){
         // 手の届く範囲（1.4m）でいちばん実りの多い植物を食べる（食べ尽くされた株の前で待ち続けないように）。
-        const f=state.food.filter(p=>p.amount>.02&&(g.fins||!p.water)&&distance(c,p)<1.4).reduce<Food|undefined>((m,p)=>!m||p.amount>m.amount?p:m,undefined);
+        const f=state.food.filter(p=>p.amount>.02&&(g.fins||!p.water)&&distance(c,p)<Math.max(1.4,bodyRadius(g)+1)).reduce<Food|undefined>((m,p)=>!m||p.amount>m.amount?p:m,undefined);
         if(f){
           // 腕のある2本脚の個体は、食べ物を集めるのが速い。
           const bite=Math.min(f.amount,dt*.25*appetite*(g.arms?1.4:1)*(usesTools(c)?1.3:1)*(f.water?habitatEfficiency(g,true):1));f.amount-=bite;c.hunger=limit(c.hunger-bite/appetite);

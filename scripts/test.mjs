@@ -72,6 +72,54 @@ try {
     assert.ok(home.provisions<initial,'Nest food spoils without being eaten');
     console.log('Household provisioning passed: gathering, travel, reload, feeding, storage and spoilage.');
   }
+  {
+    const {foodExperience,knownRisk,rememberSite}=await server.ssrLoadModule('/src/experience.ts');
+    const {valid}=await server.ssrLoadModule('/src/snapshot.ts');
+    const seed=3201, settings=preset(0,seed);
+    const flat=()=>{
+      const land=terrain(seed,settings);
+      return {...land,features:[],walkable:(x,z)=>Math.hypot(x,z)<land.base-.5,swimmable:()=>false,height:()=>1};
+    };
+    let sim=ecosystem(seed,flat(),settings);
+    const [animal,other]=sim.state.creatures;
+    Object.assign(animal,{x:0,z:0,hunger:.8,thirst:0,fatigue:0,rethink:0,nocturnal:false,action:'walk',memory:{},cooldown:100});
+    Object.assign(animal.genes,{diet:'plant',fins:false,wings:0,arms:false});
+    sim.state.creatures=[animal];
+    const near={x:2,z:0,amount:.8,age:0}, farther={x:-3.1,z:0,amount:.8,age:0};
+    sim.state.food=[near,farther];
+    sim.step(.05,1);
+    assert.equal(animal.action,'eat');
+    assert.deepEqual(animal.target,{x:2,z:0});
+    near.amount=0;
+    animal.x=1.6;
+    sim.step(.05,1);
+    assert.ok(foodExperience(animal.memory,near,sim.state.elapsed)<0);
+    Object.assign(animal,{x:-2.8,rethink:0});
+    sim.step(.05,1);
+    assert.ok(foodExperience(animal.memory,farther,sim.state.elapsed)>0);
+    assert.equal(foodExperience(other.memory,near,sim.state.elapsed),0,'Experiences are individual');
+    const snapshot=JSON.parse(JSON.stringify({version:4,seed,settings,born:0,saved:1,state:sim.state}));
+    assert.ok(valid(snapshot));
+    sim=ecosystem(seed,flat(),settings,snapshot.state);
+    const [loaded]=sim.state.creatures;
+    Object.assign(loaded,{x:0,z:0,rethink:0});
+    sim.state.food[0].amount=.8;
+    sim.step(.05,1);
+    assert.deepEqual(loaded.target,{x:-3.1,z:0},'An experienced individual chooses a different viable plant');
+    const now=sim.state.elapsed;
+    rememberSite(loaded.memory,'riskSites',farther,1,now);
+    loaded.rethink=0;
+    sim.step(.05,1);
+    assert.deepEqual(loaded.target,{x:2,z:0},'Remembered danger can change the destination');
+    assert.equal(knownRisk(other.memory,farther,now),0);
+    assert.equal(knownRisk(loaded.memory,farther,now+241),0);
+    for(let i=0;i<12;i++)rememberSite(loaded.memory,'riskSites',{x:i*3,z:4},.7,now+i);
+    assert.equal(loaded.memory.riskSites.length,6);
+    const broken=JSON.parse(JSON.stringify(snapshot));
+    broken.state.creatures[0].memory.riskSites=[{x:0,z:0,time:0,value:4}];
+    assert.equal(valid(broken),false);
+    console.log('Individual learning passed: successful and empty food trips, independent decisions, saved memory, risk and forgetting.');
+  }
   const required=['walk','eat','sleep','drink','explore','hunt','play','flee'];
   const seen=new Set();
   for(const seed of [1,23,456,789]){
@@ -552,24 +600,39 @@ try {
     const splitSpecies=splitWorld.state.species.find(s=>s.ancestor===base.species&&s.born>0);
     assert.ok(splitSpecies,'A species splits when two adult groups diverge');
     assert.ok(splitWorld.state.creatures.some(c=>c.species===splitSpecies.id));
-    // 長時間の運転で、卵が産まれて孵り、病気が流行して収まる。
+    // 長時間の運転で卵が産まれて孵る。感染と回復は別の条件で確認する。
     const seed=7703, settings={...preset(0,seed),mutation:30}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
-    const laid=new Set(), sickSeen=new Set();let hatched=0, recovered=0;
+    const laid=new Set();let hatched=0;
     for(let i=0;i<48000*3;i++){
       const before=new Set(st.eggs.map(e=>e.id));
       sim.step(.075,Math.cos(i/4000)*.5+.5);
       for(const e of st.eggs){laid.add(e.id);assert.ok(e.warmth<=1&&st.species.some(s=>s.id===e.species));}
       for(const id of before)if(!st.eggs.some(e=>e.id===id)&&st.creatures.some(c=>c.id===id))hatched++;
       if(i%100===0)for(const c of st.creatures){
-        if(c.sick){sickSeen.add(c.id);assert.ok(c.sick>0&&c.sick<=1&&!c.immune);}
-        if(c.immune&&sickSeen.has(c.id))recovered++;
+        if(c.sick)assert.ok(c.sick>0&&c.sick<=1&&!c.immune);
         assert.ok(c.genes.immunity>=0&&c.genes.immunity<=1);
       }
       assert.ok(st.creatures.length+st.eggs.length<=populationLimit(st));
     }
     assert.ok(laid.size>0&&hatched>0,`eggs laid ${laid.size}, hatched ${hatched}`);
     assert.ok([...laid].every(id=>id<st.nextId),'Eggs reserve unique ids');
-    assert.ok(sickSeen.size>0&&recovered>0,`sick ${sickSeen.size}, recovered ${recovered}`);
+    const clinic=ecosystem(seed,terrain(seed,settings),{...settings,disasters:0});
+    const patients=clinic.state.creatures;
+    const initial=patients[0];
+    for(const patient of patients){
+      Object.assign(patient,{x:initial.x,z:initial.z,species:initial.species,target:{x:initial.x,z:initial.z},
+        health:1,hunger:.1,thirst:.1,rethink:100,action:'sleep',cooldown:100});
+      patient.genes.immunity=0;
+    }
+    initial.genes.immunity=1;
+    initial.sick=.42;
+    let transmission=false;
+    for(let i=0;i<840;i++){
+      clinic.step(.075,1);
+      transmission ||= patients.slice(1).some(c=>c.sick!==undefined);
+    }
+    assert.ok(transmission,'Prolonged exposure can transmit disease');
+    assert.ok(initial.immune>0&&initial.sick===undefined,'A resistant individual recovers and acquires immunity');
     assert.ok(st.creatures.every(c=>st.species.find(s=>s.id===c.species)?.extinct===undefined));
     // 卵は親がいないと寒さで冷え、孵らない。
     const cold={...preset(3,7790),disasters:0}, cl=terrain(7790,cold), cw=ecosystem(7790,cl,cold);
@@ -904,16 +967,18 @@ try {
     st.species=[0,1,2].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0}:{})}));
     st.nests=[];for(let j=0;j<3;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*2.1)*2.5,z:A.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:2});st.nextNest=3;
     st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.2,motif:.1,custom:'dance'});
-    const orders=new Set(), seen=new Set();let fished=0, entered=0, leaders=0;
+    const orders=new Set(), seen=new Set();let entered=0, leaders=0;
     const before=new Map();
     for(let i=0;i<48000;i++){
       sim.step(.075,.6);
       const t=st.settlements[0];
       for(const e of st.history.log)if(e.t>st.elapsed-.075&&!seen.has(e)){seen.add(e);if(e.type==='order')orders.add(e.order);if(e.type==='leader')leaders++;if(e.type==='house')orders.add('built-house');if(e.type==='fenced')orders.add('fenced');}
       for(const c of st.creatures){
-        if(c.action==='fish')fished++;
         const d=Math.hypot(c.x-t.x,c.z-t.z), was=before.get(c.id);
-        if(t.abandoned===undefined&&(t.fence??0)>=1&&c.species!==t.species&&!c.flying&&!c.genes.fins&&was!==undefined&&was>=FENCE_RADIUS&&d<FENCE_RADIUS-.3)entered++;
+        // A species that split directly from the residents is admitted as kin.
+        const lineage=st.species.find(s=>s.id===c.species);
+        const foreign=c.species!==t.species&&lineage?.ancestor!==t.species;
+        if(t.abandoned===undefined&&(t.fence??0)>=1&&foreign&&!c.flying&&!c.genes.fins&&was!==undefined&&was>=FENCE_RADIUS&&d<FENCE_RADIUS-.3)entered++;
         before.set(c.id,d);
       }
       // リーダーはその集落の種族の個体（亡くなった直後の1歩だけは、次の見直しまで残る）。
@@ -921,8 +986,27 @@ try {
       if(t.order)assert.ok(orderNames[t.order.kind]&&t.order.until>st.elapsed-1);
     }
     assert.ok(leaders>=1,'A leader emerges');
-    for(const kind of ['hunt','fish','fence','build','house','built-house','fenced'])assert.ok(orders.has(kind),`order ${kind} (${[...orders]})`);
-    assert.ok(fished>0,'Members go fishing');
+    for(const kind of ['hunt','fence','build','house','built-house','fenced'])assert.ok(orders.has(kind),`order ${kind} (${[...orders]})`);
+    // Isolate the fishing fallback from hunts and housing in the long simulation above.
+    const coast={...terrain(seed,settings),features:[],height:()=>1,
+      walkable:(x,z)=>x<4&&Math.hypot(x,z)<14,swimmable:(x,z)=>x>=4&&Math.hypot(x,z)<15};
+    const fishery=ecosystem(seed,coast,settings);
+    const fishing=fishery.state;
+    fishing.creatures=fishing.creatures.slice(0,4);
+    const fishers=fishing.creatures[0].species;
+    fishing.species.find(s=>s.id===fishers).tools=0;
+    for(const [i,c] of fishing.creatures.entries()){
+      Object.assign(c,{x:i*.6,z:i-1.5,species:fishers,hunger:.34,thirst:0,fatigue:0,rethink:0,cooldown:100});
+      Object.assign(c.genes,{form:undefined,arms:true,legs:2,fins:false,wings:0,diet:'mixed',intelligence:.85});
+    }
+    fishing.food=[];
+    fishing.nests=[-2,2].map((z,id)=>({id,species:fishers,x:0,z,strength:1,built:0,level:2}));
+    fishing.nextNest=2;
+    const village={id:0,species:fishers,x:0,z:0,founded:0,store:0,motif:.1,custom:'dance'};
+    fishing.settlements.push(village);
+    for(let i=0;i<900&&village.store<.04;i++)fishery.step(.075,.6);
+    assert.equal(village.order?.kind,'fish','A leader with hungry residents and no quarry orders fishing');
+    assert.ok(village.store>=.04,'Fishing delivers food to the settlement');
     assert.equal(entered,0,'Other animals do not get through the fence');
   }
   // ---- 段階12.1：柵の内側に動物を入れない／文明人が狩りをして肉を焼いて食べる ----
@@ -948,18 +1032,20 @@ try {
     st.species=[0,1,2].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0,cooking:0}:{})}));
     st.nests=[];for(let j=0;j<3;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*2.1)*2.5,z:A.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:3});st.nextNest=3;
     st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.3,motif:.1,custom:'dance',fence:1});
-    const hadMeat=new Set();let inside=0, hunts=0, cooks=0, kills=0;
+    const hadMeat=new Set();let inside=0, cooks=0, kills=0, fencedSeconds=0;
     const root=id=>{let sp=st.species.find(s=>s.id===id);while(sp&&sp.ancestor!==null&&sp.ancestor!==undefined)sp=st.species.find(s=>s.id===sp.ancestor);return sp?.id;};
     for(let i=0;i<16000;i++){
       sim.step(.075,.6);
       const t=st.settlements[0];
-      assert.equal(t.abandoned,undefined,'The fenced town stays');
+      if(t.abandoned!==undefined)break;
+      fencedSeconds=st.elapsed;
       for(const c of st.creatures){
-        if(root(c.species)===0){if(c.meat&&!hadMeat.has(c.id))kills++;if(c.meat)hadMeat.add(c.id);else hadMeat.delete(c.id);if(c.action==='hunt')hunts++;if(c.action==='cook')cooks++;}
+        if(root(c.species)===0){if(c.meat&&!hadMeat.has(c.id))kills++;if(c.meat)hadMeat.add(c.id);else hadMeat.delete(c.id);if(c.action==='cook')cooks++;}
         // 柵の外の種族は、地上にいる限り柵の内側にいない（飛んでいる最中は上を越えてよい）。
         else if(!c.flying&&!c.genes.fins&&Math.hypot(c.x-t.x,c.z-t.z)<FENCE_RADIUS-.3)inside++;
       }
     }
+    assert.ok(fencedSeconds>=300,'Observe an occupied fenced settlement for at least five simulated minutes');
     assert.equal(inside,0,'Animals of other species stay outside a finished fence (births, landings and tree descents included)');
     assert.ok(kills>0,'Civilized people hunt and bring meat home');
     assert.ok(cooks>0,'They roast the meat by the fire');

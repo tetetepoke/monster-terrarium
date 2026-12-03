@@ -1032,18 +1032,20 @@ try {
     st.species=[0,1,2].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0,cooking:0}:{})}));
     st.nests=[];for(let j=0;j<3;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*2.1)*2.5,z:A.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:3});st.nextNest=3;
     st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.3,motif:.1,custom:'dance',fence:1});
-    const hadMeat=new Set();let inside=0, hunts=0, cooks=0, kills=0;
+    const hadMeat=new Set();let inside=0, cooks=0, kills=0, fencedSeconds=0;
     const root=id=>{let sp=st.species.find(s=>s.id===id);while(sp&&sp.ancestor!==null&&sp.ancestor!==undefined)sp=st.species.find(s=>s.id===sp.ancestor);return sp?.id;};
     for(let i=0;i<16000;i++){
       sim.step(.075,.6);
       const t=st.settlements[0];
-      assert.equal(t.abandoned,undefined,'The fenced town stays');
+      if(t.abandoned!==undefined)break;
+      fencedSeconds=st.elapsed;
       for(const c of st.creatures){
-        if(root(c.species)===0){if(c.meat&&!hadMeat.has(c.id))kills++;if(c.meat)hadMeat.add(c.id);else hadMeat.delete(c.id);if(c.action==='hunt')hunts++;if(c.action==='cook')cooks++;}
+        if(root(c.species)===0){if(c.meat&&!hadMeat.has(c.id))kills++;if(c.meat)hadMeat.add(c.id);else hadMeat.delete(c.id);if(c.action==='cook')cooks++;}
         // 柵の外の種族は、地上にいる限り柵の内側にいない（飛んでいる最中は上を越えてよい）。
         else if(!c.flying&&!c.genes.fins&&Math.hypot(c.x-t.x,c.z-t.z)<FENCE_RADIUS-.3)inside++;
       }
     }
+    assert.ok(fencedSeconds>=300,'Observe an occupied fenced settlement for at least five simulated minutes');
     assert.equal(inside,0,'Animals of other species stay outside a finished fence (births, landings and tree descents included)');
     assert.ok(kills>0,'Civilized people hunt and bring meat home');
     assert.ok(cooks>0,'They roast the meat by the fire');

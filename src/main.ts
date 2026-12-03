@@ -6,6 +6,7 @@ import { describe, formOf, personName } from './species';
 import { archetype, stageNames } from './bestiary';
 import { speciesGuide } from './species-guide';
 import { inspector } from './inspector';
+import { describeEvent } from './chronicle';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { customNames, ecosystem, orderNames } from './ecosystem';
 import { makeScene } from './scene';
@@ -19,6 +20,24 @@ const form=setup.querySelector('form')!;
 const create=form.querySelector('button')!;
 const meteorButton=get<HTMLButtonElement>('meteor-button'), gameOver=get('game-over');
 const guideButton=get<HTMLButtonElement>('guide-button');
+// 世界の歴史（PROJECT LIVING WORLD Phase 9）：年表と、前回の観察からの出来事。
+const historyButton=get<HTMLButtonElement>('history-button'), historyDialog=get<HTMLDialogElement>('history');
+let recentFrom:number|undefined;
+function openHistory(){
+  if(!snapshot)return;
+  const st=sim?.state??snapshot.state, seed=snapshot.seed;
+  const speciesName=(id?:number)=>st.species.find(s=>s.id===id)?.name??st.speciesArchive?.find(s=>s.id===id)?.name??'ある種族';
+  const town=(id?:number)=>{const t=st.settlements?.find(x=>x.id===id);if(!t)return 'ある集落';const n=(st.settlements??[]).filter(x=>x.species===t.species&&x.id<=t.id).length;return `${speciesName(t.species)}の第${n}集落`;};
+  const when=(t:number)=>{const m=Math.floor(t/60);return m<60?`${m}分`:`${Math.floor(m/60)}時間${m%60}分`;};
+  const line=(e:{t:number})=>{const text=describeEvent(e as never,{species:speciesName,town});return text?`<li><time>${when(e.t)}</time>${text}</li>`:'';};
+  const all=(st.chronicle??[]).slice().reverse();
+  get('history-list').innerHTML=all.map(line).join('')||'<li>まだ大きな出来事はありません。</li>';
+  const recent=recentFrom===undefined?[]:all.filter(e=>e.t>recentFrom!);
+  const box=get('history-recent');box.hidden=!recent.length;box.querySelector('ol')!.innerHTML=recent.map(line).join('');
+  void seed;
+  historyDialog.showModal();
+}
+historyButton.addEventListener('click',openHistory);
 const openGuide=speciesGuide(get<HTMLDialogElement>('species-guide'),guideButton);
 let ending=false;
 guideButton.addEventListener('click',()=>{if(snapshot&&!ending)openGuide(snapshot.state,snapshot.settings);});
@@ -33,6 +52,7 @@ function startCatchUp(gapMs:number){
   if(!plan.steps||!sim||!snapshot)return;
   const {births,deaths}=snapshot.state.history;
   catching={left:plan.steps,total:plan.steps,seconds:plan.seconds,births,deaths};
+  recentFrom=snapshot.state.elapsed;
 }
 let heard:{generation:number;births:number;empty:boolean;species:Set<number>}|undefined, quietUntil=0, lastCivic=-1;
 /** 生態系の出来事のうち、観察者に伝える価値があるものだけを穏やかに通知する。 */
@@ -203,7 +223,7 @@ async function start(){
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     startCatchUp(Date.now()-snapshot.saved);
-    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;homeView.hidden=false;
+    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;
     showGestures();
     updateTime(Date.now());void keepAwake();
   }
@@ -244,7 +264,7 @@ async function start(){
   async function finishWorld(active:Snapshot){
     try{await retire(active);}catch{
       ending=false;
-      clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;
+      clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;
       scene.clearMeteor();
       notice('世界を退避保存できませんでした。再読み込みしてからお試しください。');
       return;
@@ -257,7 +277,7 @@ async function start(){
     if(!snapshot||ending||catching)return;
     if(!window.confirm('隕石を落として、この世界を終わらせますか？\n最後の状態を退避保存したあと、新しい世界の初期設定に戻ります。'))return;
     ending=true;endingElapsed=0;
-    meteorButton.hidden=true;guideButton.hidden=true;clock.hidden=true;census.hidden=true;event.textContent='';
+    meteorButton.hidden=true;guideButton.hidden=true;historyButton.hidden=true;clock.hidden=true;census.hidden=true;event.textContent='';
     scene.startMeteor();
   });
   function frame(now:number){
@@ -284,7 +304,9 @@ async function start(){
       if(catching.left<=0){
         const {history}=snapshot.state, born=history.births-catching.births, ended=history.deaths-catching.deaths;
         status.textContent='';
-        notice(born||ended?`留守のあいだ（${duration(catching.seconds)}）に ${born}体が生まれ、${ended}体が生涯を終えました`:`留守のあいだの${duration(catching.seconds)}が過ぎました`);
+        // 前回の観察からの出来事は、歴史の画面の上にまとめる。
+        const more=(snapshot.state.chronicle??[]).some(e=>e.t>(recentFrom??Infinity))?'（出来事は「歴史」で）':'';
+        notice((born||ended?`留守のあいだ（${duration(catching.seconds)}）に ${born}体が生まれ、${ended}体が生涯を終えました`:`留守のあいだの${duration(catching.seconds)}が過ぎました`)+more);
         quietUntil=Date.now()+8000;catching=undefined;accumulator=0;void persist();
       }
       scene.draw(now,daylight);

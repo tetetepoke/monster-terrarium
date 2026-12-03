@@ -64,7 +64,9 @@ export function makeScene(host:HTMLElement) {
   let soils:T.InstancedMesh|undefined, ridges:T.InstancedMesh|undefined, crops:T.InstancedMesh|undefined, veggies:T.InstancedMesh|undefined,
     stoneBase:T.InstancedMesh|undefined, castleWalls:T.InstancedMesh|undefined, castleRoofs:T.InstancedMesh|undefined;
   // 道と整地した家の土台、集落の資材置き場（丸太・石・藁束）。
-  let fishMesh:T.InstancedMesh|undefined;
+  let fishMesh:T.InstancedMesh|undefined, lastTraceDraw=-1;
+  // 獣道（踏み固められた土）と、分解されていく亡きがら（Phase 6・7）。
+  let trails:T.InstancedMesh|undefined, remains:T.InstancedMesh|undefined;
   let roads:T.InstancedMesh|undefined, pads:T.InstancedMesh|undefined, logs:T.InstancedMesh|undefined, rubble:T.InstancedMesh|undefined, sheaves:T.InstancedMesh|undefined;
   let poles:T.InstancedMesh|undefined, flags:T.InstancedMesh|undefined, stones:T.InstancedMesh|undefined;
   let mounds:T.InstancedMesh|undefined, holes:T.InstancedMesh|undefined, roasts:T.InstancedMesh|undefined, posts:T.InstancedMesh|undefined, rails:T.InstancedMesh|undefined;
@@ -140,7 +142,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=doors=fishMesh=roads=pads=logs=rubble=sheaves=soils=ridges=crops=veggies=stoneBase=castleWalls=castleRoofs=lodges=tents=thatch=pits=boxes=gables=stilts=bricks=tiles=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=posts=rails=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
+    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=doors=fishMesh=trails=remains=roads=pads=logs=rubble=sheaves=soils=ridges=crops=veggies=stoneBase=castleWalls=castleRoofs=lodges=tents=thatch=pits=boxes=gables=stilts=bricks=tiles=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=posts=rails=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   let treePine=(tint:number)=>tint<.53;
@@ -405,6 +407,10 @@ export function makeScene(host:HTMLElement) {
     const fishBody=new T.SphereGeometry(1,7,5);fishBody.scale(.35,.22,1);
     fishMesh=new T.InstancedMesh(fishBody,new T.MeshStandardMaterial({color:0xd8823a,roughness:.5}),8*4);
     fishMesh.count=0;fishMesh.frustumCulled=false;fishMesh.renderOrder=1;island.add(fishMesh);
+    trails=new T.InstancedMesh(new T.CircleGeometry(1,8),new T.MeshStandardMaterial({color:0x8a7656,roughness:1,transparent:true,opacity:.55,depthWrite:false}),1600);
+    trails.count=0;trails.frustumCulled=false;trails.renderOrder=1;island.add(trails);
+    remains=new T.InstancedMesh(new T.DodecahedronGeometry(1,0),new T.MeshStandardMaterial({color:0x7d6a5a,roughness:1,flatShading:true}),40);
+    remains.count=0;remains.frustumCulled=false;island.add(remains);
 
     fires=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,MAX_SETTLEMENTS);
     // 集落の文化（段階9）：飾りの色の旗、風習が「旗」なら旗を増やし、「石の輪」なら火を石で囲む。
@@ -711,6 +717,23 @@ export function makeScene(host:HTMLElement) {
       const rising=disaster?.kind==='flood'?Math.max(0,Math.min(1,(state!.elapsed-disaster.started)/60,(disaster.until-state!.elapsed)/60)):0;
       flood+=(rising-flood)*.05;
       if(lake)lake.position.y=flood*.5;
+      // 獣道と亡きがら：2秒ごとに描き直す（変化はゆっくり）。
+      if(trails&&remains&&state&&Math.floor(now/2000)!==lastTraceDraw){
+        lastTraceDraw=Math.floor(now/2000);
+        const tr=state.traces, m=new T.Object3D();let n=0;
+        if(tr)for(let i=0;i<tr.size&&n<1600;i++)for(let j=0;j<tr.size&&n<1600;j++){
+          const v=tr.trail[i*tr.size+j];if(v<.22)continue;
+          const x=-tr.half+(i+.5)*2, z=-tr.half+(j+.5)*2, y=land.height(x,z);if(y<-.1)continue;
+          m.position.set(x,y+.02,z);m.rotation.set(-Math.PI/2,0,i*.7+j);m.scale.setScalar(.7+Math.min(1,v)*.6);m.updateMatrix();trails.setMatrixAt(n++,m.matrix);
+        }
+        trails.count=n;trails.instanceMatrix.needsUpdate=true;
+        let k=0;
+        for(const c of state.carcasses??[]){
+          if(k>=40)break;
+          m.position.set(c.x,land.height(c.x,c.z)+.05,c.z);m.rotation.set(0,c.t,0);const sz=.12+Math.min(1,c.amount)*.3;m.scale.set(sz*1.4,sz*.45,sz);m.updateMatrix();remains.setMatrixAt(k++,m.matrix);
+        }
+        remains.count=k;remains.instanceMatrix.needsUpdate=true;
+      }
       if(fishMesh){
         const swim=new T.Object3D();let n=0;const time=now*.001;
         for(const f of state!.fish??[]){

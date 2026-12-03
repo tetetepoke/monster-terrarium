@@ -18,7 +18,7 @@ export function humanMotion(c:MotionState,child:boolean,leaving=false):HumanMoti
   if(c.action==='celebrate')return 'dance';
   if(c.action==='play')return c.moving?'run':'laugh';
   if(c.moving)return 'walk';
-  if(c.action==='eat'||c.action==='pantry'||c.action==='cook')return 'eat';
+  if(c.action==='eat'||c.action==='pantry'||c.action==='cook'||c.action==='scavenge')return 'eat';
   if(c.action==='build'||c.action==='fence'||c.action==='castle'||c.action==='collect')return 'chop';
   if(c.action==='gather'||c.action==='drink'||c.action==='dig'||c.action==='fish'||c.action==='farm')return 'work';
   if((c.stress??0)>.78&&child)return 'cry';

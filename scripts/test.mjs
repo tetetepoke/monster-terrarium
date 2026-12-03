@@ -1365,6 +1365,27 @@ try {
     const copy=JSON.parse(JSON.stringify(sim.state));assert.deepEqual(copy.lineage,L,'The record book survives saving');
   }
   console.log('Living World Phase 5 passed: lineage records, ancestors and descendants, bounded and saved.');
+  // ---- PROJECT LIVING WORLD Phase 6・7：土の栄養・亡きがら・獣道 ----
+  {
+    const {makeTraces,tread,weather,enrich,growthFactor,trailAt,soilAt,fitTraces}=await server.ssrLoadModule('/src/traces.ts');
+    const t=makeTraces(10), p={x:1,z:1};
+    for(let i=0;i<4000;i++)tread(t,p,1,.075);
+    assert.ok(trailAt(t,p)>.5,'Frequent footsteps wear a trail');
+    assert.ok(growthFactor(t,p)<growthFactor(t,{x:-5,z:-5}),'Plants grow less on a trampled trail');
+    const worn=trailAt(t,p);weather(t,1200);assert.ok(Math.abs(trailAt(t,p)-worn/2)<.02,'Unused trails fade by half in about twenty minutes');
+    enrich(t,{x:-5,z:-5},.8);assert.ok(growthFactor(t,{x:-5,z:-5})>1.2,'Rich soil helps plants grow');
+    const wider=fitTraces(t,14);assert.ok(Math.abs(soilAt(wider,{x:-5,z:-5})-soilAt(t,{x:-5,z:-5}))<1e-9,'Traces survive the island growing');
+    // シミュレーション：亡きがらは分解されて土を肥やし、よく通る場所に獣道ができる。
+    const seed=1406, settings=preset(6,seed), land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const body={x:st.creatures[0].x,z:st.creatures[0].z};
+    st.carcasses=[{...body,amount:.6,t:0,species:-1}];
+    const before=soilAt(st.traces,body);
+    for(let i=0;i<4000;i++)sim.step(.075,.6);
+    assert.ok(soilAt(st.traces,body)>before,'A decomposing body enriches the soil');
+    assert.ok(st.traces.trail.some(v=>v>.1),'Animals leave trails');
+    const copy=JSON.parse(JSON.stringify(st)), again=ecosystem(seed,land,settings,copy);assert.ok(again.state.traces.trail.some(v=>v>.1),'Trails are saved');
+  }
+  console.log('Living World Phase 6-7 passed: soil nutrients, decomposition, trails.');
   console.log('Stage 13 passed: fields are tilled, planted and harvested; samurai build a castle.');
   // ---- 段階13：近すぎる集落どうしは、境で争う ----
   {

@@ -437,7 +437,7 @@ function proceduralView(c:RenderCreature){
       const beat=Math.sin(t*(flat?28:14)+c.id);
       w.rotation.z=side*(flat?(-(1-fly)*.15+fly*beat*.6):(-(1-fly)*1.15+fly*beat*.75));
     });
-    lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'||c.action==='gather'||c.action==='pantry'))-lowered)*.08;
+    lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'||c.action==='gather'||c.action==='pantry'||c.action==='scavenge'))-lowered)*.08;
     P.head.rotation.x=(P.upright?P.upright*.85:0)+(fighting?.22+.18*Math.sin(t*12):0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id)
       +idleSniff*(.55+Math.sin(t*9)*.06)-idleYawn*.45+idleStretch*.15-alertness*.35;
     P.head.rotation.y=lead+idleLook;

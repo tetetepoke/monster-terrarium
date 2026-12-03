@@ -3,6 +3,8 @@ import { averageGenes, geneticDistance, inherit, mutationChance } from './geneti
 import { environment } from './environment';
 import { SPECIATION, formOf, speciesKey, speciesName, twoGroups, type Species } from './species';
 import { acceleration, angleDelta, nextSpeed, turnRate, turnToward } from './steering';
+import { chronicle } from './chronicle';
+import { enrich, fitTraces, growthFactor, makeTraces, tread, validTraces, weather as weatherTraces, type Carcass, type Traces } from './traces';
 import { addRecord, moment, prune, recordDeath, validLineage, type Lineage } from './lineage';
 import { avoids, bondWith, closest, fadeBonds, touchBond, validBonds, type Bond } from './bonds';
 import { notice, senseProfile, type SenseProfile, type SenseWorld } from './senses';
@@ -29,7 +31,7 @@ export type Genome = {
   /** 図鑑の型の番号（段階11、bestiary.ts）。古い個体は読み込み時に決まる。 */
   form?:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide'|'rally'|'herd'|'pen'|'farm'|'castle'|'collect'|'rest'|'guard'|'watch'|'patrol';
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide'|'rally'|'herd'|'pen'|'farm'|'castle'|'collect'|'rest'|'guard'|'watch'|'patrol'|'scavenge';
 type Memory = Experience & {food?:Point; danger?:Point; bed?:Point; avoid?:Point[];
   /** 水を飲んだ場所（Phase 3）。見えない水場でも、覚えていれば向かえる。 */
   water?:Point};
@@ -197,7 +199,11 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   /** 家系の記録（PROJECT LIVING WORLD Phase 5）：個体ID→親・誕生・死亡・人生の出来事。亡くなったあとも残る。 */
   lineage?:Lineage;
   /** お気に入り（Phase 9）：観察者が印をつけた個体のIDと、その呼び名。家系の記録は優先して残す。 */
-  favorites?:{id:number; name?:string}[] };
+  favorites?:{id:number; name?:string}[];
+  /** 土の栄養と獣道（Phase 6・7）と、分解されていく亡きがら。 */
+  traces?:Traces; carcasses?:Carcass[];
+  /** 世界の歴史（Phase 9）：重要な出来事の年表。 */
+  chronicle?:LifeEvent[] };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
@@ -319,6 +325,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   for(const c of state.creatures)c.genes.immunity??=.5;
   // 新しい記録（Phase 4・5）が壊れていても、保存データ全体は捨てず、その記録だけ作り直す。
   if(!validLineage(state.lineage))state.lineage={};
+  state.traces=validTraces(state.traces)?fitTraces(state.traces,land.half):makeTraces(land.half);
+  state.carcasses=(state.carcasses??[]).filter(k=>Number.isFinite(k.x)&&Number.isFinite(k.amount));
   for(const c of state.creatures)if(!validBonds(c.bonds))c.bonds=undefined;
   for(const e of state.eggs)e.genes.immunity??=.5;
   const towns=state.settlements;
@@ -398,6 +406,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 家系の記録（Phase 5）：死亡と、リーダーになった出来事を人生に残す。
     if(event.type==='death')recordDeath(state.lineage??={},event.id,event.t,event.cause??'age');
     if(event.type==='leader')moment(state.lineage??={},event.id,{t:event.t,kind:'leader'});
+    // 世界の歴史（Phase 9）：重要な出来事は年表に残す。
+    chronicle(state,event);
     if(state.history.log.length>LOG_LIMIT)state.history.log.splice(0,state.history.log.length-LOG_LIMIT);
   }
   const avoid=(c:Creature)=>c.memory.avoid??[];
@@ -830,7 +840,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const f of state.food){
       // 年齢のない植物（初期の植物や旧セーブ）は、位置から決まる年齢で始め、いっせいに枯れないようにする。
       f.age=(f.age??spread({x:f.z,z:f.x})*PLANT_LIFE)+dt;
-      f.amount=limit(f.amount+dt*(foodRegrowth(f,growth)-(drought?.002:0)));
+      // 土の栄養が多いほどよく育ち、獣道では育ちにくい（Phase 6・7）。育つ分だけ土の栄養を使う。
+      const fertile=f.water?1:growthFactor(state.traces,f), grown=dt*foodRegrowth(f,growth)*fertile;
+      f.amount=limit(f.amount+grown-dt*(drought?.002:0));
+      if(!f.water&&grown>0&&state.traces)enrich(state.traces,f,-grown*.02);
       // 根が残るため、食べ尽くされても育つ季節なら回復する。育たない季節は枯れたとみなさない。
       f.bare=f.amount<.05&&growth>.35?(f.bare??0)+dt:0;
       // 実った植物は近くに種を落とす。混み合うほど芽生えにくい。
@@ -875,6 +888,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     Object.assign(land,terrain(seed,settings,state.frontier,state.landMarks));guardLand();
     nature.resync();survey();
     plantCap=Math.min(roomy(),Math.round(grassland*settings.food/100*1.4)+10)+Math.min(Math.max(0,MAX_PLANTS-roomy()),newGround());
+    state.traces=fitTraces(state.traces,land.half);
     // 新しい土地には草花の種が届き、苗木も少し根づく。
     const ring=(r0:number,r1:number):Point=>{const a=rng()*Math.PI*2, r=Math.sqrt(r0*r0+rng()*(r1*r1-r0*r0));return {x:Math.cos(a)*r,z:Math.sin(a)*r};};
     for(let i=0;i<40&&state.food.length<plantCap;i++){
@@ -1213,6 +1227,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const c of state.creatures)counts.set(c.species,(counts.get(c.species)??0)+1);
     plants(dt,env.growth,env.temperature,env.rain);
     nature.tick(dt,env);
+    // 痕跡と分解（Phase 6・7）：獣道は通らなければ戻り、亡きがらは少しずつ分解されて土の栄養になる。
+    if(state.traces){
+      if(Math.floor(state.elapsed)!==Math.floor(state.elapsed-dt))weatherTraces(state.traces,1);
+      for(const k of state.carcasses??[]){const rot=Math.min(k.amount,dt*.003);k.amount-=rot;enrich(state.traces,k,rot*2.2);}
+      if(state.carcasses?.some(k=>k.amount<=.01))state.carcasses=state.carcasses.filter(k=>k.amount>.01);
+    }
     // 木の実：育ちきった広葉樹に、草木の育つ季節ほど早く実る（1つ約8分）。
     for(const t of state.trees??[])if(t.dead===undefined&&t.growth>.8&&fruitTree(t,settings.biome)&&(t.fruit??0)<MAX_FRUIT)
       t.fruit=Math.min(MAX_FRUIT,(t.fruit??0)+dt/480*Math.max(.15,env.growth));
@@ -1452,6 +1472,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           !state.creatures.some(p=>p.species===e.species&&isAdult(p)&&distance(p,e)<2))):undefined;
         if(clutch&&!human)options.push({action:'hunt',score:c.hunger*1.3-distance(c,clutch)*.03,target:clutch});
         // 武器を持つ人間は、お腹がすくと積極的に狩りに出る（獲物は集落のたき火で焼いて食べる）。
+        // 死肉を食べる（Phase 6）：肉食・雑食の生き物は、気づいた亡きがらを食べる。
+        if(g.diet!=='plant'&&adult&&!waterOnly(g)){
+          const meat=nearest(c,(state.carcasses??[]).filter(k=>k.species!==c.species&&k.amount>.05&&(distance(c,k)<senses.sight*light*.9||distance(c,k)<senses.smell*(1+env.wind))&&reachable(k)));
+          if(meat)options.push({action:'scavenge',score:c.hunger*1.25-distance(c,meat)*.03,target:meat});
+        }
         if(prey&&!human&&g.diet!=='plant'&&(c.huntRest??0)<=state.elapsed)options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23+(armed(c)&&homeTown(c)&&c.hunger>.3?.25:0)-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
         if(parent&&distance(c,parent)>2.2&&c.age<lifeOf(g)*MATURITY*.7)options.push({action:'follow',score:.55+(1-c.age/(lifeOf(g)*MATURITY))*.3-c.fatigue*.3,target:parent,peer:parent.id});
         // 道具を使う種族：巣を住居に建て替え、集落の周りに種をまく。
@@ -1790,7 +1815,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
         // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
         const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
-        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='farm'||c.action==='castle'||c.action==='collect'||c.action==='rest'||c.action==='watch'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
+        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='farm'||c.action==='castle'||c.action==='collect'||c.action==='rest'||c.action==='watch'||c.action==='scavenge'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
         if(blocked&&!waypoint&&gap<reach+settle)arrived=true;
         else{
           // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
@@ -1840,6 +1865,14 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }else{c.stuck=0;c.best=undefined;}
       // 止まった（着いた・ふさがれた）ときは、急には止まらず減速する（次に動き出すときはゆっくり加速する）。
       if(!c.moving)c.velocity=Math.max(0,wasSpeed-acceleration(bodyRadius(g),false).down*dt);
+      // 足跡（Phase 7）：歩いた場所は踏み固められ、よく通る場所が獣道になる。
+      else if(!c.flying&&state.traces&&!inWater(c))tread(state.traces,c,bodySize(g),dt);
+      // 糞（Phase 6）：草や実を食べた生き物は、ときどき休む場所に糞を落とす。土が肥え、運ばれた種が芽を出すことがある。
+      if(!c.moving&&g.diet!=='meat'&&!c.flying&&state.traces&&c.memory.food&&rng()<dt/240){
+        enrich(state.traces,c,.06);
+        if(rng()<.35&&state.food.filter(f=>!f.water).length<plantCap-2&&land.walkable(c.x,c.z)&&state.food.every(f=>Math.hypot(f.x-c.x,f.z-c.z)>.9))
+          state.food.push({x:c.x,z:c.z,amount:.08,age:0,bare:0});
+      }
       // 飛んでいる個体は、着いた場所に降りられるときだけ着地する。降りられなければ近くの降りられる場所へ向かう。
       if(arrived&&c.flying&&!perched){
         // 柵で囲まれたほかの種族の集落の中には降りない。
@@ -2037,6 +2070,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             record({t:state.elapsed,type:'house',id:hut.id,generation:c.generation,species:c.species,other:own.id});
           }
         }
+      }else if(c.action==='scavenge'){
+        const meat=(state.carcasses??[]).find(k=>distance(k,c)<1.6&&k.amount>.02);
+        if(meat){const bite=Math.min(meat.amount,dt*.12);meat.amount-=bite;c.hunger=limit(c.hunger-bite*1.6);if(c.hunger<.15)c.rethink=0;}
+        else c.rethink=0;
       }else if(c.action==='rest'){
         // 何もしない時間：少しずつ疲れがとれ、気持ちが落ち着く。日なたは寒さを、木陰は暑さをやわらげる。
         c.fatigue=limit(c.fatigue-dt*.012);c.stress=limit(c.stress-dt*.04);
@@ -2226,6 +2263,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     }
     const deceased=state.creatures.filter(c=>c.health<=0);
     const dead=deceased.length;
+    // 亡きがら（Phase 6）：その場に残り、分解されて土に還る。食べられた場合は小さく残る。
+    for(const c of deceased){
+      const eaten=state.history.log.some(e=>e.type==='death'&&e.id===c.id&&e.cause==='predation');
+      if(!waterOnly(c.genes)&&land.height(c.x,c.z)>-.1)(state.carcasses??=[]).push({x:c.x,z:c.z,amount:bodySize(c.genes)*(eaten?.2:.6),t:state.elapsed,species:c.species});
+    }
+    if((state.carcasses?.length??0)>40)state.carcasses=state.carcasses!.slice(-40);
     if(dead)for(const c of state.creatures){
       if(c.health<=0||(archetype(c.genes.form)?.primate??0)<3||c.action==='hunt')continue;
       if(deceased.some(p=>distance(c,p)<7&&(c.parents.includes(p.id)||p.parents.includes(c.id)||

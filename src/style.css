@@ -122,3 +122,10 @@ html,body{overscroll-behavior:none;-webkit-user-select:none;user-select:none;-we
 .ins-body h4{margin:12px 0 6px;font-size:12px;color:#c9d8b2}
 .ins-note{font-size:12px;color:#b9c9a6}
 .ins-follow{margin-top:12px}
+
+/* 世界の歴史（Phase 9） */
+#history-button{position:absolute;right:calc(env(safe-area-inset-right) + 130px);bottom:calc(env(safe-area-inset-bottom) + 27px);width:auto;margin:0;padding:8px 12px;border:1px solid #c9dc9860;border-radius:20px;background:#1f2420ba;color:#eff3d7;font-size:12px;font-weight:500}
+#history{width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);padding:16px;border:1px solid #becdb955;border-radius:18px;background:#172820;color:#eff3e1;overflow:auto}
+#history::backdrop{background:#07120db3}
+#history h4{margin:12px 0 6px;font-size:12px;color:#c9d8b2}
+#history-recent{background:#20352a;border-radius:10px;padding:2px 10px 8px}

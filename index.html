@@ -43,6 +43,12 @@
     <nav class="ins-tabs" aria-label="観察の項目"></nav>
     <div class="ins-body"></div>
   </dialog>
+  <button id="history-button" type="button" hidden>歴史</button>
+  <dialog id="history" aria-labelledby="history-heading">
+    <div class="ins-header"><h2 id="history-heading">この世界の歴史</h2><form method="dialog"><button type="submit">閉じる</button></form></div>
+    <section id="history-recent" hidden><h4>前回の観察からの出来事</h4><ol class="ins-life"></ol></section>
+    <h4>年表</h4><ol id="history-list" class="ins-life"></ol>
+  </dialog>
   <button id="meteor-button" type="button" hidden>隕石</button>
   <section id="game-over" role="status" aria-live="assertive" hidden><strong>ゲームオーバー</strong><span>この世界は終わりました</span></section>
   <small id="build-version" aria-label="アプリのバージョン">__TERRARIUM_BUILD_VERSION__</small>

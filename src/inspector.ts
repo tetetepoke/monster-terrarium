@@ -13,7 +13,7 @@ const actionNames: { [k: string]: string } = {
   court: '求愛', follow: '親についていく', build: '家を建てる', sow: '種まき', climb: '木登り', visit: '訪問', celebrate: '祭り', dig: '穴掘り',
   cook: '料理', relocate: '巣の引っ越し', contest: '争い', fish: '釣り', fence: '柵作り', gather: '食べ物集め', provision: '食べ物運び',
   pantry: '蓄えを食べる', hide: '隠れる', rally: '狩りの集合', herd: '家畜の世話', pen: '囲いの中', farm: '畑仕事', castle: '城作り',
-  collect: '資材集め', rest: '休む', guard: '子を守る', watch: '見張る', patrol: '見回り',
+  collect: '資材集め', rest: '休む', guard: '子を守る', watch: '見張る', patrol: '見回り', scavenge: '死肉を食べる',
 };
 const lifeNames: { [k in LifeKind]: string } = {
   born: '誕生', hatched: '卵からかえる', arrived: 'この島へやってくる', grown: '大人になる', independent: '独り立ち', firstHunt: '初めての狩り',

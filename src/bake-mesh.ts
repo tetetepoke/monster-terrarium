@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** 遠景用：入れ子の部品をすべて、材質ごとに1つの形へまとめる。 */
-export function bakeTree(group:T.Group){
+export function bakeTree(group:T.Object3D){
   group.updateMatrixWorld(true);
   const inverse=new T.Matrix4().copy(group.matrixWorld).invert();
   const batches=new Map<T.Material,T.BufferGeometry[]>();

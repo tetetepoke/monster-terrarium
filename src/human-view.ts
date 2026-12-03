@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { archetype } from './bestiary';
 import { bakeTree } from './bake-mesh';
+import { humanAge, humanSex } from './human-appearance';
 import { growth, type Creature, type Genome } from './ecosystem';
 
 const stages=[
@@ -36,7 +37,14 @@ function model(stage:Stage,low:boolean){
         if(low){
           const source=new Set<T.BufferGeometry>();
           object.traverse(node=>{if(node instanceof T.Mesh)source.add(node.geometry);});
+          const head=object.getObjectByName('Head');
+          if(head)object.attach(head);
+          head?.removeFromParent();
           bakeTree(object);
+          if(head){
+            bakeTree(head);
+            object.add(head);
+          }
           source.forEach(geometry=>geometry.dispose());
         }
         object.position.y=-bounds.min.y;
@@ -72,7 +80,9 @@ function instance(template:Model,g:Genome){
   const rig=new T.Group();
   rig.scale.setScalar(1/template.height);
   rig.add(object);
-  return {rig,object,materials:[...materials.values()].map(material=>({material,color:material.color.clone()}))};
+  const head=object.getObjectByName('Head');
+  const headScale=head?.scale.clone();
+  return {rig,object,head,headScale,materials:[...materials.values()].map(material=>({material,color:material.color.clone()}))};
 }
 
 function nearRig(object:T.Object3D){
@@ -94,14 +104,21 @@ function nearRig(object:T.Object3D){
 
 export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,night:()=>number):View{
   const root=new T.Group(), body=new T.Group();
+  const female=humanSex(c.id)==='female';
   root.add(body);
   let near:ReturnType<typeof instance>|undefined, far:ReturnType<typeof instance>|undefined;
   let pose:ReturnType<typeof nearRig>|undefined, nearLoad:Promise<void>|undefined;
-  let fallback:View|undefined, gone=false, presence=0, motion=0, crouch=0, glow=-1, sickness=-1;
+  let fallback:View|undefined, gone=false, presence=0, motion=0, crouch=0, glow=-1, sickness=-1, gray=-1;
   const getNear=()=>nearLoad??=model(stage,false).then(template=>{
     if(!template||gone)return;
     near=instance(template,c.genes);
     pose=nearRig(near.object);
+    const hair=near.materials.find(({material})=>material.name==='Hair')?.material;
+    if(hair&&((c.id%5!==0)===female)){
+      const tiedHair=new T.Mesh(itemGeometry,hair);
+      tiedHair.position.set(.026,.117,-.118);tiedHair.scale.set(.067,.076,.052);
+      pose.head.add(tiedHair);
+    }
     near.rig.visible=false;body.add(near.rig);
     glow=-1;
   });
@@ -124,7 +141,11 @@ export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,nig
       }
       if(fallback){fallback.root.removeFromParent();fallback.dispose();fallback=undefined;}
       presence+=(Number(!leaving)-presence)*(leaving?.075:.17);
-      root.scale.setScalar(humanHeight(stage,c.genes.size)*growth(c)*Math.max(.001,presence));
+      const {child,elder}=humanAge(c);
+      const adultSize=humanHeight(stage,c.genes.size);
+      const scale=adultSize*(female?.955:1)*growth(c)*(1-elder*.035)*Math.max(.001,presence);
+      root.scale.set(scale*(female?.94:1)*(1-child*.12),scale,scale);
+      if(selected.head&&selected.headScale)selected.head.scale.copy(selected.headScale).multiplyScalar(1+child*.35);
       if(near)near.rig.visible=selected===near;
       if(far)far.rig.visible=selected===far;
       motion+=(Number(c.moving)-motion)*.15;
@@ -132,17 +153,21 @@ export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,nig
       const resting=!c.moving&&c.action==='sleep';
       const bending=!c.moving&&['eat','gather','drink','pantry','cook','fish'].includes(c.action);
       crouch+=((resting?1:bending?.65:0)-crouch)*.13;
-      const gait=t*(c.action==='hunt'||c.action==='flee'?11:7)+c.id;
+      const gait=t*(c.action==='hunt'||c.action==='flee'?11:7)*(1+child*.10-elder*.22)+c.id;
       body.position.y=.022*motion*(1-Math.cos(gait*2))-.22*crouch;
+      if(selected===far){
+        selected.rig.rotation.x=elder*.075;
+      }
       if(pose&&selected===near){
         const {head,torso,arms,legs,kit,stone,band,basket}=pose;
-        torso.rotation.set(ageLean+crouch*.55,.06*motion*Math.cos(gait),c.action==='celebrate'?.06*Math.sin(t*5):0);
-        head.rotation.set(-crouch*.19,.045*Math.sin(t*1.8+c.id),0);
+        torso.rotation.set(ageLean+elder*.18+crouch*.55,.06*motion*Math.cos(gait),c.action==='celebrate'?.06*Math.sin(t*5):0);
+        head.rotation.set(-elder*.16-crouch*.19,.045*Math.sin(t*1.8+c.id),0);
         const carrying=(c.provisions?.amount??0)>.02;
         kit.visible=holding&&!carrying;stone.visible=armed;band.visible=leader;basket.visible=carrying;
         for(let i=0;i<2;i++){
           const side=i===0?-1:1;
-          const wave=Math.cos(gait)*motion*side;
+          const wave=Math.cos(gait)*motion*side*(1-elder*.28);
+          arms[i].shoulder.scale.y=1-child*.14;
           legs[i].hip.rotation.set(.34*wave-crouch*.53,0,side*.035);
           legs[i].knee.rotation.x=Math.max(0,-wave)*.56+crouch*.91;
           legs[i].foot.rotation.x=-crouch*.37;
@@ -151,12 +176,14 @@ export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,nig
         }
       }
       const ill=c.sick??0, light=night();
-      if(Math.abs(ill-sickness)>.02||Math.abs(light-glow)>.02){
+      if(Math.abs(ill-sickness)>.02||Math.abs(light-glow)>.02||Math.abs(elder-gray)>.02){
         for(const variant of [near,far])for(const {material,color} of variant?.materials??[]){
-          material.color.copy(color).lerp(pale,ill*.45);
+          material.color.copy(color);
+          if(material.name==='Hair')material.color.lerp(silver,elder*.94);
+          material.color.lerp(pale,ill*.45);
           material.emissive.copy(material.color).multiplyScalar(light*.18);
         }
-        sickness=ill;glow=light;
+        sickness=ill;glow=light;gray=elder;
       }
       return presence>.02;
     },
@@ -169,4 +196,4 @@ export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,nig
   };
 }
 
-const pale=new T.Color(0x9a9a8e);
+const pale=new T.Color(0x9a9a8e), silver=new T.Color(0xc5c3b7);

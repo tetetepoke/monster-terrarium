@@ -44,7 +44,7 @@ function announce(){
   const born=species.find(s=>alive.has(s.id)&&!heard!.species.has(s.id));
   const lost=species.find(s=>heard!.species.has(s.id)&&!alive.has(s.id));
   // 文明の出来事（道具・最初の住居・集落）。記録の時刻で新しいものだけを拾う。
-  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='relocation'||e.type==='nestReuse'||e.type==='contest'||(e.type==='death'&&e.cause==='territory')||e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||e.type==='trade'||e.type==='friendship'||e.type==='raid'||e.type==='custom'||e.type==='festival'||e.type==='frontier'||e.type==='weapons'||e.type==='leader'||e.type==='fenced'||e.type==='house'||(e.type==='order'&&!history.log.some(o=>o.type==='order'&&o.other===e.other&&o.order===e.order&&o.t<e.t&&e.t-o.t<900))||e.type==='cooking'||(e.type==='cave'&&!history.log.some(o=>o.type==='cave'&&o.species===e.species&&o.t<e.t))||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
+  const civic=history.log.find(e=>e.t>lastCivic&&(e.type==='relocation'||e.type==='nestReuse'||e.type==='contest'||(e.type==='death'&&e.cause==='territory')||e.type==='epidemic'||e.type==='epidemicEnd'||e.type==='disaster'||e.type==='tools'||e.type==='settlement'||e.type==='abandoned'||e.type==='trade'||e.type==='friendship'||e.type==='raid'||e.type==='custom'||e.type==='festival'||e.type==='frontier'||e.type==='weapons'||e.type==='leader'||e.type==='fenced'||e.type==='house'||e.type==='field'||e.type==='castle'||e.type==='clash'||e.type==='catch'||(e.type==='harvest'&&!history.log.some(o=>o.type==='harvest'&&o.other===e.other&&o.t<e.t))||(e.type==='order'&&!history.log.some(o=>o.type==='order'&&o.other===e.other&&o.order===e.order&&o.t<e.t&&e.t-o.t<900))||e.type==='cooking'||(e.type==='cave'&&!history.log.some(o=>o.type==='cave'&&o.species===e.species&&o.t<e.t))||(e.type==='dwelling'&&!history.log.some(o=>o.type==='dwelling'&&o.species===e.species&&o.t<e.t))));
   const nameOf=(id?:number)=>species.find(s=>s.id===id)?.name??'ある種族';
   // 集落の呼び名：種族名＋その種族の何番目の集落か（例「アムゴの第2集落」）。
   const townOf=(id?:number)=>{
@@ -79,6 +79,11 @@ function announce(){
       civic.type==='order'?`リーダー「${personName(civic.id,snapshot!.seed)}」が${orderNames[civic.order??'hunt']}を指示しました（${townOf(civic.other)}）`:
       civic.type==='fenced'?`「${townOf(civic.id)}」のまわりに柵ができあがりました`:
       civic.type==='house'?`「${townOf(civic.other)}」に大きな家が建ちました`:
+      civic.type==='field'?`🌱 「${townOf(civic.other)}」に畑ができました`:
+      civic.type==='harvest'?`🥕 「${townOf(civic.other)}」で初めて野菜が収穫されました`:
+      civic.type==='castle'?`🏯 「${townOf(civic.other)}」に城が完成しました`:
+      civic.type==='catch'?`🎣 種族「${nameOf(civic.species)}」が釣りで魚をとりました`:
+      civic.type==='clash'?`⚔️ 「${townOf(civic.id)}」と「${townOf(civic.other)}」が近すぎて、境で争いが起きています`:
       civic.type==='festival'?`「${townOf(civic.id)}」で${customNames[civic.custom??'dance']}の祭りが始まりました`:
       `「${nameOf(civic.species)}」の集落が無人になりました`;
   }
@@ -151,7 +156,12 @@ async function start(){
   homeView.addEventListener('click',()=>scene.resetView());
   scene.onFollow(id=>{
     followLabel.hidden=id===undefined;
-    if(id!==undefined){const name=scene.nameOf(id);followLabel.textContent=name?`「${name}」を追尾中`:'追尾中';}
+    if(id!==undefined){
+      const name=scene.nameOf(id), family=scene.familyOf(id);
+      // 家族で暮らしていれば、家の名前と家族の人数も出す。
+      const home=family&&snapshot?`・${personName(family.home+5000,snapshot.seed)}家（${family.size}人）`:'';
+      followLabel.textContent=(name?`「${name}」を追尾中`:'追尾中')+home;
+    }
   });
   let gestureTimer=0;
   function showGestures(){

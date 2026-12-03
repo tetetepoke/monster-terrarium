@@ -14,7 +14,7 @@ export const fields = [
   ['oxygen','酸素濃度',8,40,21,'%'], ['day','昼夜の長さ',1,48,24,'時間'],
   ['seasons','季節変化',0,100,65,'%'], ['disasters','自然災害の頻度',0,100,10,'%'],
   ['food','食料資源の豊富さ',0,100,72,'%'], ['mutation','突然変異の発生率',0,100,8,'%'],
-  ['evolution','進化速度',10,200,100,'%'], ['size','世界の広さ',24,56,34,'m']
+  ['evolution','進化速度',10,200,100,'%'], ['size','世界の広さ',24,80,48,'m']
 ] as const;
 export type Settings = Record<typeof fields[number][0], number> & { biome: number };
 export const biomes = ['森林','海洋','砂漠','氷雪','火山','熱帯雨林','草原','湿地','地底世界','幻想世界','複合環境','完全ランダム'];
@@ -64,7 +64,8 @@ export function terrain(seed:number, settings:Settings, extra=0, startingMarks:r
   const height=(x:number,z:number)=>marks.length?weatheredHeight(baseHeight(x,z),marks,x,z):baseHeight(x,z);
   const setMarks=(next:readonly TerrainMark[])=>{marks=next;};
   const features:Feature[] = [];
-  for(let i=0;i<Math.round(220+settings.plants*3);i++){
+  // 広い島（半径17mより大きい）は、草木の密度が変わらないよう面積に応じて数を増やす。
+  for(let i=0;i<Math.round((220+settings.plants*3)*Math.max(1,(base/17)**2));i++){
     const a=rng()*Math.PI*2, r=Math.sqrt(rng())*(base-.65);
     const x=Math.cos(a)*r, z=Math.sin(a)*r, y=baseHeight(x,z);
     const s=rng(), tint=rng(), yaw=rng()*6.28;

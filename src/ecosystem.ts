@@ -23,7 +23,7 @@ export type Genome = {
   /** 図鑑の型の番号（段階11、bestiary.ts）。古い個体は読み込み時に決まる。 */
   form?:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide';
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide'|'farm'|'castle'|'collect';
 type Memory = Experience & {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
@@ -33,6 +33,8 @@ export type Creature = Point & {
   action:Action; angle:number; moving:boolean; memory:Memory; nocturnal:boolean; target:Point; peer?:number; rethink:number;
   /** 世代番号。初期個体が1。 */
   generation:number;
+  /** 家族で住む家（住居の巣のID、段階13）。夫婦と子どもが同じ家に帰って眠る。 */
+  home?:number;
   /** 両親のID。初期個体は空。 */
   parents:number[];
   /** 子の数。 */
@@ -59,6 +61,8 @@ export type Creature = Point & {
   visit?:number; carry?:number;
   /** 持ち帰った獲物の肉（段階10）と、焼いている残り時間。 */
   meat?:number; roasting?:number;
+  /** 運んでいる資材（段階13）と、資材を集める作業の進み（秒）。 */
+  load?:Material; work?:number;
   provisions?:{amount:number; nest:number};
   plantTarget?:true;
   movingNest?:number;
@@ -86,10 +90,12 @@ export const oviparous=(g:Genome)=>g.shell>.67||g.scales>.72;
 export type Food = Point & {amount:number; age?:number; bare?:number; water?:boolean};
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
-export const MAX_PLANTS=420;
-export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'|'relocation'|'nestReuse'|'contest'|'arrival'|'leader'|'order'|'fenced'|'house'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'|'territory'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom; order?:OrderKind};
+export const MAX_PLANTS=760;
+export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'|'relocation'|'nestReuse'|'contest'|'arrival'|'leader'|'order'|'fenced'|'house'|'field'|'harvest'|'castle'|'clash'|'catch'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'|'territory'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom; order?:OrderKind};
 /** 巣。子を産んだ親が作り、家族が眠る。使われないと朽ちて消える。level 2 は道具を使う種族が建てた住居。 */
-export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number; vacantAt?:number; lastOccupied?:number; scarcity?:number; provisions?:number};
+export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number;
+  /** 資材を払い終えた家の段階（2：家、3：大きな家）。 */
+  paid?:number; vacantAt?:number; lastOccupied?:number; scarcity?:number; provisions?:number};
 /** 集落。同じ種族の住居が近くに3軒以上集まると生まれる。 */
 export type Settlement = Point & {id:number; species:number; founded:number; abandoned?:number;
   /** 蓄え（0〜1）。周りの実りから少しずつたまり、空腹の住人が食べ、訪問で贈られ、略奪で奪われる。 */
@@ -104,14 +110,41 @@ export type Settlement = Point & {id:number; species:number; founded:number; aba
   sent?:number;
   /** 群れのリーダー（個体のID、段階12）と、出している指示。 */
   leader?:number; order?:Order; orderAt?:number;
+  /** 前に出した指示の種類（同じ指示ばかり続けないように）。 */
+  lastOrder?:OrderKind;
   /** 集落を囲む柵のできぐあい（0〜1）。1になると、ほかの種族の動物は中へ入れない。 */
-  fence?:number};
+  fence?:number;
+  /** 畑（文明人から）：場所、耕したぐあい（0〜1）、作物の育ちぐあい（0は何も植えていない、1で収穫できる）、収穫の回数。 */
+  field?:Point&{till:number; crop:number; harvests?:number};
+  /** 城（侍から）：場所と、できぐあい（0〜1）。 */
+  castle?:Point&{progress:number; paid?:number};
+  /** 資材の蓄え（段階13）：木・石・藁。家・大きな家・柵・城を作るときに使う。 */
+  stock?:Partial<Record<Material,number>>;
+  /** 柵の資材を払い終えたか。 */
+  fencePaid?:boolean};
 /** リーダーの指示：狩り・家作り・釣り・柵作り・大きな家。 */
-export type OrderKind='hunt'|'build'|'fish'|'fence'|'house';
-export const orderNames:Record<OrderKind,string>={hunt:'狩り',build:'家作り',fish:'釣り',fence:'柵作り',house:'大きな家作り'};
+export type OrderKind='hunt'|'build'|'fish'|'fence'|'house'|'farm'|'castle'|'collect';
+export const orderNames:Record<OrderKind,string>={hunt:'狩り',build:'家作り',fish:'釣り',fence:'柵作り',house:'大きな家作り',farm:'畑仕事',castle:'城作り',collect:'資材集め'};
+/** 資材（段階13）。 */
+export type Material='wood'|'stone'|'straw';
+export const materialNames:Record<Material,string>={wood:'木',stone:'石',straw:'藁'};
+type Cost=Partial<Record<Material,number>>;
+/** 作るのに要る資材。城は3回に分けて払う（1回分）。 */
+export const COSTS:Record<'house'|'big'|'fence'|'castle',Cost>={house:{wood:2,straw:2},big:{wood:3,stone:2},fence:{wood:4},castle:{wood:2,stone:4}};
 export type Order={kind:OrderKind; until:number; target?:number; spot?:Point};
 /** 柵の半径（m）。 */
-export const FENCE_RADIUS=7;
+// 段階13：家や城を人が入れる大きさにしたため、集落の広さもそれに合わせて広げた。
+export const FENCE_RADIUS=11;
+/** 集落の家として数える範囲（m）。 */
+export const TOWN_RADIUS=12;
+/** 家どうしの間隔（m）。人が入れる大きさの家が重ならないように。 */
+export const HOUSE_GAP=4.6;
+/** 新しい集落は、ほかの集落からこれだけ離れた場所にだけ生まれる（m）。 */
+export const TOWN_GAP=26;
+/** 集落どうしがこれより近いと、境で争いが起きる（m）。 */
+export const CLASH_DISTANCE=30;
+/** 畑の半分の幅（m）と、城の土台の半径（m）。 */
+export const FIELD_HALF=1.6, CASTLE_RADIUS=3;
 /** 集落の風習：踊り（火の周りを回る）、歌（火を囲んで揺れる）、石の輪、旗。 */
 export const CUSTOMS=['dance','song','stones','banners'] as const;
 export type Custom=typeof CUSTOMS[number];
@@ -127,6 +160,8 @@ export type History = {births:number; deaths:number; generation:number; log:Life
 export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:number; history:History; species:Species[]; nests:Nest[]; nextNest:number; settlements?:Settlement[];
   /** 木（段階6）。旧データにはなく、読み込み時に地形の木から作る。 */
   trees?:Tree[]; nextTree?:number;
+  /** 水辺の魚の群れ（段階13）：場所と、とれる魚の多さ（0〜1、少しずつ増える）。釣りの獲物になる。 */
+  fish?:(Point&{amount:number})[];
   /** 進行中の災害。 */
   disaster?:Disaster|null;
   /** 卵（段階7）。 */
@@ -246,7 +281,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   const grassland=land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z)).length;
   /** 開拓した土地の分だけ、植物の上限を増やす（元の島の草花の密度で）。 */
   const newGround=()=>Math.round(grassland/(Math.PI*land.base**2)*Math.PI*(land.half**2-land.base**2)*settings.food/100*1.4);
-  let plantCap=Math.min(320,Math.round(grassland*settings.food/100*1.4)+10)+Math.min(MAX_PLANTS-320,newGround());
+  // 広い島ほど植物の上限も大きい（半径17mの島で320本、面積に比例して最大640本）。
+  const roomy=()=>Math.round(320*Math.min(2,Math.max(1,(land.base/17)**2)));
+  let plantCap=Math.min(roomy(),Math.round(grassland*settings.food/100*1.4)+10)+Math.min(Math.max(0,MAX_PLANTS-roomy()),newGround());
   state.settlements??=[];
   state.caves??=[];
   state.eggs??=[];
@@ -258,7 +295,17 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   const speciesOf=(c:Creature)=>state.species.find(s=>s.id===c.species);
   /** 道具を使えるか：腕があり、知能が一定以上で、その種族が道具の使い方を知っている。 */
   const usesTools=(c:Creature)=>c.genes.arms&&c.genes.intelligence>.4&&speciesOf(c)?.tools!==undefined&&canUse(c.genes,'tools');
-  const homeTown=(c:Creature)=>nearest(c,towns.filter(t=>t.species===c.species&&t.abandoned===undefined&&distance(t,c)<18));
+  const homeTown=(c:Creature)=>nearest(c,towns.filter(t=>t.species===c.species&&t.abandoned===undefined&&distance(t,c)<TOWN_RADIUS+9));
+  // 城（侍から）：土台ができると、その場所は通れない。地形の「通れるか」の判定に城を加える（開拓で地形を作り直したら、また加える）。
+  let castleSpots:Point[]=[];
+  const refreshCastles=()=>{castleSpots=towns.filter(t=>t.abandoned===undefined&&(t.castle?.progress??0)>=.3).map(t=>t.castle!);};
+  function guardLand(){
+    const base=land.walkable as ((x:number,z:number,r?:number)=>boolean)&{castle?:boolean};
+    if(base.castle)return;
+    const walk=((x:number,z:number,r=.38)=>base(x,z,r)&&castleSpots.every(k=>Math.hypot(x-k.x,z-k.z)>CASTLE_RADIUS+r)) as typeof base;
+    walk.castle=true;land.walkable=walk;
+  }
+  refreshCastles();guardLand();
   function setTie(a:Settlement,b:Settlement,value:number){
     const v=Math.max(-1,Math.min(1,value));
     (a.ties??={})[b.id]=v;(b.ties??={})[a.id]=v;
@@ -271,6 +318,16 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     town.store=.2;
   }
   const nature=makeNature(land,settings,state,rng,e=>record(e));
+  // 魚の群れ：岸に近い水の中に置く（生き物の乱数とは別の乱数で決め、ほかの出来事の流れを変えない）。
+  if(!state.fish){
+    const pick=random(seed+7717), schools:(Point&{amount:number})[]=[];
+    for(let i=0;i<400&&schools.length<8;i++){
+      const a=pick()*Math.PI*2, r=Math.sqrt(pick())*(land.half-1), x=Math.cos(a)*r, z=Math.sin(a)*r;
+      const nearShore=[[1.6,0],[-1.6,0],[0,1.6],[0,-1.6]].some(([dx,dz])=>land.walkable(x+dx,z+dz,.3));
+      if(land.swimmable(x,z)&&nearShore&&schools.every(o=>Math.hypot(o.x-x,o.z-z)>5))schools.push({x,z,amount:1});
+    }
+    state.fish=schools;
+  }
   // 経路探索のマス目。陸だけを通る体と、水中も泳げる体の2種類。木が変わったら作り直す。
   let waterGrid:{version:number;grid:Grid}|undefined;
   let grids:{byRadius:Map<string,Grid>;version:number}|undefined;
@@ -281,7 +338,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     }
     // 体の大きな動物は狭いすき間を通れないため、体の大きさに合わせたマス目を使う。
     const radius=bodyRadius(g)<=.45?.4:bodyRadius(g)<=.62?.6:.8;
-    const version=nature.version()+land.half*1000;
+    const version=nature.version()+land.half*1000+castleSpots.length*100000;
     if(!grids||grids.version!==version)grids={version,byRadius:new Map()};
     const key=`${g.fins?'swim':'land'}${radius}`;
     let made=grids.byRadius.get(key);
@@ -536,6 +593,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         moving:false,memory:{bed:{...spot},food:a.memory.food},nocturnal:rng()<.5?a.nocturnal:b.nocturnal,
         target:{...spot},rethink:1.5,generation,parents:[a.id,b.id],offspring:0,cooldown:0,species:a.species};
       assignSpecies(child,a,b);
+      // 家族：夫婦は同じ家に住み、生まれた子もその家の子になる。
+      joinFamily(a,b);child.home=a.home??b.home;
       const nest=nestFor(a);
       if(nest){child.memory.bed={x:nest.x,z:nest.z};a.memory.bed={x:nest.x,z:nest.z};}
       born.push(child);
@@ -627,9 +686,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
    * 新しい生き物の到来（段階11）：島の外から、まだいない型のつがいがときどきやってくる。
    * 種族が少ないほど来やすい（6種族未満で約20分に1回、それ以上で約90分に1回）。
    */
+  let waterCount:number|undefined;
+  /** 魚が暮らせる水の広さ（1m四方のマスの数のめやす）。 */
+  const waterSpots=()=>waterCount??=(()=>{let n=0;for(let x=-land.half;x<=land.half;x+=1)for(let z=-land.half;z<=land.half;z+=1)if(land.swimmable(x,z))n++;return n;})();
   function arrive(dt:number){
     const alive=state.species.filter(s=>s.extinct===undefined).length;
-    if(rng()>=dt/(alive<6?1200:5400))return;
+    const lacksFish=!state.creatures.some(c=>waterOnly(c.genes))&&waterSpots()>20;
+    if(rng()>=dt/(lacksFish?600:alive<6?1200:5400))return;
     if(state.creatures.length+(state.eggs?.length??0)+2>populationLimit(state))return;
     const template=state.creatures[Math.floor(rng()*state.creatures.length)]?.genes;
     if(!template)return;
@@ -638,7 +701,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 霊長類がいない森の世界には、ときどきサルがやってくる（人間への系統が途絶えたままにならないよう）。
     const monkey=bestiary.find(f=>f.primate===1)!;
     const noPrimates=!state.creatures.some(c=>archetype(c.genes.form)?.primate);
-    const form=noPrimates&&monkey.homes.includes(settings.biome)&&rng()<.4?monkey:options[Math.floor(rng()*options.length)];
+    // 水辺があるのに魚がいない世界には、ときどき魚がやってくる（釣りの獲物がいなくならないよう）。
+    const fishForms=bestiary.filter(f=>f.mode==='fish'&&f.legs===0&&!present.has(f.id));
+    const noFish=lacksFish;
+    const form=noFish&&fishForms.length&&rng()<.6?fishForms[Math.floor(rng()*fishForms.length)]:
+      noPrimates&&monkey.homes.includes(settings.biome)&&rng()<.4?monkey:options[Math.floor(rng()*options.length)];
     if(!form)return;
     const make=()=>applyForm({...template,form:undefined,hue:rng(),eyes:rng()>.85?4:2,legLength:rng(),tail:.4+rng()*.6,horns:rng(),ears:rng(),pattern:rng(),
       aggression:form.diet==='meat'?.6+rng()*.3:rng()*.3,fertility:.4+rng()*.4,lifespan:110+rng()*90,intelligence:.3+rng()*.3,size:.55+rng()*.4},form,1);
@@ -648,7 +715,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const fits=(x:number,z:number)=>waterOnly(pair[0])?land.swimmable(x,z):land.walkable(x,z,radius)||(form.fins&&land.swimmable(x,z));
     // 柵で囲まれた集落の中には現れない。
     const outsideFences=(x:number,z:number)=>towns.every(t=>t.abandoned!==undefined||(t.fence??0)<1||Math.hypot(x-t.x,z-t.z)>FENCE_RADIUS+1);
-    const first=place((x,z)=>Math.hypot(x,z)>land.half*.55&&fits(x,z)&&outsideFences(x,z));
+    const first=place((x,z)=>(waterOnly(pair[0])||Math.hypot(x,z)>land.half*.55)&&fits(x,z)&&outsideFences(x,z));
     if(!outsideFences(first.x,first.z))return;
     if(!fits(first.x,first.z))return;
     const id=nextSpeciesId(archive);
@@ -749,9 +816,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     state.crowded=0;
     const before=land.half;
     state.frontier=Math.min(MAX_FRONTIER,(state.frontier??0)+2);
-    Object.assign(land,terrain(seed,settings,state.frontier,state.landMarks));
+    Object.assign(land,terrain(seed,settings,state.frontier,state.landMarks));guardLand();
     nature.resync();survey();
-    plantCap=Math.min(320,Math.round(grassland*settings.food/100*1.4)+10)+Math.min(MAX_PLANTS-320,newGround());
+    plantCap=Math.min(roomy(),Math.round(grassland*settings.food/100*1.4)+10)+Math.min(Math.max(0,MAX_PLANTS-roomy()),newGround());
     // 新しい土地には草花の種が届き、苗木も少し根づく。
     const ring=(r0:number,r1:number):Point=>{const a=rng()*Math.PI*2, r=Math.sqrt(r0*r0+rng()*(r1*r1-r0*r0));return {x:Math.cos(a)*r,z:Math.sin(a)*r};};
     for(let i=0;i<40&&state.food.length<plantCap;i++){
@@ -812,6 +879,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     distance(prey,t)<FENCE_RADIUS&&distance(hunter,t)>=FENCE_RADIUS);
   /** 集落の近くの水辺（陸の上で、すぐ隣が水の場所）。 */
   function shoreNear(t:Settlement):Point|undefined{
+    // 魚の群れがいる岸を選ぶ。
+    const school=nearest(t,(state.fish??[]).filter(f=>f.amount>=.25&&distance(f,t)<TOWN_RADIUS+14));
+    if(school)for(let i=0;i<24;i++){
+      const a=i/24*Math.PI*2+rng()*.2, r=1.4+(i%3)*.7, x=school.x+Math.cos(a)*r, z=school.z+Math.sin(a)*r;
+      if(land.walkable(x,z,.4))return {x,z};
+    }
     for(let i=0;i<60;i++){
       const a=rng()*Math.PI*2, r=2+rng()*16, x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
       if(!land.walkable(x,z,.4))continue;
@@ -824,11 +897,101 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
    * リーダーは約2分半ごとに群れの様子を見て指示を出す：外敵がいれば柵作りや狩り、蓄えが乏しければ狩りや釣り、
    * 住居が足りなければ家作り、ゆとりがあれば大きな家作りや柵作り。仲間は指示された仕事を優先する。
    */
+  // ---- 資材（段階13）：木は木を切って、石は岩から、藁は草むらや葦から集め、集落の中心のそばに積んでおく ----
+  const STOCK_GOAL:Record<Material,number>={wood:6,stone:5,straw:4};
+  /** 家を建てる前に切り倒す木の範囲（家の中心からの距離、m）。 */
+  const CLEAR_RADIUS=2.1;
+  const stockOf=(t:Settlement,k:Material)=>t.stock?.[k]??0;
+  const afford=(t:Settlement|undefined,cost:Cost)=>!t||(Object.keys(cost) as Material[]).every(k=>stockOf(t,k)>=(cost[k]??0));
+  function pay(t:Settlement|undefined,cost:Cost){
+    if(!t)return true;
+    if(!afford(t,cost))return false;
+    t.stock??={};
+    for(const k of Object.keys(cost) as Material[])t.stock[k]=stockOf(t,k)-(cost[k]??0);
+    return true;
+  }
+  /** いちばん足りない資材。足りていれば undefined。 */
+  // 城を築いている集落は、石を多めに集める。
+  const goal=(t:Settlement,k:Material)=>STOCK_GOAL[k]+(t.castle&&t.castle.progress<1&&k==='stone'?8:0);
+  const lacking=(t:Settlement)=>(['wood','stone','straw'] as Material[]).filter(k=>stockOf(t,k)<goal(t,k)).sort((a,b)=>stockOf(t,a)/goal(t,a)-stockOf(t,b)/goal(t,b))[0];
+  /** 資材をとる場所：木（立っている木）、石（岩）、藁（草むら・葦）。 */
+  function sourceOf(kind:Material,t:Settlement,c:Creature):Point|undefined{
+    if(kind==='wood')return nearest(c,standingTrees().filter(tr=>distance(tr,t)<TOWN_RADIUS+10&&distance(tr,t)>3));
+    const type=kind==='stone'?['rock']:['grass','reed'];
+    return nearest(c,land.features.filter(f=>type.includes(f.type)&&distance(f,t)<TOWN_RADIUS+(kind==='stone'?14:8)&&land.height(f.x,f.z)>-.1));
+  }
+  /** 木を切り倒す：木はなくなり、通り道が開ける。 */
+  function fell(tree:Point){
+    const before=(state.trees??[]).length;
+    state.trees=(state.trees??[]).filter(tr=>tr!==tree);
+    if(state.trees.length!==before){
+      nature.resync();
+      for(const c of state.creatures)if(c.perch!==undefined&&c.perch===(tree as Tree).id)descend(c,tree);
+    }
+  }
+  /** 家を建てられる地面か（木は切り倒せるので数えない。岩・水・崖は不可）。 */
+  const clearGround=(x:number,z:number,r:number,rocks=true)=>Math.hypot(x,z)<land.half-.35-r&&land.height(x,z)>.2&&
+    [[1,0],[-1,0],[0,1],[0,-1]].every(([dx,dz])=>land.height(x+dx*r,z+dz*r)>.12)&&
+    (!rocks||land.features.every(f=>f.type!=='rock'||Math.hypot(f.x-x,f.z-z)>f.radius+r))&&
+    (state.caves??[]).every(v=>Math.hypot(v.x-x,v.z-z)>r+1.5);
+  /** 家族の家（住居）。朽ちて消えた家は家族の家ではなくなる。 */
+  const houseOf=(c:Creature)=>c.home===undefined?undefined:state.nests.find(n=>n.id===c.home&&(n.level??1)>=2&&n.species===c.species);
+  const adultsIn=(id:number,except:Creature[]=[])=>state.creatures.filter(p=>p.home===id&&isAdult(p)&&!except.includes(p)).length;
+  /** 夫婦の住まいをそろえる：どちらかの家に、もう一人が移り住む（家に大人がほかに二人以上いなければ）。 */
+  function joinFamily(a:Creature,b:Creature){
+    if(!houseOf(a))a.home=undefined;
+    if(!houseOf(b))b.home=undefined;
+    if(a.home!==undefined&&a.home===b.home)return;
+    if(a.home!==undefined&&adultsIn(a.home,[a,b])<2)b.home=a.home;
+    else if(b.home!==undefined&&adultsIn(b.home,[a,b])<2)a.home=b.home;
+  }
+  /** 人が入れる大きさの家を建てる余地：ほかの家（住居）から離れていて、畑や城と重ならない。 */
+  const roomForHouse=(p:Point)=>state.nests.every(n=>n===p||(n.level??1)<2||Math.hypot(n.x-p.x,n.z-p.z)>=HOUSE_GAP)&&
+    castleSpotsAll().every(k=>Math.hypot(k.x-p.x,k.z-p.z)>CASTLE_RADIUS+2.2)&&
+    towns.every(t=>!t.field||t.abandoned!==undefined||Math.max(Math.abs(t.field.x-p.x),Math.abs(t.field.z-p.z))>FIELD_HALF+1.6);
+  const castleSpotsAll=()=>towns.filter(t=>t.castle&&t.abandoned===undefined).map(t=>t.castle!);
+  /** 畑の場所：集落の中心から少し離れた、平らで家のない場所。 */
+  function placeField(t:Settlement){
+    for(let i=0;i<24;i++){
+      const a=rng()*Math.PI*2, r=5+rng()*3.5, x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
+      const corners=clearGround(x,z,FIELD_HALF*1.3);
+      if(corners&&state.nests.every(n=>Math.hypot(n.x-x,n.z-z)>FIELD_HALF+((n.level??1)>=2?2.2:.6))&&(t.castle?Math.hypot(t.castle.x-x,t.castle.z-z)>CASTLE_RADIUS+FIELD_HALF+1:true)){
+        t.field={x,z,till:0,crop:0};return;
+      }
+    }
+  }
+  /** 城の場所：集落の中心のそば。家と畑から離れ、土台が収まる場所。 */
+  function placeCastle(t:Settlement){
+    for(let i=0;i<60;i++){
+      const a=rng()*Math.PI*2, r=4+rng()*(FENCE_RADIUS-5), x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
+      // 岩は城の石垣の下に埋まるので数えない。寝床（巣）は城の外へ移せるので、家だけを避ける。
+      if(clearGround(x,z,CASTLE_RADIUS*.85,false)&&state.nests.every(n=>(n.level??1)<2||Math.hypot(n.x-x,n.z-z)>CASTLE_RADIUS+2.2)&&
+        (!t.field||Math.hypot(t.field.x-x,t.field.z-z)>CASTLE_RADIUS+FIELD_HALF*1.5+.5)&&Math.hypot(t.x-x,t.z-z)>CASTLE_RADIUS+1){
+        t.castle={x,z,progress:0};
+        // 城の場所にあった寝床（巣）はなくなる（住んでいた者は別の寝床を探す）。
+        state.nests=state.nests.filter(n=>(n.level??1)>=2||Math.hypot(n.x-x,n.z-z)>CASTLE_RADIUS+.6);
+        return;
+      }
+    }
+  }
+  /** 畑仕事の内容：耕す・植える・収穫する。育っている途中は仕事がない。 */
+  const fieldWork=(t:Settlement)=>!t.field?undefined:t.field.till<1?'till':t.field.crop<=0?'plant':t.field.crop>=1?'harvest':undefined;
+  const fieldSpot=(t:Settlement,c:Creature)=>{const f=t.field!, a=c.id*1.7+rng()*.8;return {x:f.x+Math.cos(a)*FIELD_HALF*.7*rng(),z:f.z+Math.sin(a)*FIELD_HALF*.7*rng()};};
+  /** 城の土台ができた：その場所を通れなくし、上にいた生き物は外へ出す。 */
+  function raiseCastle(k:Point){
+    refreshCastles();
+    for(const p of state.creatures){
+      const d=Math.hypot(p.x-k.x,p.z-k.z), need=CASTLE_RADIUS+bodyRadius(p.genes)+.05;
+      if(p.flying||p.perch!==undefined||d>=need)continue;
+      const a=d>1e-3?Math.atan2(p.z-k.z,p.x-k.x):rng()*Math.PI*2;
+      p.x=k.x+Math.cos(a)*need;p.z=k.z+Math.sin(a)*need;p.target={x:p.x,z:p.z};p.path=undefined;p.rethink=0;
+    }
+  }
   function lead(t:Settlement){
     // リーダーは亡くなるか、集落から遠く離れるまで続ける。
     let leader=state.creatures.find(c=>c.id===t.leader&&c.species===t.species&&distance(c,t)<30);
     if(!leader)t.leader=undefined;
-    const members=state.creatures.filter(c=>c.species===t.species&&isAdult(c)&&distance(c,t)<20);
+    const members=state.creatures.filter(c=>c.species===t.species&&isAdult(c)&&distance(c,t)<TOWN_RADIUS+10);
     if(members.length<3){t.order=undefined;return;}
     if(!leader){
       // 経験は年とともに増えるが、寿命の近い者は選ばれにくい（すぐに代替わりしないように）。
@@ -837,32 +1000,43 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       t.leader=leader.id;t.order=undefined;
       record({t:state.elapsed,type:'leader',id:leader.id,generation:leader.generation,species:t.species,other:t.id});
     }
+    // 文明人のリーダーがいる集落には、畑の場所を決めておく（指示がなくても住人が耕し始める）。
+    if(!t.field&&canUse(leader.genes,'field'))placeField(t);
     if(t.order&&state.elapsed>=t.order.until)t.order=undefined;
     if(t.order||state.elapsed-(t.orderAt??-1e9)<150)return;
     t.orderAt=state.elapsed;
     const g=leader.genes, armedKin=members.some(armed);
     const danger=state.creatures.find(p=>p.species!==t.species&&p.genes.diet!=='plant'&&!p.flying&&distance(p,t)<12);
-    const huts=state.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&distance(n,t)<9);
+    const huts=state.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&distance(n,t)<TOWN_RADIUS);
     const hungry=members.reduce((s,c)=>s+c.hunger,0)/members.length;
     const prey=state.creatures.filter(p=>p.species!==t.species&&p.genes.diet!=='meat'&&distance(p,t)<22&&!p.flying&&
       state.creatures.filter(o=>o.species===p.species).length>5).sort((a,b)=>distance(a,t)-distance(b,t))[0];
-    const give=(kind:OrderKind,extra:Partial<Order>={})=>{
-      t.order={kind,until:state.elapsed+120,...extra};
+    const give=(want:OrderKind,extra:Partial<Order>={})=>{
+      // 資材が足りない仕事は、先に資材集めを指示する（段階13）。
+      const cost=want==='build'?COSTS.house:want==='house'?COSTS.big:want==='castle'?COSTS.castle:want==='fence'&&!t.fencePaid?COSTS.fence:undefined;
+      const kind:OrderKind=cost&&!afford(t,cost)&&canUse(g,'tools')?'collect':want;
+      t.order={kind,until:state.elapsed+120,...(kind===want?extra:{})};t.lastOrder=kind;
       record({t:state.elapsed,type:'order',id:leader!.id,generation:leader!.generation,species:t.species,other:t.id,order:kind});
     };
     if(danger&&(t.fence??0)<1&&canUse(g,'fence'))return give('fence');
-    if(danger&&armedKin)return give('hunt',{target:danger.id});
+    // 危ない動物を追い払う狩りは、続けて出さない（ほかの仕事が止まらないように）。
+    if(danger&&armedKin&&t.lastOrder!=='hunt')return give('hunt',{target:danger.id});
     if((t.store??0)<.35&&hungry>.3){
       if(prey&&armedKin)return give('hunt',{target:prey.id});
       const spot=canUse(g,'fishing')?shoreNear(t):undefined;
       if(spot)return give('fish',{spot});
     }
+    // 城（侍から）：大きな家が二つ以上ある集落は、みんなで城を築く。
+    if(canUse(g,'castle')&&(t.castle?.progress??0)<1&&huts.filter(n=>n.level===3).length>=2&&(t.store??0)>.25){
+      if(!t.castle)placeCastle(t);
+      if(t.castle)return give('castle');
+    }
     if(huts.length<Math.min(8,Math.ceil(members.length/2))&&state.nests.length<MAX_NESTS){
       // 住居が足りない：建てる場所を決め（まだ巣がなければ新しく）、みんなで建てる。
-      if(!state.nests.some(n=>n.species===t.species&&(n.level??1)<2&&n.vacantAt===undefined&&distance(n,t)<10)){
+      if(!state.nests.some(n=>n.species===t.species&&(n.level??1)<2&&n.vacantAt===undefined&&distance(n,t)<TOWN_RADIUS&&roomForHouse(n))){
         for(let i=0;i<12;i++){
-          const a=rng()*Math.PI*2, r=2.5+rng()*3.5, x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
-          if(land.walkable(x,z,.5)&&state.nests.every(n=>Math.hypot(n.x-x,n.z-z)>1.4)){
+          const a=rng()*Math.PI*2, r=3.5+rng()*(FENCE_RADIUS-5.5), x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
+          if(clearGround(x,z,1.3)&&roomForHouse({x,z})&&(!t.field||Math.hypot(t.field.x-x,t.field.z-z)>FIELD_HALF*1.5+2)&&(!t.castle||Math.hypot(t.castle.x-x,t.castle.z-z)>CASTLE_RADIUS+2.2)){
             state.nests.push({x,z,id:state.nextNest++,species:t.species,strength:1,built:state.elapsed});break;
           }
         }
@@ -871,6 +1045,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     }
     const hut=huts.find(n=>n.level===2);
     if(hut&&canUse(g,'house')&&(t.store??0)>.3)return give('house',{target:hut.id});
+    // 畑（文明人から）：実ったら収穫、耕し終わっていなければ耕しに行かせる。
+    if(canUse(g,'field')&&t.field&&(t.field.crop>=1||t.field.till<1))return give('farm');
     if((t.fence??0)<1&&canUse(g,'fence')&&(t.store??0)>.25)return give('fence');
     const spot=canUse(g,'fishing')&&(t.store??0)<.7?shoreNear(t):undefined;
     if(spot)return give('fish',{spot});
@@ -895,9 +1071,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     arrive(dt);
     frontier(dt,living/support);
     observeTerritories(dt);
-    // 巣は使われないと少しずつ朽ちる（約30分で消える）。
+    for(const f of state.fish??[])f.amount=Math.min(1,f.amount+dt*.0012);
+    // 巣は使われないと少しずつ朽ちる（約30分で消える）。誰も住まなくなった家も、約45分で朽ちて消える（住人が眠ると元に戻る）。
     for(const n of state.nests){
-      n.strength-=dt/((n.level??1)>=2?7200:1800);
+      n.strength-=dt/((n.level??1)>=2?2700:1800);
       if(n.provisions!==undefined)n.provisions=spoil(n.provisions,dt,env.temperature);
     }
     if(state.nests.some(n=>n.strength<=0))state.nests=state.nests.filter(n=>n.strength>0);
@@ -909,18 +1086,28 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const t of towns)if(t.ties)for(const k of Object.keys(t.ties)){
       const other=towns.find(o=>o.id===Number(k));
       if(!other){delete t.ties[k];continue;}
-      if(t.id<other.id){const v=t.ties[k]*(1-dt*.00005);if(Math.abs(v)<.01){delete t.ties[k];delete other.ties?.[t.id];}else setTie(t,other,v);}
+      // 近すぎる集落どうしの関係は薄れず、境の争いでしだいに悪くなる（段階13）。
+      if(t.id<other.id){const v=t.ties[k]*(1-dt*.00005);if(Math.abs(v)<.01&&distance(t,other)>=CLASH_DISTANCE){delete t.ties[k];delete other.ties?.[t.id];}else setTie(t,other,v);}
     }
     for(const t of towns){
       if(t.abandoned!==undefined)continue;
-      const homes=state.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&distance(n,t)<9).length;
-      const people=state.creatures.some(c=>c.species===t.species&&distance(c,t)<20);
+      const homes=state.nests.filter(n=>n.species===t.species&&(n.level??1)>=2&&distance(n,t)<TOWN_RADIUS).length;
+      const people=state.creatures.some(c=>c.species===t.species&&distance(c,t)<TOWN_RADIUS+10);
       if(homes<2||!people){t.abandoned=state.elapsed;t.festival=undefined;record({t:state.elapsed,type:'abandoned',id:t.id,generation:state.history.generation,species:t.species});continue;}
       if(t.custom===undefined)foundCulture(t);
       // 蓄え：周りの実った植物から少しずつたまる。
       const ripe=state.food.filter(f=>!f.water&&f.amount>.5&&distance(f,t)<7).length;
       t.store=limit((t.store??0)+dt*.00007*Math.min(ripe,12));
+      // 畑の作物は、植えたあと季節に応じて育つ（寒いとゆっくり、約4分で実る）。
+      if(t.field&&t.field.till>=1&&t.field.crop>0&&t.field.crop<1)t.field.crop=Math.min(1,t.field.crop+dt*.0045*(env.temperature<4?.3:1));
       lead(t);
+      // 境の争い：ほかの集落が近すぎると、少しずつ仲が悪くなり、一定より悪くなると境で争いが起きる。
+      for(const u of towns){
+        if(u.id<=t.id||u.abandoned!==undefined||distance(t,u)>=CLASH_DISTANCE)continue;
+        const before=tie(t,u), after=before-dt*.0005*(1-distance(t,u)/CLASH_DISTANCE+.3);
+        setTie(t,u,after);
+        if(before>=-.2&&after<-.2)record({t:state.elapsed,type:'clash',id:t.id,other:u.id,generation:state.history.generation,species:t.species});
+      }
       // 祭り：蓄えがあり、日が暮れたころに、ときどき開かれる（夜のあいだ、約1時間に1回の割合）。
       if(t.festival!==undefined&&state.elapsed>t.festival)t.festival=undefined;
       if(t.festival===undefined&&(t.store??0)>.2&&daylight<.45&&rng()<dt/3600){
@@ -999,7 +1186,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const vacant=nearest(c,state.nests.filter(n=>availableNest(n,c)&&distance(n,c)<6&&reachable(n)));
         const home=nearest<Point>(c,[...(occupied?[occupied]:[]),
           ...state.caves!.filter(v=>v.species===c.species&&v.progress>=1&&distance(v,c)<14&&reachable(v))]);
-        const rest=waterOnly(g)?{x:c.x,z:c.z}:home??vacant??c.memory.bed??{x:c.x,z:c.z};
+        // 家族の家があれば、そこへ帰って眠る。
+        const family=houseOf(c);
+        if(!family&&c.home!==undefined)c.home=undefined;
+        const rest=waterOnly(g)?{x:c.x,z:c.z}:family&&distance(family,c)<TOWN_RADIUS*2.5?family:home??vacant??c.memory.bed??{x:c.x,z:c.z};
         const danger=perceivedDanger??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
         // 群れ：社交的な個体は、同じ種族の仲間の近くを歩き回る。
         const kin=state.creatures.filter(p=>p!==c&&p.species===c.species&&distance(c,p)<11);
@@ -1038,7 +1228,14 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           const site=relocationSite(c,occupied);
           if(site&&reachable(site))options.push({action:'relocate',score:.73+c.hunger*.44-c.thirst*.28,target:site});
         }
-        const rival=contestRival(c,meal,occupied);
+        let rival=contestRival(c,meal,occupied);
+        // 境の争い：仲の悪い近くの集落の住人と出会うと、気の強い大人は追い払おうとする。
+        if(!rival&&adult&&g.aggression>.3&&c.health>.5&&(c.contestUntil??0)<=state.elapsed){
+          const mine=homeTown(c);
+          const foes=mine?towns.filter(u=>u!==mine&&u.abandoned===undefined&&distance(u,mine)<CLASH_DISTANCE&&tie(mine,u)<-.2):[];
+          if(foes.length)rival=nearest(c,state.creatures.filter(o=>o!==c&&isAdult(o)&&o.health>0&&!o.flying&&o.perch===undefined&&distance(o,c)<6&&
+            !closeFamily(c,o)&&foes.some(u=>o.species===u.species&&distance(o,u)<distance(o,mine!))));
+        }
         if(rival)options.push({action:'contest',score:.57+g.aggression*.42+c.hunger*.10-c.fatigue*.32,target:rival,peer:rival.id});
         // 知能の高い個体は、遠くの食べ物でも迷わず目指す。
         if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(foodCost(meal),16)*.024*(1.25-g.intelligence*.5)),target:meal,plantTarget:true});
@@ -1079,9 +1276,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 道具を使う種族：巣を住居に建て替え、集落の周りに種をまく。
         // 住居と集落は火を使う初期人類から、種まき（農耕）は人類から（図鑑の型を持つ系統の場合）。
         if(adult&&usesTools(c)&&canUse(g,'fire')&&c.hunger<.6&&c.fatigue<.65){
-          const site=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,c)<16));
+          const site=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,c)<16&&roomForHouse(n)));
           if(site)options.push({action:'build',score:.32+g.intelligence*.3-c.hunger*.2-distance(c,site)*.01,target:site});
-          const town=nearest(c,towns.filter(t=>t.species===c.species&&t.abandoned===undefined&&distance(t,c)<18));
+          const town=nearest(c,towns.filter(t=>t.species===c.species&&t.abandoned===undefined&&distance(t,c)<TOWN_RADIUS+9));
           if(town&&canUse(g,'farming')&&state.food.filter(f=>!f.water&&distance(f,town)<6).length<10){
             for(let i=0;i<8;i++){
               const a=rng()*Math.PI*2, r=2+rng()*4, x=town.x+Math.cos(a)*r, z=town.z+Math.sin(a)*r;
@@ -1107,17 +1304,42 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             const a=rng()*Math.PI*2, spot={x:order.spot.x+Math.cos(a)*.7,z:order.spot.z+Math.sin(a)*.7};
             options.push({action:'fish',score:.76,target:passable(g,spot.x,spot.z)?spot:order.spot});
           }else if(order.kind==='build'){
-            const site=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,own)<10));
+            const site=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,own)<TOWN_RADIUS&&roomForHouse(n)));
             if(site)options.push({action:'build',score:.76,target:site});
           }else if(order.kind==='house'){
             const hut=state.nests.find(n=>n.id===order.target&&n.level===2);
             if(hut)options.push({action:'build',score:.76,target:hut});
+          }else if(order.kind==='farm'&&fieldWork(own)&&canUse(g,'field')){
+            options.push({action:'farm',score:.76,target:fieldSpot(own,c)});
+          }else if(order.kind==='castle'&&own.castle&&own.castle.progress<1&&canUse(g,'castle')){
+            // 城のまわりの、歩いて行ける場所で働く。
+            for(let i=0;i<10;i++){
+              const a=c.id*2.1+i*.63+rng()*.3, r=CASTLE_RADIUS+.55+(i>5?.6:0), x=own.castle.x+Math.cos(a)*r, z=own.castle.z+Math.sin(a)*r;
+              if(passable(g,x,z)&&reachable({x,z})){options.push({action:'castle',score:.78,target:{x,z}});break;}
+            }
           }else if(order.kind==='fence'&&(own.fence??0)<1){
             for(let i=0;i<6;i++){
               const a=c.id*2.4+i*1.1+rng()*.5, x=own.x+Math.cos(a)*FENCE_RADIUS, z=own.z+Math.sin(a)*FENCE_RADIUS;
               if(passable(g,x,z)){options.push({action:'fence',score:.76,target:{x,z}});break;}
             }
           }
+        }
+        // 資材集め（段階13）：運んでいる資材は集落の中心のそばへ届け、足りない資材は木・岩・草むらへとりに行く。
+        if(own&&c.load!==undefined){
+          const a=({wood:0,stone:2.1,straw:4.2} as Record<Material,number>)[c.load]+own.id, pile={x:own.x+Math.cos(a)*2.2,z:own.z+Math.sin(a)*2.2};
+          options.push({action:'collect',score:.62+(order?.kind==='collect'?.2:0),target:passable(g,pile.x,pile.z)?pile:own});
+        }else if(own&&adult&&usesTools(c)&&c.hunger<.65&&c.thirst<.65&&c.fatigue<.7){
+          const kind=lacking(own);
+          const source=kind?sourceOf(kind,own,c):undefined;
+          if(kind&&source){
+            const a=rng()*Math.PI*2, r=kind==='wood'?1:(.6+((source as {radius?:number}).radius??0)), spot={x:source.x+Math.cos(a)*r,z:source.z+Math.sin(a)*r};
+            options.push({action:'collect',score:(order?.kind==='collect'?.78:.26+g.intelligence*.12)-distance(c,source)*.008,target:passable(g,spot.x,spot.z)?spot:source});
+          }
+        }
+        // 畑（文明人から）：指示がなくても、実った作物の収穫や、耕す・植える仕事をする。
+        if(own&&own.field&&adult&&canUse(g,'field')&&usesTools(c)&&c.hunger<.75&&c.fatigue<.7){
+          const work=fieldWork(own);
+          if(work)options.push({action:'farm',score:(work==='harvest'?.5+c.hunger*.4:.3+g.intelligence*.15)-distance(c,own.field)*.01,target:fieldSpot(own,c)});
         }
         if(own&&(own.store??0)>.08&&c.hunger>.5){
           // 蓄えは集落の火のまわりで食べる（真ん中は混み合うので、少し離れた場所へ）。
@@ -1269,7 +1491,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
         // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
         const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
-        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
+        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='farm'||c.action==='castle'||c.action==='collect'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
         if(blocked&&!waypoint&&gap<reach+settle)arrived=true;
         else{
           // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
@@ -1332,6 +1554,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const nest=state.nests.find(n=>(availableNest(n,c)||n.vacantAt===undefined&&n.species===c.species)&&distance(n,c)<1.6);
         if(nest?.vacantAt!==undefined&&isAdult(c))occupy(nest,c);
         else if(nest)nest.strength=1;
+        // 家族：家のない大人は、大人の住人が二人未満の家に住みつく。大人が三人以上になった家からは、育った子が出ていく。
+        const house=state.nests.find(n=>(n.level??1)>=2&&n.species===c.species&&n.vacantAt===undefined&&distance(n,c)<2.4);
+        if(house&&isAdult(c)){
+          if(c.home===undefined&&adultsIn(house.id)<2)c.home=house.id;
+          else if(c.home!==undefined&&adultsIn(c.home)>2&&state.creatures.some(p=>p.home===c.home&&c.parents.includes(p.id)))c.home=undefined;
+        }
       }else if(c.action==='drink'){
         c.thirst=limit(c.thirst-dt*.28);
       }else if(c.action==='gather'){
@@ -1456,36 +1684,129 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }else if(c.action==='build'&&state.nests.some(n=>n.species===c.species&&n.level===2&&homeTown(c)?.order?.kind==='house'&&homeTown(c)?.order?.target===n.id&&distance(n,c)<1.9)){
         // 大きな家（段階12）：リーダーの指示で、小屋を大きな家に建て替える。
         const own=homeTown(c)!, hut=state.nests.find(n=>n.id===own.order!.target)!;
-        hut.progress=(hut.progress??0)+dt*.006*(.5+g.intelligence);hut.strength=1;c.fatigue=limit(c.fatigue+dt*.006);
-        if(hut.progress>=1){
-          hut.level=3;hut.progress=0;own.order=undefined;c.rethink=0;
-          record({t:state.elapsed,type:'house',id:hut.id,generation:c.generation,species:c.species,other:own.id});
+        // 資材が足りなければ、指示を取り下げる（リーダーが資材集めを指示し直す）。
+        if(hut.paid!==3&&!pay(own,COSTS.big)){own.order=undefined;c.rethink=0;}
+        else{
+          hut.paid=3;
+          hut.progress=(hut.progress??0)+dt*.006*(.5+g.intelligence);hut.strength=1;c.fatigue=limit(c.fatigue+dt*.006);
+          if(hut.progress>=1){
+            hut.level=3;hut.progress=0;own.order=undefined;c.rethink=0;
+            record({t:state.elapsed,type:'house',id:hut.id,generation:c.generation,species:c.species,other:own.id});
+          }
+        }
+      }else if(c.action==='collect'){
+        const own=homeTown(c);
+        if(!own){c.load=undefined;c.work=undefined;c.rethink=0;}
+        else if(c.load!==undefined){
+          // 集落の中心のそばに積む。木は1本で2つ分。
+          if(distance(c,own)<3.6){own.stock??={};own.stock[c.load]=Math.min(20,stockOf(own,c.load)+(c.load==='wood'?2:1));c.load=undefined;c.rethink=0;}
+          else c.rethink=0;
+        }else{
+          // 木を切る・岩を割る・草を刈る（約6秒）。切った木はなくなる。
+          const tree=nearest(c,standingTrees().filter(tr=>distance(tr,c)<1.9));
+          const rock=land.features.find(f=>f.type==='rock'&&Math.hypot(f.x-c.x,f.z-c.z)<f.radius+1.3);
+          const grass=land.features.find(f=>(f.type==='grass'||f.type==='reed')&&Math.hypot(f.x-c.x,f.z-c.z)<1.4);
+          const kind:Material|undefined=lacking(own)==='wood'&&tree?'wood':lacking(own)==='stone'&&rock?'stone':lacking(own)==='straw'&&grass?'straw':tree?'wood':rock?'stone':grass?'straw':undefined;
+          if(!kind){c.work=undefined;c.rethink=0;}
+          else{
+            c.work=(c.work??0)+dt;c.fatigue=limit(c.fatigue+dt*.006);
+            if(c.work>=6){c.work=undefined;c.load=kind;c.rethink=0;if(kind==='wood'&&tree)fell(tree);}
+          }
+        }
+      }else if(c.action==='farm'){
+        // 畑仕事：耕す → 植える → （育つのを待つ）→ 収穫して集落の蓄えにする。
+        const own=homeTown(c), f=own?.field;
+        if(!own||!f||Math.hypot(f.x-c.x,f.z-c.z)>FIELD_HALF+1.2){c.rethink=0;}
+        else if(f.till<1&&standingTrees().some(tr=>Math.max(Math.abs(tr.x-f.x),Math.abs(tr.z-f.z))<FIELD_HALF+.4)){
+          // 畑にする場所の木を切り倒してから耕す。
+          const tr=nearest(c,standingTrees().filter(tr=>Math.max(Math.abs(tr.x-f.x),Math.abs(tr.z-f.z))<FIELD_HALF+.4))!;
+          c.work=(c.work??0)+dt;
+          if(c.work>=5){c.work=undefined;fell(tr);own.stock??={};own.stock.wood=stockOf(own,'wood')+2;}
+        }else if(f.till<1){
+          f.till=Math.min(1,f.till+dt*.009*(.5+g.strength));c.fatigue=limit(c.fatigue+dt*.006);
+          if(f.till>=1){record({t:state.elapsed,type:'field',id:c.id,generation:c.generation,species:c.species,other:own.id});c.rethink=0;}
+        }else if(f.crop<=0){f.crop=.02;c.rethink=0;}
+        else if(f.crop>=1){
+          f.crop=0;f.harvests=(f.harvests??0)+1;own.store=limit((own.store??0)+.45);c.hunger=limit(c.hunger-.2);c.rethink=0;
+          if(own.order?.kind==='farm')own.order=undefined;
+          record({t:state.elapsed,type:'harvest',id:c.id,generation:c.generation,species:c.species,other:own.id});
+        }else c.rethink=0;
+      }else if(c.action==='castle'){
+        // 城作り：土台の石垣、白い壁、屋根を少しずつ積み上げる。
+        const own=homeTown(c), k=own?.castle;
+        const timber=k?nearest(k,standingTrees().filter(tr=>distance(tr,k)<CASTLE_RADIUS+.8)):undefined;
+        if(!own||!k||k.progress>=1||Math.hypot(k.x-c.x,k.z-c.z)>CASTLE_RADIUS+1.3){c.rethink=0;}
+        else if(timber){
+          // 城を築く前に、その場所の木を切り倒す。
+          c.work=(c.work??0)+dt;c.fatigue=limit(c.fatigue+dt*.007);
+          if(c.work>=5){c.work=undefined;fell(timber);own.stock??={};own.stock.wood=stockOf(own,'wood')+2;}
+        }else{
+          const before=k.progress, due=Math.min(3,Math.floor(k.progress*3)+1);
+          // 城の資材は3回に分けて払う。足りなければ、指示を取り下げる。
+          if((k.paid??0)<due&&pay(own,COSTS.castle))k.paid=(k.paid??0)+1;
+          if((k.paid??0)<due){own.order=undefined;c.rethink=0;}
+          else{
+            k.progress=Math.min(1,k.progress+dt*.0016*(.5+g.strength));c.fatigue=limit(c.fatigue+dt*.007);
+            if(before<.3&&k.progress>=.3)raiseCastle(k);
+            if(k.progress>=1){own.order=undefined;c.rethink=0;record({t:state.elapsed,type:'castle',id:c.id,generation:c.generation,species:c.species,other:own.id});}
+          }
         }
       }else if(c.action==='fish'){
         // 釣り：水辺で道具を使って魚をとる。とれた魚は自分で食べ、残りは集落の蓄えになる。
         const own=homeTown(c);
         c.roasting=(c.roasting??14)-dt;
         if(c.roasting<=0){
-          c.roasting=undefined;c.hunger=limit(c.hunger-.12);c.rethink=0;
-          if(own)own.store=limit((own.store??0)+.05);
+          c.roasting=undefined;c.rethink=0;
+          // 近くの水の中に本物の魚がいれば釣り上げる。とった魚は集落へ持ち帰り、火で焼いて食べる。
+          const catchable=state.creatures.filter(p=>waterOnly(p.genes)&&p.health>0&&distance(p,c)<5.5);
+          const fish=nearest(c,catchable);
+          if(fish&&state.creatures.filter(p=>p.species===fish.species).length>2&&rng()<.7){
+            fish.health=0;
+            record({t:state.elapsed,type:'death',id:fish.id,generation:fish.generation,cause:'predation',species:fish.species});
+            if(own){c.meat=.4;c.hunger=limit(c.hunger-.08);own.store=limit((own.store??0)+.05);}else c.hunger=limit(c.hunger-.3);
+            if(!state.history.log.some(e=>e.type==='catch'&&e.species===c.species))record({t:state.elapsed,type:'catch',id:c.id,generation:c.generation,species:c.species,other:fish.species});
+          }else{
+            // 水辺の魚の群れから釣り上げる。群れが少なければ、小さな貝や小魚で少しだけ。
+            const school=nearest(c,(state.fish??[]).filter(f=>f.amount>=.25&&distance(f,c)<6.5));
+            if(school&&rng()<.75){
+              school.amount-=.25;
+              // 釣った魚の一部は集落の蓄えに、残りは持ち帰って焼く。
+              if(own){c.meat=.35;c.hunger=limit(c.hunger-.06);own.store=limit((own.store??0)+.05);}else c.hunger=limit(c.hunger-.25);
+              if(!state.history.log.some(e=>e.type==='catch'&&e.species===c.species))record({t:state.elapsed,type:'catch',id:c.id,generation:c.generation,species:c.species});
+            }else{
+              c.hunger=limit(c.hunger-.05);
+              if(own)own.store=limit((own.store??0)+.02);
+            }
+          }
         }
       }else if(c.action==='fence'){
         const own=homeTown(c);
-        if(own&&(own.fence??0)<1){
+        if(own&&(own.fence??0)<1&&!own.fencePaid&&!pay(own,COSTS.fence)){own.order=undefined;c.rethink=0;}
+        else if(own&&(own.fence??0)<1){
+          own.fencePaid=true;
           own.fence=Math.min(1,(own.fence??0)+dt*.0026*(.5+g.strength));c.fatigue=limit(c.fatigue+dt*.006);
           if(own.fence>=1){own.order=undefined;c.rethink=0;record({t:state.elapsed,type:'fenced',id:own.id,generation:c.generation,species:c.species});}
         }else c.rethink=0;
       }else if(c.action==='build'){
-        const site=state.nests.find(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,c)<1.6);
-        if(site){
+        const site=state.nests.find(n=>n.vacantAt===undefined&&n.species===c.species&&(n.level??1)<2&&distance(n,c)<1.6&&roomForHouse(n));
+        // 整地（段階13）：家を建てる場所の木を先に切り倒す。切った木は資材になる。
+        const stump=site?nearest(site,standingTrees().filter(tr=>distance(tr,site)<CLEAR_RADIUS)):undefined;
+        const own=site?homeTown(c):undefined;
+        if(site&&stump){
+          c.work=(c.work??0)+dt;c.fatigue=limit(c.fatigue+dt*.007);
+          if(c.work>=5){c.work=undefined;fell(stump);if(own){own.stock??={};own.stock.wood=stockOf(own,'wood')+2;}}
+        }else if(site&&site.paid!==2&&!pay(own,COSTS.house)){c.rethink=0;}
+        else if(site){
+          site.paid=2;
           site.progress=(site.progress??0)+dt*.007*(.5+g.intelligence);c.fatigue=limit(c.fatigue+dt*.006);
           if(site.progress>=1){
             site.level=2;site.progress=0;site.strength=1;
             const sp=speciesOf(c);
             record({t:state.elapsed,type:'dwelling',id:site.id,generation:c.generation,species:c.species});
             // 同じ種族の住居が近くに3軒以上集まり、まだ集落がなければ集落が生まれる。
-            const homes=state.nests.filter(n=>n.species===c.species&&(n.level??1)>=2&&distance(n,site)<8);
-            if(sp&&homes.length>=3&&!towns.some(t=>t.abandoned===undefined&&distance(t,site)<10)&&towns.filter(t=>t.abandoned===undefined).length<MAX_SETTLEMENTS){
+            const homes=state.nests.filter(n=>n.species===c.species&&(n.level??1)>=2&&distance(n,site)<TOWN_RADIUS);
+            // 新しい集落は、ほかの集落から十分に離れた場所にだけ生まれる（近すぎると境で争いになるため）。
+            if(sp&&homes.length>=3&&!towns.some(t=>t.abandoned===undefined&&distance(t,site)<TOWN_GAP)&&towns.filter(t=>t.abandoned===undefined).length<MAX_SETTLEMENTS){
               const x=homes.reduce((s,n)=>s+n.x,0)/homes.length, z=homes.reduce((s,n)=>s+n.z,0)/homes.length;
               const town:Settlement={id:towns.reduce((m,t)=>Math.max(m,t.id+1),0),species:c.species,x,z,founded:state.elapsed};
               towns.push(town);foundCulture(town);

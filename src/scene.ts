@@ -1,8 +1,12 @@
 import * as T from 'three';
 import { terrain, random, preset, type Point, type Settings } from './world';
-import { FENCE_RADIUS, MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
+import { CASTLE_RADIUS, FENCE_RADIUS, FIELD_HALF, TOWN_RADIUS, MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
 /** 柵1周の杭の数。 */
-const FENCE_POSTS=36;
+const FENCE_POSTS=60;
+/** 畑の畝の数と、1本の畝に植える作物の数。 */
+const FIELD_ROWS=5, FIELD_COLS=5;
+/** 道1本を地面に沿わせるための区切りの数と、資材置き場に積む見た目の上限。 */
+const ROAD_PIECES=8, PILE=8;
 import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
 import { creatureView, setNightGlow } from './creatures';
@@ -14,6 +18,8 @@ import { markInfluence, type TerrainMark } from './weathering';
 import { islandFogDensity, overviewWeight } from './weather-visibility';
 import { MAX_FRUIT, SNAG_TIME } from './nature';
 import { formOf } from './species';
+/** 文明人のふつうの体の大きさ。家の大きさの基準（この体格で、戸口がちょうど背丈くらい）。 */
+const HUMAN_BODY=.85;
 import { archetype } from './bestiary';
 
 export function makeScene(host:HTMLElement) {
@@ -52,8 +58,14 @@ export function makeScene(host:HTMLElement) {
   let blaze:T.InstancedMesh|undefined, eggMesh:T.InstancedMesh|undefined;
   let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
   // 進化の段階ごとの住まい：枝の小屋・皮のテント・竪穴住居・高床の家・石とれんがの家。
-  let lodges:T.InstancedMesh|undefined, tents:T.InstancedMesh|undefined, thatch:T.InstancedMesh|undefined, pits:T.InstancedMesh|undefined,
+  let doors:T.InstancedMesh|undefined, lodges:T.InstancedMesh|undefined, tents:T.InstancedMesh|undefined, thatch:T.InstancedMesh|undefined, pits:T.InstancedMesh|undefined,
     boxes:T.InstancedMesh|undefined, gables:T.InstancedMesh|undefined, stilts:T.InstancedMesh|undefined, bricks:T.InstancedMesh|undefined, tiles:T.InstancedMesh|undefined;
+  // 畑（土・畝・作物・実った野菜）と城（石垣・白壁・屋根）。
+  let soils:T.InstancedMesh|undefined, ridges:T.InstancedMesh|undefined, crops:T.InstancedMesh|undefined, veggies:T.InstancedMesh|undefined,
+    stoneBase:T.InstancedMesh|undefined, castleWalls:T.InstancedMesh|undefined, castleRoofs:T.InstancedMesh|undefined;
+  // 道と整地した家の土台、集落の資材置き場（丸太・石・藁束）。
+  let fishMesh:T.InstancedMesh|undefined;
+  let roads:T.InstancedMesh|undefined, pads:T.InstancedMesh|undefined, logs:T.InstancedMesh|undefined, rubble:T.InstancedMesh|undefined, sheaves:T.InstancedMesh|undefined;
   let poles:T.InstancedMesh|undefined, flags:T.InstancedMesh|undefined, stones:T.InstancedMesh|undefined;
   let mounds:T.InstancedMesh|undefined, holes:T.InstancedMesh|undefined, roasts:T.InstancedMesh|undefined, posts:T.InstancedMesh|undefined, rails:T.InstancedMesh|undefined;
   const fireMaterial=new T.MeshBasicMaterial({color:0xffa24a});
@@ -128,7 +140,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=lodges=tents=thatch=pits=boxes=gables=stilts=bricks=tiles=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=posts=rails=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
+    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=doors=fishMesh=roads=pads=logs=rubble=sheaves=soils=ridges=crops=veggies=stoneBase=castleWalls=castleRoofs=lodges=tents=thatch=pits=boxes=gables=stilts=bricks=tiles=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=posts=rails=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   let treePine=(tint:number)=>tint<.53;
@@ -362,6 +374,7 @@ export function makeScene(host:HTMLElement) {
     const gableGeo=new T.ExtrudeGeometry(ridge,{depth:1,bevelEnabled:false});gableGeo.translate(0,0,-.5);
     lodges=new T.InstancedMesh(new T.ConeGeometry(1,1,5,1,true),new T.MeshStandardMaterial({color:0x6e5434,roughness:1,flatShading:true,side:T.DoubleSide}),MAX_NESTS);
     tents=new T.InstancedMesh(new T.ConeGeometry(1,1,7),rough(0xc9a477),MAX_NESTS);
+    doors=new T.InstancedMesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial({color:0x1a120c}),MAX_NESTS);
     thatch=new T.InstancedMesh(new T.ConeGeometry(1,1,10),rough(0xb59a5a),MAX_NESTS);
     pits=new T.InstancedMesh(new T.CylinderGeometry(1,1.04,1,10),rough(0x6a5038),MAX_NESTS);
     boxes=new T.InstancedMesh(new T.BoxGeometry(1,1,1),rough(0xa98a5e),MAX_NESTS);
@@ -369,7 +382,30 @@ export function makeScene(host:HTMLElement) {
     stilts=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,5),rough(0x5e4630),MAX_NESTS*4);
     bricks=new T.InstancedMesh(new T.BoxGeometry(1,1,1),rough(0xd8c6a2),MAX_NESTS*2);
     tiles=new T.InstancedMesh(gableGeo,rough(0xa04a32),MAX_NESTS*2);
-    for(const m of [lodges,tents,thatch,pits,boxes,gables,stilts,bricks,tiles]){m.count=0;m.frustumCulled=false;island.add(m);}
+    for(const m of [doors,lodges,tents,thatch,pits,boxes,gables,stilts,bricks,tiles]){m.count=0;m.frustumCulled=false;island.add(m);}
+    soils=new T.InstancedMesh(new T.BoxGeometry(1,1,1),rough(0x6b4a2e),MAX_SETTLEMENTS);
+    ridges=new T.InstancedMesh(new T.BoxGeometry(1,1,1),rough(0x5a3c24),MAX_SETTLEMENTS*FIELD_ROWS);
+    crops=new T.InstancedMesh(new T.IcosahedronGeometry(1,0),rough(0x5fae45),MAX_SETTLEMENTS*FIELD_ROWS*FIELD_COLS);
+    veggies=new T.InstancedMesh(new T.IcosahedronGeometry(1,0),new T.MeshStandardMaterial({roughness:.6}),MAX_SETTLEMENTS*FIELD_ROWS*FIELD_COLS);
+    // 城の石垣：上がすぼまった四角い台（4角の円柱を45度回したもの）。屋根は4角の円錐。
+    const frustum=new T.CylinderGeometry(.82,1,1,4);frustum.rotateY(Math.PI/4);
+    const pyramid=new T.ConeGeometry(1,1,4);pyramid.rotateY(Math.PI/4);
+    stoneBase=new T.InstancedMesh(frustum,rough(0x8f8a80),MAX_SETTLEMENTS);
+    castleWalls=new T.InstancedMesh(new T.BoxGeometry(1,1,1),rough(0xf1ede4),MAX_SETTLEMENTS*3);
+    castleRoofs=new T.InstancedMesh(pyramid,rough(0x3d4a5c),MAX_SETTLEMENTS*3);
+    for(const m of [soils,ridges,crops,veggies,stoneBase,castleWalls,castleRoofs]){m.count=0;m.frustumCulled=false;island.add(m);}
+    roads=new T.InstancedMesh(new T.BoxGeometry(1,1,1),rough(0x9b8463),MAX_SETTLEMENTS*MAX_NESTS*ROAD_PIECES);
+    pads=new T.InstancedMesh(new T.CylinderGeometry(1,1.06,1,14),rough(0x8c7656),MAX_NESTS);
+    const log=new T.CylinderGeometry(1,1,1,7);log.rotateZ(Math.PI/2);
+    logs=new T.InstancedMesh(log,rough(0x7a5634),MAX_SETTLEMENTS*PILE);
+    rubble=new T.InstancedMesh(new T.DodecahedronGeometry(1,0),rough(0x9a958b),MAX_SETTLEMENTS*PILE);
+    sheaves=new T.InstancedMesh(new T.CylinderGeometry(.8,1,1,7),rough(0xd8bf6a),MAX_SETTLEMENTS*PILE);
+    for(const m of [roads,pads,logs,rubble,sheaves]){m.count=0;m.frustumCulled=false;island.add(m);}
+    // 水辺の魚の群れ：水面の少し下を、輪を描いて泳ぐ小さな魚。
+    const fishBody=new T.SphereGeometry(1,7,5);fishBody.scale(.35,.22,1);
+    fishMesh=new T.InstancedMesh(fishBody,new T.MeshStandardMaterial({color:0xd8823a,roughness:.5}),8*4);
+    fishMesh.count=0;fishMesh.frustumCulled=false;fishMesh.renderOrder=1;island.add(fishMesh);
+
     fires=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,MAX_SETTLEMENTS);
     // 集落の文化（段階9）：飾りの色の旗、風習が「旗」なら旗を増やし、「石の輪」なら火を石で囲む。
     poles=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,5),new T.MeshStandardMaterial({color:0x6b5032,roughness:1}),MAX_SETTLEMENTS*4);
@@ -497,12 +533,16 @@ export function makeScene(host:HTMLElement) {
           });
           eggMesh.count=list.length;eggMesh.instanceMatrix.needsUpdate=true;if(eggMesh.instanceColor)eggMesh.instanceColor.needsUpdate=true;
         }
-        if(nests&&walls&&roofs&&lodges&&tents&&thatch&&pits&&boxes&&gables&&stilts&&bricks&&tiles){
+        if(nests&&walls&&roofs&&doors&&lodges&&tents&&thatch&&pits&&boxes&&gables&&stilts&&bricks&&tiles){
           const list=state.nests.slice(0,MAX_NESTS);
           // 巣の持ち主の種族の進化の段階（図鑑の型）。型のない昔の系統は0（これまでの丸い小屋）。
-          const stageOf=new Map<number,number>();
+          const stageOf=new Map<number,number>(), D=doors, P=pads!;
+          // 住人の体の大きさ（種族ごとの平均）。家は住人が中に入れる大きさにする。
+          const sizeOf=new Map<number,{sum:number;n:number}>();
+          for(const cr of state.creatures){const e=sizeOf.get(cr.species)??{sum:0,n:0};e.sum+=bodySize(cr.genes);e.n++;sizeOf.set(cr.species,e);}
+          const fit=(id:number)=>{const e=sizeOf.get(id);return e?Math.max(.7,Math.min(2.5,e.sum/e.n/HUMAN_BODY)):1;};
           for(const sp of [...(state.speciesArchive??[]),...state.species])stageOf.set(sp.id,archetype(formOf(sp.key))?.primate??0);
-          const c={n1:0,n2:0,lodge:0,tent:0,thatch:0,pit:0,box:0,gable:0,stilt:0,brick:0,tile:0};
+          const c={n1:0,n2:0,lodge:0,tent:0,thatch:0,pit:0,box:0,gable:0,stilt:0,brick:0,tile:0,door:0,pad:0};
           const hut=new T.Object3D();
           const put=(mesh:T.InstancedMesh,key:keyof typeof c,x:number,y:number,z:number,sx:number,sy:number,sz:number,turn:number)=>{
             hut.position.set(x,y,z);hut.scale.set(sx,sy,sz);hut.rotation.set(0,turn,0);hut.updateMatrix();mesh.setMatrixAt(c[key]++,hut.matrix);
@@ -521,39 +561,45 @@ export function makeScene(host:HTMLElement) {
               continue;
             }
             const big=level>=3;
-            const along=(d:number)=>({x:n.x+Math.cos(turn)*d,z:n.z-Math.sin(turn)*d});
+            // 段階13：家は人が中に入れる大きさ（これまでの約2.3倍）。形は家の中心からの位置で決め、まとめて大きくする。
+            const K=(big?2.2:2.4)*fit(n.species), cs=Math.cos(turn), sn=Math.sin(turn);
+            // 朽ちかけた家（誰も住まなくなって時間がたった家）は、低く崩れて見える。
+            const ruin=Math.max(0,Math.min(1,(.5-n.strength)/.5)), sag=1-ruin*.55;
+            const L=(mesh:T.InstancedMesh,key:keyof typeof c,lx:number,ly:number,lz:number,sx:number,sy:number,sz:number)=>{
+              const x=n.x+(cs*lx+sn*lz)*K, z=n.z+(-sn*lx+cs*lz)*K;
+              put(mesh,key,x,y+ly*K*sag,z,sx*K*(1+ruin*.1),sy*K*sag,sz*K*(1+ruin*.1),turn);
+            };
+            // 整地した土台：家の下の平らな土の円。
+            {const pr=(big?1.05:.72)*K;hut.position.set(n.x,y+.03,n.z);hut.scale.set(pr,.08,pr);hut.rotation.set(0,0,0);hut.updateMatrix();P.setMatrixAt(c.pad++,hut.matrix);}
+            // 入口：家の正面の暗い戸口。
+            const door=(lz:number,w:number,h:number,ly=0)=>L(D,'door',0,ly+h/2,lz+.012,w,h,.02);
             if(stage===0){
-              // 型のない昔の系統：丸い壁と円錐の屋根。
-              // 壁と屋根は同じ番号を使う。
-              if(big){put(walls,'n2',n.x,y+.42,n.z,.86,.84,.86,turn);c.n2--;put(roofs,'n2',n.x,y+1.22,n.z,1.12,.78,1.12,turn);}
-              else{put(walls,'n2',n.x,y+.28,n.z,.5,.56,.5,turn);c.n2--;put(roofs,'n2',n.x,y+.82,n.z,.66,.55,.66,turn);}
+              // 型のない昔の系統：丸い壁と円錐の屋根。壁と屋根は同じ番号を使う。
+              if(big){L(walls,'n2',0,.42,0,.86,.84,.86);c.n2--;L(roofs,'n2',0,1.22,0,1.12,.78,1.12);door(.86,.26,.5);}
+              else{L(walls,'n2',0,.28,0,.5,.56,.5);c.n2--;L(roofs,'n2',0,.82,0,.66,.55,.66);door(.5,.2,.4);}
             }else if(stage<=3){
               // 猿・原人（ふつうは家を建てないが、昔の世界から移した場合など）：枝を立てかけた小屋。
-              const k=big?1.35:1;put(lodges,'lodge',n.x,y+.45*k,n.z,.62*k,.9*k,.62*k,turn);
+              L(lodges,'lodge',0,.45,0,.62,.9,.62);
             }else if(stage===4){
               // 初期人類：骨の柱に獣の皮をかぶせたテント。大きな家は二つ並ぶ。
-              put(tents,'tent',n.x,y+.6,n.z,.55,1.2,.55,turn);
-              if(big){const p=along(.95);put(tents,'tent',p.x,land.height(p.x,p.z)+.5,p.z,.45,1,.45,turn);}
+              L(tents,'tent',0,.6,0,.55,1.2,.55);door(.3,.18,.45);
+              if(big){L(tents,'tent',.95,.5,0,.45,1,.45);}
             }else if(stage===5&&!big){
               // 人類：地面を掘り下げた竪穴住居（低い土の縁と、地面まで届く茅葺き屋根）。
-              put(pits,'pit',n.x,y+.06,n.z,.7,.16,.7,turn);put(thatch,'thatch',n.x,y+.62,n.z,.82,1.05,.82,turn);
+              L(pits,'pit',0,.06,0,.7,.16,.7);L(thatch,'thatch',0,.62,0,.82,1.05,.82);door(.5,.18,.32);
             }else if(stage===5){
               // 人類の大きな家：高床式（4本の柱の上の板の部屋と茅の切妻屋根）。
-              for(const [dx,dz] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
-                const lx=dx*.5, lz=dz*.36, ox=n.x+Math.cos(turn)*lx+Math.sin(turn)*lz, oz=n.z-Math.sin(turn)*lx+Math.cos(turn)*lz;
-                put(stilts,'stilt',ox,y+.35,oz,.06,.7,.06,turn);
-              }
-              put(boxes,'box',n.x,y+.98,n.z,1.15,.55,.85,turn);put(gables,'gable',n.x,y+1.25,n.z,1.4,1.7,1.05,turn);
+              for(const [dx,dz] of [[-1,-1],[1,-1],[1,1],[-1,1]])L(stilts,'stilt',dx*.5,.35,dz*.36,.06,.7,.06);
+              L(boxes,'box',0,.98,0,1.15,.55,.85);L(gables,'gable',0,1.25,0,1.4,1.7,1.05);door(.425,.24,.4,.72);
             }else{
               // 文明人：石とれんがの家と、赤い瓦の切妻屋根。大きな家は二階建て。
-              const h=big?1.5:.75;
-              put(bricks,'brick',n.x,y+h/2,n.z,big?1.5:.95,h,big?1.1:.75,turn);
-              put(tiles,'tile',n.x,y+h,n.z,big?1.75:1.15,big?1.3:.9,big?1.3:.92,turn);
+              const h=big?1.5:.75, d=big?1.1:.75;
+              L(bricks,'brick',0,h/2,0,big?1.5:.95,h,d);L(tiles,'tile',0,h,0,big?1.75:1.15,big?1.3:.9,big?1.3:.92);door(d/2,.2,.42);
             }
           }
           nests.count=c.n1;walls.count=roofs.count=c.n2;
-          lodges.count=c.lodge;tents.count=c.tent;thatch.count=c.thatch;pits.count=c.pit;boxes.count=c.box;gables.count=c.gable;stilts.count=c.stilt;bricks.count=c.brick;tiles.count=c.tile;
-          for(const m of [nests,walls,roofs,lodges,tents,thatch,pits,boxes,gables,stilts,bricks,tiles])m.instanceMatrix.needsUpdate=true;
+          doors.count=c.door;pads!.count=c.pad;pads!.instanceMatrix.needsUpdate=true;lodges.count=c.lodge;tents.count=c.tent;thatch.count=c.thatch;pits.count=c.pit;boxes.count=c.box;gables.count=c.gable;stilts.count=c.stilt;bricks.count=c.brick;tiles.count=c.tile;
+          for(const m of [nests,walls,roofs,doors,lodges,tents,thatch,pits,boxes,gables,stilts,bricks,tiles])m.instanceMatrix.needsUpdate=true;
         }
         if(posts&&rails){
           // 柵（段階12）：集落のまわりに、できた分だけ杭と横木を並べる。
@@ -572,6 +618,79 @@ export function makeScene(host:HTMLElement) {
           }
           posts.count=p;rails.count=q;posts.instanceMatrix.needsUpdate=rails.instanceMatrix.needsUpdate=true;
         }
+        const roadMesh=roads, logMesh=logs, rubbleMesh=rubble, sheafMesh=sheaves;
+        if(soils&&ridges&&crops&&veggies&&stoneBase&&castleWalls&&castleRoofs&&roadMesh&&logMesh&&rubbleMesh&&sheafMesh){
+          const live=(state.settlements??[]).filter(t=>t.abandoned===undefined);
+          const part=new T.Object3D(), vegColor=new T.Color(), W=castleWalls, R=castleRoofs, roads=roadMesh, logs=logMesh, rubble=rubbleMesh, sheaves=sheafMesh;let a=0,b=0,cc=0,v=0,k1=0,k2=0,k3=0,rd=0,lg=0,rb=0,sh=0;
+          const put=(mesh:T.InstancedMesh,i:number,x:number,y:number,z:number,sx:number,sy:number,sz:number)=>{part.position.set(x,y,z);part.scale.set(sx,sy,sz);part.updateMatrix();mesh.setMatrixAt(i,part.matrix);};
+          for(const t of live){
+            const f=t.field;
+            if(f&&f.till>0){
+              // 畑：耕した分だけ畝が並び、植えた作物が育ち、実ると赤や橙の野菜がのぞく。
+              const y=land.height(f.x,f.z);part.rotation.set(0,0,0);
+              put(soils,a++,f.x,y+.02,f.z,FIELD_HALF*2,.05,FIELD_HALF*2);
+              const rows=Math.ceil(f.till*FIELD_ROWS);
+              for(let r=0;r<rows;r++){
+                const rz=f.z-FIELD_HALF+(r+.5)*FIELD_HALF*2/FIELD_ROWS;
+                put(ridges,b++,f.x,y+.07,rz,FIELD_HALF*1.9,.07,.22);
+                if(f.till>=1&&f.crop>0)for(let q=0;q<FIELD_COLS;q++){
+                  const rx=f.x-FIELD_HALF+(q+.5)*FIELD_HALF*2/FIELD_COLS, size=.05+.15*f.crop;
+                  put(crops,cc++,rx,y+.1+size*.8,rz,size,size*1.2,size);
+                  if(f.crop>=.75){veggies.setColorAt(v,vegColor.setHSL((r*3+q)%4<2?.02:.08,.75,.5));put(veggies,v++,rx+.07,y+.14,rz+.06,.07,.07,.07);}
+                }
+              }
+            }
+            // 道：集落の中心から、それぞれの家の戸口の前まで、地面に沿って踏み固めた土の道。
+            const town=t;
+            for(const n of state.nests.filter(n=>n.species===town.species&&(n.level??1)>=2&&Math.hypot(n.x-town.x,n.z-town.z)<TOWN_RADIUS)){
+              const dx=n.x-t.x, dz=n.z-t.z, len=Math.hypot(dx,dz)-1.4;
+              if(len<.5)continue;
+              const ang=Math.atan2(dx,dz), step=len/ROAD_PIECES;
+              for(let i=0;i<ROAD_PIECES;i++){
+                const f=(i+.5)*step, x=t.x+dx/Math.hypot(dx,dz)*f, z=t.z+dz/Math.hypot(dx,dz)*f, yy=land.height(x,z);
+                if(yy<-.1)continue;
+                part.position.set(x,yy+.025,z);part.rotation.set(0,ang,0);part.scale.set(.75,.04,step*1.05);part.updateMatrix();roads.setMatrixAt(rd++,part.matrix);
+              }
+            }
+            // 資材置き場：集めた木は丸太、石は石の山、藁は束にして積む。
+            const pile=(kind:'wood'|'stone'|'straw',mesh:T.InstancedMesh,count:number,a0:number)=>{
+              const n=Math.min(PILE,Math.ceil(count));
+              const cx=t.x+Math.cos(a0+t.id)*2.2, cz=t.z+Math.sin(a0+t.id)*2.2, yy=land.height(cx,cz);
+              for(let i=0;i<n;i++){
+                const row=Math.floor(i/3), col=i%3-1;
+                part.rotation.set(0,a0+t.id,0);
+                if(kind==='wood'){part.position.set(cx+col*.05,yy+.1+row*.17,cz+col*.18);part.scale.set(.42,.08,.08);}
+                else if(kind==='stone'){part.position.set(cx+col*.17,yy+.08+row*.12,cz+(i%2)*.12);part.scale.set(.1,.08,.1);}
+                else{part.position.set(cx+col*.17,yy+.13+row*.24,cz);part.scale.set(.09,.25,.09);}
+                part.updateMatrix();mesh.setMatrixAt(kind==='wood'?lg++:kind==='stone'?rb++:sh++,part.matrix);
+              }
+            };
+            pile('wood',logs,t.stock?.wood??0,0);pile('stone',rubble,t.stock?.stone??0,2.1);pile('straw',sheaves,t.stock?.straw??0,4.2);
+            part.rotation.set(0,0,0);
+            const k=t.castle;
+            if(k&&k.progress>0){
+              // 城：石垣 → 一層目の白壁と屋根 → 二層目 → 天守。できた分だけ積み上がる。
+              const y=land.height(k.x,k.z), p=k.progress, turn=t.id*.9, half=CASTLE_RADIUS*.95, F=CASTLE_RADIUS/1.3;
+              part.rotation.set(0,turn,0);
+              const baseH=.75*F*.8*Math.min(1,p/.3);
+              put(stoneBase,k1++,k.x,y+baseH/2,k.z,half*1.41,baseH,half*1.41);
+              let top=y+baseH;
+              const tiers:[number,number,number][]= [[.45,1.75,.55],[.68,1.25,.48],[.88,.85,.44]];
+              tiers.forEach(([at,w,h],i)=>{
+                if(p<at)return;
+                put(W,k2++,k.x,top+h*F/2,k.z,w*F,h*F,w*F*.85);
+                const roofAt=at+.1;
+                if(p>=Math.min(roofAt,1)||i===2&&p>=1){put(R,k3++,k.x,top+(h+.22)*F,k.z,w*.95*F,.48*F,w*.82*F);}
+                top+=(h+(i<2?.2:0))*F;
+              });
+            }
+          }
+          soils.count=a;ridges.count=b;crops.count=cc;veggies.count=v;stoneBase.count=k1;castleWalls.count=k2;castleRoofs.count=k3;
+          roads.count=rd;logs.count=lg;rubble.count=rb;sheaves.count=sh;
+          for(const m of [roads,logs,rubble,sheaves])m.instanceMatrix.needsUpdate=true;
+          for(const m of [soils,ridges,crops,veggies,stoneBase,castleWalls,castleRoofs])m.instanceMatrix.needsUpdate=true;
+          if(veggies.instanceColor)veggies.instanceColor.needsUpdate=true;
+        }
         if(mounds&&holes){
           const list=(state.caves??[]).slice(0,MAX_CAVES), part=new T.Object3D();
           list.forEach((v,i)=>{
@@ -587,6 +706,18 @@ export function makeScene(host:HTMLElement) {
       const rising=disaster?.kind==='flood'?Math.max(0,Math.min(1,(state!.elapsed-disaster.started)/60,(disaster.until-state!.elapsed)/60)):0;
       flood+=(rising-flood)*.05;
       if(lake)lake.position.y=flood*.5;
+      if(fishMesh){
+        const swim=new T.Object3D();let n=0;const time=now*.001;
+        for(const f of state!.fish??[]){
+          const shown=Math.round(f.amount*4);
+          for(let i=0;i<shown;i++){
+            const a=time*(.5+i*.07)+i*1.6+f.x, r=.55+i*.18;
+            swim.position.set(f.x+Math.cos(a)*r,flood*.5-.07-(i%2)*.05,f.z+Math.sin(a)*r);
+            swim.rotation.set(0,-a,0);swim.scale.setScalar(.16+(i%3)*.03);swim.updateMatrix();fishMesh.setMatrixAt(n++,swim.matrix);
+          }
+        }
+        fishMesh.count=n;fishMesh.instanceMatrix.needsUpdate=true;
+      }
       if(blaze){
         const flame=new T.Object3D();let n=0;
         if(disaster&&disaster.kind!=='flood'&&heat>0){
@@ -680,7 +811,9 @@ export function makeScene(host:HTMLElement) {
   }
   return {build,observe,draw,startMeteor,clearMeteor,setPreview(value:boolean){preview=value;},
     resetView(){rig.reset();},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
-    get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;}};
+    get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
+    /** 追尾中の生き物の家族：住む家と、その家の家族の人数。 */
+    familyOf(id:number){const c=state?.creatures.find(c=>c.id===id);if(c?.home===undefined||!state)return undefined;return {home:c.home,size:state.creatures.filter(p=>p.home===c.home).length};}};
 }
 
 function makeMeteor(radius:number,surface:number){

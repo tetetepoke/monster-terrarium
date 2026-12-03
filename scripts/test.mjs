@@ -600,24 +600,39 @@ try {
     const splitSpecies=splitWorld.state.species.find(s=>s.ancestor===base.species&&s.born>0);
     assert.ok(splitSpecies,'A species splits when two adult groups diverge');
     assert.ok(splitWorld.state.creatures.some(c=>c.species===splitSpecies.id));
-    // 長時間の運転で、卵が産まれて孵り、病気が流行して収まる。
+    // 長時間の運転で卵が産まれて孵る。感染と回復は別の条件で確認する。
     const seed=7703, settings={...preset(0,seed),mutation:30}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
-    const laid=new Set(), sickSeen=new Set();let hatched=0, recovered=0;
+    const laid=new Set();let hatched=0;
     for(let i=0;i<48000*3;i++){
       const before=new Set(st.eggs.map(e=>e.id));
       sim.step(.075,Math.cos(i/4000)*.5+.5);
       for(const e of st.eggs){laid.add(e.id);assert.ok(e.warmth<=1&&st.species.some(s=>s.id===e.species));}
       for(const id of before)if(!st.eggs.some(e=>e.id===id)&&st.creatures.some(c=>c.id===id))hatched++;
       if(i%100===0)for(const c of st.creatures){
-        if(c.sick){sickSeen.add(c.id);assert.ok(c.sick>0&&c.sick<=1&&!c.immune);}
-        if(c.immune&&sickSeen.has(c.id))recovered++;
+        if(c.sick)assert.ok(c.sick>0&&c.sick<=1&&!c.immune);
         assert.ok(c.genes.immunity>=0&&c.genes.immunity<=1);
       }
       assert.ok(st.creatures.length+st.eggs.length<=populationLimit(st));
     }
     assert.ok(laid.size>0&&hatched>0,`eggs laid ${laid.size}, hatched ${hatched}`);
     assert.ok([...laid].every(id=>id<st.nextId),'Eggs reserve unique ids');
-    assert.ok(sickSeen.size>0&&recovered>0,`sick ${sickSeen.size}, recovered ${recovered}`);
+    const clinic=ecosystem(seed,terrain(seed,settings),{...settings,disasters:0});
+    const patients=clinic.state.creatures;
+    const initial=patients[0];
+    for(const patient of patients){
+      Object.assign(patient,{x:initial.x,z:initial.z,species:initial.species,target:{x:initial.x,z:initial.z},
+        health:1,hunger:.1,thirst:.1,rethink:100,action:'sleep',cooldown:100});
+      patient.genes.immunity=0;
+    }
+    initial.genes.immunity=1;
+    initial.sick=.42;
+    let transmission=false;
+    for(let i=0;i<840;i++){
+      clinic.step(.075,1);
+      transmission ||= patients.slice(1).some(c=>c.sick!==undefined);
+    }
+    assert.ok(transmission,'Prolonged exposure can transmit disease');
+    assert.ok(initial.immune>0&&initial.sick===undefined,'A resistant individual recovers and acquires immunity');
     assert.ok(st.creatures.every(c=>st.species.find(s=>s.id===c.species)?.extinct===undefined));
     // 卵は親がいないと寒さで冷え、孵らない。
     const cold={...preset(3,7790),disasters:0}, cl=terrain(7790,cold), cw=ecosystem(7790,cl,cold);

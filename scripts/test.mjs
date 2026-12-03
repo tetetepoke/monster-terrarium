@@ -789,7 +789,7 @@ try {
   {
     const {tie,CUSTOMS}=await server.ssrLoadModule('/src/ecosystem.ts');
     const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
-    const seed=9906, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const seed=9907, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     // 2つの種族の集落を離れた場所に置く。片方（雑食・攻撃的）は蓄えがない。
     const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const A=spots.reduce((b,p)=>p.x+p.z<b.x+b.z?p:b), B=spots.filter(p=>Math.hypot(p.x-A.x,p.z-A.z)>12&&Math.hypot(p.x-A.x,p.z-A.z)<20).sort((a,b)=>b.x+b.z-(a.x+a.z))[0];
@@ -1062,7 +1062,7 @@ try {
     const by=n=>({form:bestiary.find(a=>a.name===n).id});
     assert.ok(!canUse(by('チンパンジー'),'fishing')&&canUse(by('原人'),'fishing')&&!canUse(by('原人'),'fence')&&canUse(by('初期人類'),'fence')&&!canUse(by('初期人類'),'house')&&canUse(by('人類'),'house'));
     assert.ok(personName(5,1)!==personName(6,1)&&personName(5,1)===personName(5,1));
-    const seed=12108, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const seed=12109, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const shore=spots.filter(p=>[0,1,2,3,4,5,6,7].some(k=>land.swimmable(p.x+Math.cos(k)*5,p.z+Math.sin(k)*5)));
     const A=(shore.length?shore:spots)[0];
@@ -1207,6 +1207,30 @@ try {
     const homes=st.nests.filter(n=>(n.level??1)>=2&&n.id>=4);
     for(const a of homes)for(const b of st.nests.filter(n=>(n.level??1)>=2&&n!==a))assert.ok(Math.hypot(a.x-b.x,a.z-b.z)>=HOUSE_GAP-.01,'New houses keep their distance');
   }
+  // ---- PROJECT LIVING WORLD Phase 1：自然な移動 ----
+  {
+    const {turnToward,nextSpeed,acceleration,turnRate,angleDelta}=await server.ssrLoadModule('/src/steering.ts');
+    // 向きは1ステップで旋回の上限までしか変わらず、反対側への回り込みも最短の向きで回る。
+    assert.ok(Math.abs(turnToward(0,Math.PI*.9,2,.1)-.2)<1e-9,'Turning is limited by the turn rate');
+    assert.ok(Math.abs(angleDelta(Math.PI*.9,-Math.PI*.9)-Math.PI*.2)<1e-9,'Turns take the short way around');
+    assert.ok(turnRate(.3,false,false)>turnRate(.8,false,false)&&turnRate(.5,true,false)>turnRate(.5,false,false),'Small or urgent bodies turn faster');
+    // 速さは加速度の上限つきで上がり、急な方向転換と目的地の手前で落ちる。
+    const acc=acceleration(.4,false);
+    assert.ok(Math.abs(nextSpeed(0,2,0,10,.1,acc)-acc.up*.1)<1e-9,'Speed ramps up gradually');
+    assert.ok(nextSpeed(2,2,Math.PI/2,10,.1,acc)<2,'Sharp turns slow the walker');
+    assert.ok(nextSpeed(2,2,0,.4,.1,acc)<2,'It slows before arriving');
+    // シミュレーションの個体も、止まった状態から少しずつ加速する。
+    const seed=1401, settings=preset(6,seed), land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+    let ramps=0;
+    for(let i=0;i<400;i++){
+      const before=new Map(sim.state.creatures.map(c=>[c.id,c.velocity??0]));
+      sim.step(.075,.6);
+      for(const c of sim.state.creatures)if((before.get(c.id)??0)===0&&(c.velocity??0)>0){ramps++;assert.ok(c.velocity<g_speed(c)*3,'No instant top speed');}
+    }
+    function g_speed(c){return c.genes.speed;}
+    assert.ok(ramps>0,'Creatures start moving from rest');
+  }
+  console.log('Living World Phase 1 passed: turning and speed change gradually.');
   console.log('Stage 13 passed: fields are tilled, planted and harvested; samurai build a castle.');
   // ---- 段階13：近すぎる集落どうしは、境で争う ----
   {

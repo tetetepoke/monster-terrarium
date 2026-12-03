@@ -797,6 +797,12 @@ export function makeScene(host:HTMLElement) {
         a.lift+=(lift-a.lift)*.08;
         p.y=Math.max(land.height(p.x,p.z),-.02)+a.lift;
         a.root.rotation.y+=Math.atan2(Math.sin(c.angle-a.root.rotation.y),Math.cos(c.angle-a.root.rotation.y))*.19;
+        // 坂では体を斜面に沿わせる（上り坂は頭を上げ、下り坂は頭を下げる）。飛んでいる・木の上・水中では傾けない。
+        if(a.root.rotation.order!=='YXZ')a.root.rotation.order='YXZ';
+        const yaw=a.root.rotation.y, fx=Math.sin(yaw)*.45, fz=Math.cos(yaw)*.45;
+        const grounded=!c.flying&&!tree&&land.height(p.x,p.z)>-.1;
+        const pitch=grounded?-Math.atan2(land.height(p.x+fx,p.z+fz)-land.height(p.x-fx,p.z-fz),.9)*.75:0;
+        a.root.rotation.x+=(Math.max(-.45,Math.min(.45,pitch))-a.root.rotation.x)*.12;
       }
       const kind=state?.species.find(s=>s.id===c.species);
       const holding=c.genes.arms&&c.genes.intelligence>.4&&kind?.tools!==undefined;

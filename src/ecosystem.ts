@@ -2,6 +2,7 @@ import { random, type Point, type Terrain, type Settings } from './world';
 import { averageGenes, geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
 import { SPECIATION, formOf, speciesKey, speciesName, twoGroups, type Species } from './species';
+import { acceleration, angleDelta, nextSpeed, turnRate, turnToward } from './steering';
 import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, archetypeByName, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
@@ -62,6 +63,8 @@ export type Creature = Point & {
   visit?:number; carry?:number;
   /** 持ち帰った獲物の肉（段階10）と、焼いている残り時間。 */
   meat?:number; roasting?:number;
+  /** 今の速さ（m/s、PROJECT LIVING WORLD Phase 1）。加速度の上限つきで変わる。 */
+  velocity?:number;
   /** 運んでいる資材（段階13）と、資材を集める作業の進み（秒）。 */
   load?:Material; work?:number;
   provisions?:{amount:number; nest:number};
@@ -1636,6 +1639,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const gap=distance(c,c.target);
       const reach=c.action==='contest'?1.26:c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.6:c.action==='climb'?.45+bodyRadius(g)+.3:c.action==='visit'?1.6:c.action==='gather'||c.action==='provision'||c.action==='pantry'?1.15:.58;
       c.moving=false;
+      const wasSpeed=c.velocity??0;
       let arrived=gap<=reach+.02;
       if(!arrived){
         const pace=(adult?1:.85)*(elder?.8:1);
@@ -1660,10 +1664,26 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
           // 抜けられない場合は下の「3秒近づけない」処理で回り道をする。
           const side=c.side??1;
+          // 自然な移動（PROJECT LIVING WORLD Phase 1）：通れる方向を選んだら、向きは旋回の速さの上限つきで、
+          // 速さは加速度の上限つきで変える。急な方向転換では速さを落とし、目的地の手前でゆるめる。
+          const urgent=c.action==='flee'||c.action==='hide'||c.action==='hunt';
+          const radius=bodyRadius(g);
           for(const offset of [0,.6*side,-.6*side,1.2*side,-1.2*side,1.8*side,-1.8*side]){
             const angle=direction+offset, step=offset===0?stride:Math.min(dt*speed*.7,gap);
-            const x=c.x+Math.sin(angle)*step,z=c.z+Math.cos(angle)*step;
-            if(free(x,z)){c.x=x;c.z=z;c.angle=angle;c.moving=true;if(offset)c.side=Math.sign(offset);break;}
+            if(!free(c.x+Math.sin(angle)*step,c.z+Math.cos(angle)*step))continue;
+            const turning=angleDelta(c.angle,angle);
+            const v=nextSpeed(c.velocity??0,speed*(offset===0?1:.7),turning,waypoint?distance(c,waypoint)+1.5:gap-reach,dt,acceleration(radius,urgent));
+            const heading=turnToward(c.angle,angle,turnRate(radius,urgent,!!c.flying),dt);
+            const move=Math.min(v*dt,step);
+            // 向きを変えている途中の向きに進めるならそちらへ、ふさがっていれば選んだ方向へ進む（めり込まないように）。
+            const hx=c.x+Math.sin(heading)*move, hz=c.z+Math.cos(heading)*move;
+            const ax=c.x+Math.sin(angle)*move, az=c.z+Math.cos(angle)*move;
+            let moved=true;
+            if(free(hx,hz)){c.x=hx;c.z=hz;}
+            else if(free(ax,az)){c.x=ax;c.z=az;}
+            else moved=false;
+            c.angle=heading;c.velocity=moved?v:v*.5;c.moving=moved&&move>1e-4;if(offset)c.side=Math.sign(offset);
+            break;
           }
         }
         // 3秒近づけない（行き止まりで往復している場合を含む）なら、その目的地を届かない場所として覚え、
@@ -1683,6 +1703,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           c.stuck=0;c.best=undefined;
         }
       }else{c.stuck=0;c.best=undefined;}
+      // 止まった（着いた・ふさがれた）ときは、急には止まらず減速する（次に動き出すときはゆっくり加速する）。
+      if(!c.moving)c.velocity=Math.max(0,wasSpeed-acceleration(bodyRadius(g),false).down*dt);
       // 飛んでいる個体は、着いた場所に降りられるときだけ着地する。降りられなければ近くの降りられる場所へ向かう。
       if(arrived&&c.flying&&!perched){
         // 柵で囲まれたほかの種族の集落の中には降りない。

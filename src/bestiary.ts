@@ -161,6 +161,10 @@ const specs: Spec[] = [
   S({ name: 'フェニックス', emoji: '🔥', family: 'myth', mode: 'bird', diet: 'plant', legs: 2, wings: true, scale: .8, homes: [9, 4], genes: { glow: 1, heat: 1, size: .75, lifespan: 260 }, look: { color: 0xe8552a, accent: 0xf3c03a, beak: 'hook', tail: 'fan', crest: true, wingStyle: 'feather' } }),
   S({ name: 'ゴーレム', emoji: '🗿', family: 'myth', mode: 'biped', diet: 'plant', legs: 2, scale: 1.5, demand: 1.2, homes: [9, 8, 4], genes: { strength: 1, speed: .55, shell: 1, intelligence: .3 }, look: { color: 0x8a8478, accent: 0x5a8a4a, ears: 'none', tail: 'none', body: [1.35, 1.25, 1.1], head: .85, shell: 'plates' } }),
   S({ name: 'キノコ族', emoji: '🍄', family: 'myth', mode: 'biped', diet: 'plant', legs: 2, scale: .55, demand: .5, homes: [9, 8, 7], genes: { glow: .5, social: .8 }, look: { color: 0xf0e6d0, accent: 0xd8302a, marks: 'spots', ears: 'none', tail: 'none', crest: true } }),
+  S({ name: 'ブタ', emoji: '🐖', family: 'mammal', mode: 'quad', diet: 'mixed', legs: 4, scale: .76, homes: [], genes: { strength: .45, aggression: .13 }, look: { color: 0xb98676, ears: 'point', tail: 'curl', snout: .75, leg: .65, body: [1.10,1.05,1.13] } }),
+  S({ name: 'ニワトリ', emoji: '🐔', family: 'bird', mode: 'bird', diet: 'mixed', legs: 2, scale: .43, homes: [], genes: { strength: .3, size: .67 }, look: { color: 0xebdbba, accent: 0xaa3826, crest: true, beak: 'short', tail: 'fan', wingStyle: 'feather' } }),
+  S({ name: 'ウシ', emoji: '🐄', family: 'mammal', mode: 'quad', diet: 'plant', legs: 4, scale: 1.15, demand: 1.25, homes: [], genes: { strength: .76, size: .95 }, look: { color: 0xe2d2b6, accent: 0x4d382c, horns: 'twin', marks: 'spots', ears: 'round', snout: .55, tail: 'tuft', body: [1.1,1.15,1.25] } }),
+
 ];
 
 /** 図鑑（100種類）。番号は保存データの遺伝子 form と対応するため、並びを変えない（追加は末尾へ）。 */

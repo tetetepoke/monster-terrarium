@@ -23,7 +23,7 @@ export type Genome = {
   /** 図鑑の型の番号（段階11、bestiary.ts）。古い個体は読み込み時に決まる。 */
   form?:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry';
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide';
 type Memory = Experience & {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
@@ -63,14 +63,16 @@ export type Creature = Point & {
   plantTarget?:true;
   movingNest?:number;
   contestUntil?:number;
+  gesture?:{kind:'grief'|'warning'|'kill';until:number};
+  hidden?:boolean;
 };
 /** 飛べるか：十分な翼があり、体が小さめ。 */
 export const canFly=(g:Genome)=>(g.wings??0)>.5&&g.size<.85;
 /** 木に登れるか：腕がある、または力が強く体が小さい。ヒレのある体は登れない。 */
 export const canClimb=(g:Genome)=>{
-  // 図鑑の型を持つ個体は、サルと類人猿（猿のなかま）だけが木に登る。
+  // 図鑑の霊長類は木に登れる。人類は危険から逃れる際に使う。
   const form=archetype(g.form);
-  if(form)return (form.primate??0)>=1&&(form.primate??0)<=2;
+  if(form)return (form.primate??0)>=1&&g.arms&&!g.fins;
   return !g.fins&&(g.arms||(g.strength>.55&&g.size<.75));
 };
 /** 卵。甲羅や鱗の発達した系統が産む。巣で温められて孵る。 */
@@ -931,6 +933,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       if(c.health<=0)continue;
       const g=c.genes;
       const life=lifeOf(g), adult=isAdult(c), elder=c.age>life*ELDER;
+      const human=(archetype(g.form)?.primate??0)>=3;
+      if(c.gesture&&c.gesture.until<=state.elapsed)c.gesture=undefined;
+      if(c.hidden&&c.action!=='hide')c.hidden=undefined;
       const threat=nearest(c,state.creatures.filter(p=>p!==c&&p.action==='hunt'&&p.peer===c.id));
       c.age+=dt*aging;
       c.cooldown=Math.max(0,c.cooldown-dt*aging);
@@ -987,7 +992,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             (g.fins||!f.water)&&learnedCost(f)<bestMeal+(c.memory.foodSites?.length?.25:2)):undefined;
         const meal=familiarFood??plant;
         const pond=nearest(c,shore.filter(reachable));
-        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<(armed(c)?22:13)&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!fencedIn(c,p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
+        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&!p.hidden&&p.genes.diet!=='meat'&&distance(c,p)<(armed(c)?22:13)&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!fencedIn(c,p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         // 同じ種族の巣が近くにあれば、そこで眠る。
         const occupied=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&distance(n,c)<14&&reachable(n)));
@@ -1152,15 +1157,38 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 木登り：登れる個体は、危険が迫ると近くの木に逃げ、眠るときも木の上を選ぶことがある。
         const roost=canClimb(g)&&c.perch===undefined&&!c.flying?nearest(c,standingTrees().filter(t=>distance(c,t)<6&&reachable(t)&&!fenceStops(c,t.x,t.z))):undefined;
         // 猿のなかまは、お腹がすくと実のなった木に登って木の実を食べる。
-        const orchard=canClimb(g)&&g.diet!=='meat'&&c.perch===undefined&&!c.flying&&c.hunger>.28?
+        const orchard=!human&&canClimb(g)&&g.diet!=='meat'&&c.perch===undefined&&!c.flying&&c.hunger>.28?
           nearest(c,standingTrees().filter(t=>(t.fruit??0)>=1&&distance(c,t)<14&&reachable(t)&&!fenceStops(c,t.x,t.z))):undefined;
         if(orchard)options.push({action:'climb',score:c.hunger*1.6+.08-distance(c,orchard)*.012,target:orchard});
-        if(roost&&danger&&distance(c,danger)<7)options.push({action:'climb',score:1.15+c.stress,target:roost});
-        else if(roost&&c.fatigue>.45)options.push({action:'climb',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+.04,target:roost});
+        if(roost&&danger&&distance(c,danger)<7&&(!human||adult&&!elder&&c.stress>.28))options.push({action:'climb',score:1.15+c.stress,target:roost});
+        else if(roost&&!human&&c.fatigue>.45)options.push({action:'climb',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+.04,target:roost});
         if(danger&&distance(c,danger)<7){
           const a=Math.atan2(c.z-danger.z,c.x-danger.x);
           options.push({action:'flee',score:1.08+c.stress,target:{x:c.x+Math.cos(a)*6,z:c.z+Math.sin(a)*6}});
           c.memory.danger={x:danger.x,z:danger.z};
+          if(human&&threat===danger){
+            const rocks=land.features.filter(f=>f.type==='rock');
+            const cover=nearest(c,[...standingTrees(),...rocks].filter(p=>distance(c,p)<4.5&&
+              distance(threat,p)>.7&&distance(threat,p)<9));
+            if(cover){
+              const away=Math.atan2(cover.z-threat.z,cover.x-threat.x);
+              for(const offset of [1.4,1.9,2.4]){
+                const spot={x:cover.x+Math.cos(away)*offset,z:cover.z+Math.sin(away)*offset};
+                if(distance(threat,spot)>distance(threat,c)&&passable(g,spot.x,spot.z)&&reachable(spot)&&!fenceStops(c,spot.x,spot.z)){
+                  options.push({action:'hide',score:1.28+c.stress+(adult?0:.13)-distance(c,spot)*.035,target:spot});
+                  break;
+                }
+              }
+            }
+          }
+        }
+        if(human&&c.hidden&&c.stress>.24&&c.hunger<.75&&c.thirst<.75){
+          options.push({action:'hide',score:.88,target:c.target});
+        }
+        if(human&&adult&&!danger&&!c.gesture){
+          const child=state.creatures.find(p=>p.health>0&&p.parents.includes(c.id)&&!isAdult(p)&&
+            (p.action==='flee'||p.action==='hide')&&distance(p,c)<2.5);
+          if(child)c.gesture={kind:'warning',until:state.elapsed+3};
         }
         // 行動の継続ボーナス。目的地に着く前や欲求が満たされる前に別の行動へ乗り換え続ける迷いを防ぐ。
         const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5,relocate:.25,fish:.5,fence:.5,gather:.25,provision:.25,pantry:c.hunger};
@@ -1185,6 +1213,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
         c.movingNest=decision.action==='relocate'?occupied?.id:undefined;
         c.action=decision.action;
+        if(c.action!=='hide')c.hidden=undefined;
         c.plantTarget=decision.plantTarget;
         c.target={x:decision.target.x,z:decision.target.z};
         c.peer=decision.peer;
@@ -1199,7 +1228,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           if(route&&route.length>1)c.path=route;
         }
       }
-      const peer=state.creatures.find(p=>p.id===c.peer&&p.health>0);
+      const peer=state.creatures.find(p=>p.id===c.peer&&p.health>0&&(c.action!=='hunt'||!p.hidden));
       if(peer)c.target={x:peer.x,z:peer.z};
       else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'||c.action==='contest'))c.rethink=0;
       // 木の上：その木が立っている限りとどまり、疲れていれば眠る。危険が去り、休めたか、飢えや渇きが強くなれば降りる。
@@ -1227,7 +1256,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const pace=(adult?1:.85)*(elder?.8:1);
         // 体型による速さ：2本脚は少し遅い。ヒレを持つ個体は水中で速く、陸で遅い。
         const body=(g.legs===2&&!swimming?.88:1)*efficiency*(1-(c.sick??0)*.4);
-        const speed=g.speed*pace*body*(c.flying?1.6:1)*(c.action==='hunt'?2.75:c.action==='flee'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
+        const speed=g.speed*pace*body*(c.flying?1.6:1)*(c.action==='hunt'?2.75:c.action==='flee'||c.action==='hide'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
         // 経路があれば、次の経由地点へ向かう。
         while(c.path&&c.path.length>1&&distance(c,c.path[0])<.45){c.path.shift();c.best=undefined;}
         const waypoint=c.path&&c.path.length>1?c.path[0]:undefined;
@@ -1288,6 +1317,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const tree=nearest(c,standingTrees().filter(t=>distance(t,c)<reach+.9&&!fenceStops(c,t.x,t.z)));
         if(tree){c.perch=tree.id;c.x=tree.x;c.z=tree.z;c.flying=false;}
         else c.rethink=0;
+      }else if(c.action==='hide'){
+        if(gap<.65){
+          c.hidden=true;
+          c.stress=limit(c.stress-dt*.15);
+        }else c.rethink=0;
       }else if(c.action==='relocate'){
         settleNewNest(c);c.movingNest=undefined;c.rethink=0;
       }else if(c.action==='contest'&&peer){
@@ -1413,6 +1447,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         c.hunger=limit(c.hunger-dt*.17);peer.stress=limit(peer.stress+dt*.42);
         peer.health=limit(peer.health-dt*.13*(.6+g.strength*.6)*(g.arms?1.3:1)*(usesTools(c)?1.3:1)*(armed(c)?1.6:1)/(.7+peer.genes.strength*.5));
         if(peer.health<=0){
+          if(human)c.gesture={kind:'kill',until:state.elapsed+1.6};
           // 武器を持つ種族は、集落があれば肉を持ち帰って焼く。
           if(armed(c)&&homeTown(c)){c.hunger=limit(c.hunger-.12);c.meat=.45;c.rethink=0;}
           else c.hunger=limit(c.hunger-.35);
@@ -1508,7 +1543,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         record({t:state.elapsed,type:'death',id:c.id,generation:c.generation,cause});
       }
     }
-    const dead=state.creatures.filter(c=>c.health<=0).length;
+    const deceased=state.creatures.filter(c=>c.health<=0);
+    const dead=deceased.length;
+    if(dead)for(const c of state.creatures){
+      if(c.health<=0||(archetype(c.genes.form)?.primate??0)<3||c.action==='flee'||c.action==='hunt')continue;
+      if(deceased.some(p=>distance(c,p)<7&&(c.parents.includes(p.id)||p.parents.includes(c.id)||
+        p.species===c.species&&c.genes.social>.7)))c.gesture={kind:'grief',until:state.elapsed+7};
+    }
     if(dead||born.length){
       state.history.deaths+=dead;
       state.creatures=state.creatures.filter(c=>c.health>0).concat(born);

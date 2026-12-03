@@ -306,7 +306,7 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
   return P;
 }
 
-type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'>;
+type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'> & Partial<Pick<Creature,'stress'>>;
 export function creatureView(c:RenderCreature){
   const stage=humanStage(c.genes);
   return stage===undefined?proceduralView(c):humanView(c,stage,()=>proceduralView(c),()=>nightGlow);

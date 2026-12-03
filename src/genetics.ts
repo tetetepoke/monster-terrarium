@@ -72,7 +72,8 @@ export function inherit(a: Genome, b: Genome, rng: Rng, chance: number): { genes
   const inheritedForm = archetype(rng() < .5 ? a.form ?? b.form : b.form ?? a.form);
   if (inheritedForm) {
     let form = inheritedForm;
-    const shift = inheritedForm.primate ? .1 + chance * .5 : rare;
+    // 寿命を延ばして世代の進みが遅くなった分（v0.10.1）、1世代あたりの型の変化を少し起きやすくしている。
+  const shift = inheritedForm.primate ? (.1 + chance * .5) * 1.3 : rare * 1.35;
     if (rng() < shift) { form = evolveForm(inheritedForm, child.intelligence, rng); mutations++; }
     applyForm(child, form, form === inheritedForm ? 0 : .2);
   }

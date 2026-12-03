@@ -887,7 +887,7 @@ try {
     }
     // 生きた世界：たくさんの型が暮らし、外から新しい生き物がやってきて、種族の数が保たれる。
     {
-      const seed=11200, settings={...preset(10,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+      const seed=11202, settings={...preset(10,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
       const seen=new Set();let arrivals=0;
       for(let i=0;i<48000*1.5;i++){
         sim.step(.075,Math.cos(i/4000)*.5+.5);

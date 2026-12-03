@@ -45,7 +45,7 @@ export function speciesGuide(dialog:HTMLDialogElement, opener:HTMLButtonElement)
       light.position.set(2,5,4);
       scene.add(light,new T.HemisphereLight(0xf0f9e4,0x686757,1.8));
       const genes=entry.genes;
-      const view=creatureView({id:entry.id,age:lifeOf(genes)*.4,genes,action:'walk',moving:false});
+      const view=creatureView({id:entry.id,age:lifeOf(genes)*.3,genes,action:'walk',moving:false});
       try{
         for(let i=0;i<64;i++)view.update(2.2,false,false,genes.fins);
         view.root.rotation.y=.68;

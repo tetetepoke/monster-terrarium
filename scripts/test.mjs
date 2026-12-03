@@ -952,14 +952,13 @@ try {
     st.species=[0,1,2].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0}:{})}));
     st.nests=[];for(let j=0;j<3;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*2.1)*2.5,z:A.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:2});st.nextNest=3;
     st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.2,motif:.1,custom:'dance'});
-    const orders=new Set(), seen=new Set();let fished=0, entered=0, leaders=0;
+    const orders=new Set(), seen=new Set();let entered=0, leaders=0;
     const before=new Map();
     for(let i=0;i<48000;i++){
       sim.step(.075,.6);
       const t=st.settlements[0];
       for(const e of st.history.log)if(e.t>st.elapsed-.075&&!seen.has(e)){seen.add(e);if(e.type==='order')orders.add(e.order);if(e.type==='leader')leaders++;if(e.type==='house')orders.add('built-house');if(e.type==='fenced')orders.add('fenced');}
       for(const c of st.creatures){
-        if(c.action==='fish')fished++;
         const d=Math.hypot(c.x-t.x,c.z-t.z), was=before.get(c.id);
         if(t.abandoned===undefined&&(t.fence??0)>=1&&c.species!==t.species&&!c.flying&&!c.genes.fins&&was!==undefined&&was>=FENCE_RADIUS&&d<FENCE_RADIUS-.3)entered++;
         before.set(c.id,d);
@@ -969,8 +968,27 @@ try {
       if(t.order)assert.ok(orderNames[t.order.kind]&&t.order.until>st.elapsed-1);
     }
     assert.ok(leaders>=1,'A leader emerges');
-    for(const kind of ['hunt','fish','fence','build','house','built-house','fenced'])assert.ok(orders.has(kind),`order ${kind} (${[...orders]})`);
-    assert.ok(fished>0,'Members go fishing');
+    for(const kind of ['hunt','fence','build','house','built-house','fenced'])assert.ok(orders.has(kind),`order ${kind} (${[...orders]})`);
+    // Isolate the fishing fallback from hunts and housing in the long simulation above.
+    const coast={...terrain(seed,settings),features:[],height:()=>1,
+      walkable:(x,z)=>x<4&&Math.hypot(x,z)<14,swimmable:(x,z)=>x>=4&&Math.hypot(x,z)<15};
+    const fishery=ecosystem(seed,coast,settings);
+    const fishing=fishery.state;
+    fishing.creatures=fishing.creatures.slice(0,4);
+    const fishers=fishing.creatures[0].species;
+    fishing.species.find(s=>s.id===fishers).tools=0;
+    for(const [i,c] of fishing.creatures.entries()){
+      Object.assign(c,{x:i*.6,z:i-1.5,species:fishers,hunger:.34,thirst:0,fatigue:0,rethink:0,cooldown:100});
+      Object.assign(c.genes,{form:undefined,arms:true,legs:2,fins:false,wings:0,diet:'mixed',intelligence:.85});
+    }
+    fishing.food=[];
+    fishing.nests=[-2,2].map((z,id)=>({id,species:fishers,x:0,z,strength:1,built:0,level:2}));
+    fishing.nextNest=2;
+    const village={id:0,species:fishers,x:0,z:0,founded:0,store:0,motif:.1,custom:'dance'};
+    fishing.settlements.push(village);
+    for(let i=0;i<900&&village.store<.04;i++)fishery.step(.075,.6);
+    assert.equal(village.order?.kind,'fish','A leader with hungry residents and no quarry orders fishing');
+    assert.ok(village.store>=.04,'Fishing delivers food to the settlement');
     assert.equal(entered,0,'Other animals do not get through the fence');
   }
   // ---- 段階12.1：柵の内側に動物を入れない／文明人が狩りをして肉を焼いて食べる ----

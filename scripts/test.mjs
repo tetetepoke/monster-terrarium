@@ -975,7 +975,10 @@ try {
       for(const e of st.history.log)if(e.t>st.elapsed-.075&&!seen.has(e)){seen.add(e);if(e.type==='order')orders.add(e.order);if(e.type==='leader')leaders++;if(e.type==='house')orders.add('built-house');if(e.type==='fenced')orders.add('fenced');}
       for(const c of st.creatures){
         const d=Math.hypot(c.x-t.x,c.z-t.z), was=before.get(c.id);
-        if(t.abandoned===undefined&&(t.fence??0)>=1&&c.species!==t.species&&!c.flying&&!c.genes.fins&&was!==undefined&&was>=FENCE_RADIUS&&d<FENCE_RADIUS-.3)entered++;
+        // A species that split directly from the residents is admitted as kin.
+        const lineage=st.species.find(s=>s.id===c.species);
+        const foreign=c.species!==t.species&&lineage?.ancestor!==t.species;
+        if(t.abandoned===undefined&&(t.fence??0)>=1&&foreign&&!c.flying&&!c.genes.fins&&was!==undefined&&was>=FENCE_RADIUS&&d<FENCE_RADIUS-.3)entered++;
         before.set(c.id,d);
       }
       // リーダーはその集落の種族の個体（亡くなった直後の1歩だけは、次の見直しまで残る）。

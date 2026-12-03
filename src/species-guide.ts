@@ -1,7 +1,9 @@
 import * as T from 'three';
 import { creatureView } from './creatures';
 import { animalMotif } from './animal-shape';
-import { lifeOf, type Genome, type State } from './ecosystem';
+import { humanStage } from './human-view';
+import { humanAge, humanSex } from './human-appearance';
+import { lifeOf, type Creature, type Genome, type State } from './ecosystem';
 import { worldAge } from './environment';
 import { describe, formOf } from './species';
 import { archetype } from './bestiary';
@@ -28,18 +30,22 @@ export function speciesGuide(dialog:HTMLDialogElement, opener:HTMLButtonElement)
   let renderer:T.WebGLRenderer|undefined;
   let previewRevision=0;
 
-  async function preview(entry:SpeciesRecord){
+  async function preview(entry:SpeciesRecord,individual?:Creature){
     const revision=++previewRevision;
     portrait.hidden=false;
     canvas.hidden=true;
     caption.textContent=`「${entry.name}」の個体の見た目は記録されていません。`;
-    if(!entry.genes)return;
-    caption.textContent=`「${entry.name}」の記録個体`;
+    const genes=individual?.genes??entry.genes;
+    if(!genes)return;
+    if(individual){
+      const age={child:'子ども',adult:'成人',elder:'高齢者'}[humanAge(individual).stage];
+      const sex=humanSex(individual.id)==='female'?'女性':'男性';
+      caption.textContent=`「${entry.name}」の観察個体 · ${age} · ${sex}`;
+    }else caption.textContent=`「${entry.name}」の記録個体`;
     const context=canvas.getContext('2d');
     if(!context)return;
     try{
-      const genes=entry.genes;
-      const view=creatureView({id:entry.id,age:lifeOf(genes)*.3,genes,action:'walk',moving:false});
+      const view=creatureView({id:individual?.id??entry.id,age:individual?.age??lifeOf(genes)*.3,genes,action:'walk',moving:false});
       try{
         if('ready' in view)await view.ready;
         if(revision!==previewRevision||!dialog.open)return;
@@ -107,7 +113,8 @@ export function speciesGuide(dialog:HTMLDialogElement, opener:HTMLButtonElement)
       button.addEventListener('click',()=>{
         list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
         button.setAttribute('aria-pressed','true');
-        preview(entry);
+        const individual=state.creatures.find(c=>c.species===entry.id&&humanStage(c.genes));
+        void preview(entry,individual);
       });
       button.append(icon,title,status,details);row.append(button);rows.append(row);
     }

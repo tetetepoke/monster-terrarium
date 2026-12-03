@@ -9,7 +9,7 @@ export type Record = {
   /** 人生の出来事（最大 MAX_MOMENTS 件）。 */ life: LifeMoment[];
 };
 export type Lineage = { [id: string]: Record };
-export const MAX_RECORDS = 900, MAX_MOMENTS = 24;
+export const MAX_RECORDS = 500, MAX_MOMENTS = 16;
 
 export function addRecord(book: Lineage, r: Omit<Record, 'life'>, first: LifeKind, t: number) {
   if (book[r.id]) return book[r.id];

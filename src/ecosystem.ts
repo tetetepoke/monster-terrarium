@@ -3,7 +3,8 @@ import { averageGenes, geneticDistance, inherit, mutationChance } from './geneti
 import { environment } from './environment';
 import { SPECIATION, formOf, speciesKey, speciesName, twoGroups, type Species } from './species';
 import { acceleration, angleDelta, nextSpeed, turnRate, turnToward } from './steering';
-import { avoids, bondWith, closest, fadeBonds, touchBond, type Bond } from './bonds';
+import { addRecord, moment, prune, recordDeath, validLineage, type Lineage } from './lineage';
+import { avoids, bondWith, closest, fadeBonds, touchBond, validBonds, type Bond } from './bonds';
 import { notice, senseProfile, type SenseProfile, type SenseWorld } from './senses';
 import { drives as feel, leisureKind, leisureScore, learnTemper, reasonFor, temperament, weigh, type Leisure, type TemperShift } from './mind';
 import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
@@ -192,7 +193,11 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   /** 開拓で広がった土地（m、段階10）と、混み合いが続いた時間。 */
   frontier?:number; crowded?:number;
   /** 洞穴（段階10）。 */
-  caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number };
+  caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number;
+  /** 家系の記録（PROJECT LIVING WORLD Phase 5）：個体ID→親・誕生・死亡・人生の出来事。亡くなったあとも残る。 */
+  lineage?:Lineage;
+  /** お気に入り（Phase 9）：観察者が印をつけた個体のIDと、その呼び名。家系の記録は優先して残す。 */
+  favorites?:{id:number; name?:string}[] };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
@@ -312,6 +317,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   state.eggs??=[];
   // 段階7より前の個体には免疫の遺伝子がないため、中央の値で補う。
   for(const c of state.creatures)c.genes.immunity??=.5;
+  // 新しい記録（Phase 4・5）が壊れていても、保存データ全体は捨てず、その記録だけ作り直す。
+  if(!validLineage(state.lineage))state.lineage={};
+  for(const c of state.creatures)if(!validBonds(c.bonds))c.bonds=undefined;
   for(const e of state.eggs)e.genes.immunity??=.5;
   const towns=state.settlements;
   const chance=mutationChance(settings.mutation);
@@ -387,6 +395,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   const aging=settings.evolution/100;
   function record(event:LifeEvent){
     state.history.log.push(event);
+    // 家系の記録（Phase 5）：死亡と、リーダーになった出来事を人生に残す。
+    if(event.type==='death')recordDeath(state.lineage??={},event.id,event.t,event.cause??'age');
+    if(event.type==='leader')moment(state.lineage??={},event.id,{t:event.t,kind:'leader'});
     if(state.history.log.length>LOG_LIMIT)state.history.log.splice(0,state.history.log.length-LOG_LIMIT);
   }
   const avoid=(c:Creature)=>c.memory.avoid??[];
@@ -638,6 +649,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       assignSpecies(child,a,b);
       // 家族：夫婦は同じ家に住み、生まれた子もその家の子になる。
       joinFamily(a,b);child.home=a.home??b.home;
+      // 人生の記録（Phase 5）：初めてのつがい。
+      for(const [x,y] of [[a,b],[b,a]])if(!(state.lineage?.[x.id]?.life??[]).some(m=>m.kind==='mate'&&m.detail===String(y.id)))moment(state.lineage??={},x.id,{t:state.elapsed,kind:'mate',detail:String(y.id)});
       const nest=nestFor(a);
       if(nest){child.memory.bed={x:nest.x,z:nest.z};a.memory.bed={x:nest.x,z:nest.z};}
       born.push(child);
@@ -2009,6 +2022,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           if(armed(c)&&homeTown(c)){c.hunger=limit(c.hunger-.12);c.meat=.45;c.rethink=0;}
           else c.hunger=limit(c.hunger-.35);
           record({t:state.elapsed,type:'death',id:peer.id,generation:peer.generation,cause:'predation'});
+          moment(state.lineage??={},c.id,{t:state.elapsed,kind:'firstHunt'});
         }
       }else if(c.action==='build'&&state.nests.some(n=>n.species===c.species&&n.level===2&&homeTown(c)?.order?.kind==='house'&&homeTown(c)?.order?.target===n.id&&distance(n,c)<1.9)){
         // 大きな家（段階12）：リーダーの指示で、小屋を大きな家に建て替える。
@@ -2197,6 +2211,18 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const cause=c.age>=life?'age':(c.sick??0)>.5?'disease':c.hunger>.9?'hunger':c.thirst>.9?'thirst':strain>.3?'climate':state.disaster&&nature.inDisaster(c)?'disaster':'age';
         record({t:state.elapsed,type:'death',id:c.id,generation:c.generation,cause});
       }
+    }
+    // 家系の記録（Phase 5）：新しく現れた個体を記録し、大人になる・年老いるといった節目を残す。
+    {
+      const book=state.lineage??={};
+      for(const c of [...state.creatures,...born]){
+        const rec=book[c.id]??addRecord(book,{id:c.id,species:c.species,parents:[...c.parents],generation:c.generation,born:state.elapsed-c.age/aging},
+          c.parents.length?'born':state.elapsed>5?'arrived':'born',state.elapsed);
+        if(rec.species!==c.species)rec.species=c.species;
+        if(c.parents.length&&isAdult(c)&&!rec.life.some(m=>m.kind==='grown'))moment(book,c.id,{t:state.elapsed,kind:'grown'});
+        if(c.age>lifeOf(c.genes)*ELDER&&!rec.life.some(m=>m.kind==='elder'))moment(book,c.id,{t:state.elapsed,kind:'elder'});
+      }
+      if(Math.floor(state.elapsed/60)!==Math.floor((state.elapsed-dt)/60))prune(book,state.creatures.map(c=>c.id),(state.favorites??[]).map(f=>f.id));
     }
     const deceased=state.creatures.filter(c=>c.health<=0);
     const dead=deceased.length;

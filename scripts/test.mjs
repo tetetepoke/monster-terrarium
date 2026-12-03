@@ -1339,6 +1339,32 @@ try {
     assert.ok(gaveUp||prey.health<=0,'A hunter that cannot catch up gives up');
   }
   console.log('Living World Phase 4 passed: relationships, hunting stages and giving up.');
+  // ---- PROJECT LIVING WORLD Phase 5：一生・家系 ----
+  {
+    const {addRecord,recordDeath,ancestors,descendants,prune,MAX_RECORDS}=await server.ssrLoadModule('/src/lineage.ts');
+    const book={};
+    addRecord(book,{id:1,species:0,parents:[],generation:1,born:0},'born',0);
+    addRecord(book,{id:2,species:0,parents:[],generation:1,born:0},'born',0);
+    addRecord(book,{id:3,species:0,parents:[1,2],generation:2,born:10},'born',10);
+    addRecord(book,{id:4,species:0,parents:[3],generation:3,born:20},'born',20);
+    assert.deepEqual(ancestors(book,4,3).map(r=>r.id).sort(),[1,2,3],'Ancestors are traced');
+    assert.deepEqual(descendants(book,1,3).map(r=>r.id).sort(),[3,4],'Descendants are traced');
+    assert.ok(book[1].life.some(m=>m.kind==='child'),'Parents remember their children');
+    recordDeath(book,1,30,'age');assert.equal(book[1].died,30,'Records remain after death');
+    for(let i=10;i<MAX_RECORDS+200;i++){addRecord(book,{id:i,species:0,parents:[],generation:1,born:i},'born',i);recordDeath(book,i,i+1,'age');}
+    prune(book,[4],[1]);
+    assert.ok(Object.keys(book).length<=MAX_RECORDS,'The record book stays bounded');
+    assert.ok(book[1]&&book[3]&&book[4],'Favorites, the living and their families are kept');
+    // シミュレーション：生まれた個体・亡くなった個体が記録され、親子がたどれる。
+    const seed=1405, settings=preset(6,seed), land=terrain(seed,settings), sim=ecosystem(seed,land,settings);
+    for(let i=0;i<16000;i++)sim.step(.075,Math.cos(i/4000)*.5+.5);
+    const L=sim.state.lineage, recs=Object.values(L);
+    assert.ok(sim.state.creatures.every(c=>L[c.id]),'Every living creature has a record');
+    assert.ok(recs.some(r=>r.parents.length&&r.parents.some(p=>L[p])),'Children are linked to recorded parents');
+    assert.ok(recs.some(r=>r.died!==undefined)||sim.state.history.deaths===0,'Deaths are recorded');
+    const copy=JSON.parse(JSON.stringify(sim.state));assert.deepEqual(copy.lineage,L,'The record book survives saving');
+  }
+  console.log('Living World Phase 5 passed: lineage records, ancestors and descendants, bounded and saved.');
   console.log('Stage 13 passed: fields are tilled, planted and harvested; samurai build a castle.');
   // ---- 段階13：近すぎる集落どうしは、境で争う ----
   {

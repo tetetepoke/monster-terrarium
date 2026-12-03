@@ -90,7 +90,7 @@ export const oviparous=(g:Genome)=>g.shell>.67||g.scales>.72;
 export type Food = Point & {amount:number; age?:number; bare?:number; water?:boolean};
 /** 植物の寿命（シミュレーション秒）。寿命を過ぎると枯れる。種を落として次の世代に置き換わる。 */
 export const PLANT_LIFE=1800;
-export const MAX_PLANTS=760;
+export const MAX_PLANTS=1100;
 export type LifeEvent = {t:number; type:'birth'|'death'|'generation'|'extinct'|'species'|'speciesExtinct'|'tools'|'dwelling'|'settlement'|'abandoned'|'disaster'|'epidemic'|'epidemicEnd'|'trade'|'friendship'|'raid'|'custom'|'festival'|'frontier'|'cave'|'weapons'|'cooking'|'relocation'|'nestReuse'|'contest'|'arrival'|'leader'|'order'|'fenced'|'house'|'field'|'harvest'|'castle'|'clash'|'catch'; id:number; generation:number; cause?:'age'|'hunger'|'thirst'|'predation'|'climate'|'disaster'|'disease'|'territory'; species?:number; disaster?:DisasterKind; other?:number; custom?:Custom; order?:OrderKind};
 /** 巣。子を産んだ親が作り、家族が眠る。使われないと朽ちて消える。level 2 は道具を使う種族が建てた住居。 */
 export type Nest = Point & {id:number; species:number; strength:number; built:number; level?:number; progress?:number;
@@ -133,18 +133,18 @@ type Cost=Partial<Record<Material,number>>;
 export const COSTS:Record<'house'|'big'|'fence'|'castle',Cost>={house:{wood:2,straw:2},big:{wood:3,stone:2},fence:{wood:4},castle:{wood:2,stone:4}};
 export type Order={kind:OrderKind; until:number; target?:number; spot?:Point};
 /** 柵の半径（m）。 */
-// 段階13：家や城を人が入れる大きさにしたため、集落の広さもそれに合わせて広げた。
-export const FENCE_RADIUS=11;
+// 段階13：家や城を人が入れる大きさ（背丈1.5〜1.7mの人類に合わせた大きさ）にしたため、集落の広さもそれに合わせて広げた。
+export const FENCE_RADIUS=17;
 /** 集落の家として数える範囲（m）。 */
-export const TOWN_RADIUS=12;
+export const TOWN_RADIUS=18;
 /** 家どうしの間隔（m）。人が入れる大きさの家が重ならないように。 */
-export const HOUSE_GAP=4.6;
+export const HOUSE_GAP=7.5;
 /** 新しい集落は、ほかの集落からこれだけ離れた場所にだけ生まれる（m）。 */
-export const TOWN_GAP=26;
+export const TOWN_GAP=40;
 /** 集落どうしがこれより近いと、境で争いが起きる（m）。 */
-export const CLASH_DISTANCE=30;
+export const CLASH_DISTANCE=46;
 /** 畑の半分の幅（m）と、城の土台の半径（m）。 */
-export const FIELD_HALF=1.6, CASTLE_RADIUS=3;
+export const FIELD_HALF=2.6, CASTLE_RADIUS=5;
 /** 集落の風習：踊り（火の周りを回る）、歌（火を囲んで揺れる）、石の輪、旗。 */
 export const CUSTOMS=['dance','song','stones','banners'] as const;
 export type Custom=typeof CUSTOMS[number];
@@ -282,7 +282,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   /** 開拓した土地の分だけ、植物の上限を増やす（元の島の草花の密度で）。 */
   const newGround=()=>Math.round(grassland/(Math.PI*land.base**2)*Math.PI*(land.half**2-land.base**2)*settings.food/100*1.4);
   // 広い島ほど植物の上限も大きい（半径17mの島で320本、面積に比例して最大640本）。
-  const roomy=()=>Math.round(320*Math.min(2,Math.max(1,(land.base/17)**2)));
+  const roomy=()=>Math.round(320*Math.min(3,Math.max(1,(land.base/17)**2)));
   let plantCap=Math.min(roomy(),Math.round(grassland*settings.food/100*1.4)+10)+Math.min(Math.max(0,MAX_PLANTS-roomy()),newGround());
   state.settlements??=[];
   state.caves??=[];
@@ -900,7 +900,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   // ---- 資材（段階13）：木は木を切って、石は岩から、藁は草むらや葦から集め、集落の中心のそばに積んでおく ----
   const STOCK_GOAL:Record<Material,number>={wood:6,stone:5,straw:4};
   /** 家を建てる前に切り倒す木の範囲（家の中心からの距離、m）。 */
-  const CLEAR_RADIUS=2.1;
+  const CLEAR_RADIUS=3.2;
   const stockOf=(t:Settlement,k:Material)=>t.stock?.[k]??0;
   const afford=(t:Settlement|undefined,cost:Cost)=>!t||(Object.keys(cost) as Material[]).every(k=>stockOf(t,k)>=(cost[k]??0));
   function pay(t:Settlement|undefined,cost:Cost){
@@ -953,7 +953,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   /** 畑の場所：集落の中心から少し離れた、平らで家のない場所。 */
   function placeField(t:Settlement){
     for(let i=0;i<24;i++){
-      const a=rng()*Math.PI*2, r=5+rng()*3.5, x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
+      const a=rng()*Math.PI*2, r=7+rng()*5, x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
       const corners=clearGround(x,z,FIELD_HALF*1.3);
       if(corners&&state.nests.every(n=>Math.hypot(n.x-x,n.z-z)>FIELD_HALF+((n.level??1)>=2?2.2:.6))&&(t.castle?Math.hypot(t.castle.x-x,t.castle.z-z)>CASTLE_RADIUS+FIELD_HALF+1:true)){
         t.field={x,z,till:0,crop:0};return;
@@ -963,7 +963,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   /** 城の場所：集落の中心のそば。家と畑から離れ、土台が収まる場所。 */
   function placeCastle(t:Settlement){
     for(let i=0;i<60;i++){
-      const a=rng()*Math.PI*2, r=4+rng()*(FENCE_RADIUS-5), x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
+      const a=rng()*Math.PI*2, r=6.5+rng()*(FENCE_RADIUS-12), x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
       // 岩は城の石垣の下に埋まるので数えない。寝床（巣）は城の外へ移せるので、家だけを避ける。
       if(clearGround(x,z,CASTLE_RADIUS*.85,false)&&state.nests.every(n=>(n.level??1)<2||Math.hypot(n.x-x,n.z-z)>CASTLE_RADIUS+2.2)&&
         (!t.field||Math.hypot(t.field.x-x,t.field.z-z)>CASTLE_RADIUS+FIELD_HALF*1.5+.5)&&Math.hypot(t.x-x,t.z-z)>CASTLE_RADIUS+1){
@@ -1035,8 +1035,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       // 住居が足りない：建てる場所を決め（まだ巣がなければ新しく）、みんなで建てる。
       if(!state.nests.some(n=>n.species===t.species&&(n.level??1)<2&&n.vacantAt===undefined&&distance(n,t)<TOWN_RADIUS&&roomForHouse(n))){
         for(let i=0;i<12;i++){
-          const a=rng()*Math.PI*2, r=3.5+rng()*(FENCE_RADIUS-5.5), x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
-          if(clearGround(x,z,1.3)&&roomForHouse({x,z})&&(!t.field||Math.hypot(t.field.x-x,t.field.z-z)>FIELD_HALF*1.5+2)&&(!t.castle||Math.hypot(t.castle.x-x,t.castle.z-z)>CASTLE_RADIUS+2.2)){
+          const a=rng()*Math.PI*2, r=5+rng()*(FENCE_RADIUS-8), x=t.x+Math.cos(a)*r, z=t.z+Math.sin(a)*r;
+          if(clearGround(x,z,2.2)&&roomForHouse({x,z})&&(!t.field||Math.hypot(t.field.x-x,t.field.z-z)>FIELD_HALF*1.5+2)&&(!t.castle||Math.hypot(t.castle.x-x,t.castle.z-z)>CASTLE_RADIUS+2.2)){
             state.nests.push({x,z,id:state.nextNest++,species:t.species,strength:1,built:state.elapsed});break;
           }
         }

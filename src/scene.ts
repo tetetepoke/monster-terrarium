@@ -2,7 +2,7 @@ import * as T from 'three';
 import { terrain, random, preset, type Point, type Settings } from './world';
 import { CASTLE_RADIUS, FENCE_RADIUS, FIELD_HALF, TOWN_RADIUS, MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
 /** 柵1周の杭の数。 */
-const FENCE_POSTS=60;
+const FENCE_POSTS=72;
 /** 畑の畝の数と、1本の畝に植える作物の数。 */
 const FIELD_ROWS=5, FIELD_COLS=5;
 /** 道1本を地面に沿わせるための区切りの数と、資材置き場に積む見た目の上限。 */
@@ -11,15 +11,15 @@ import { environment, type Environment } from './environment';
 import { plantBushes, precipitation } from './weather-view';
 import { creatureView, setNightGlow } from './creatures';
 import { bodySize } from './animal-shape';
-import { humanStage } from './human-view';
+import { humanHeight, humanStage } from './human-view';
 import { makeRig } from './camera-rig';
 
 import { markInfluence, type TerrainMark } from './weathering';
 import { islandFogDensity, overviewWeight } from './weather-visibility';
 import { MAX_FRUIT, SNAG_TIME } from './nature';
 import { formOf } from './species';
-/** 文明人のふつうの体の大きさ。家の大きさの基準（この体格で、戸口がちょうど背丈くらい）。 */
-const HUMAN_BODY=.85;
+/** 家の大きさの基準：背丈1mの住人で、戸口がちょうど背丈くらいになる大きさ。 */
+const HOUSE_HEIGHT_REF=.92;
 import { archetype } from './bestiary';
 
 export function makeScene(host:HTMLElement) {
@@ -539,8 +539,12 @@ export function makeScene(host:HTMLElement) {
           const stageOf=new Map<number,number>(), D=doors, P=pads!;
           // 住人の体の大きさ（種族ごとの平均）。家は住人が中に入れる大きさにする。
           const sizeOf=new Map<number,{sum:number;n:number}>();
-          for(const cr of state.creatures){const e=sizeOf.get(cr.species)??{sum:0,n:0};e.sum+=bodySize(cr.genes);e.n++;sizeOf.set(cr.species,e);}
-          const fit=(id:number)=>{const e=sizeOf.get(id);return e?Math.max(.7,Math.min(2.5,e.sum/e.n/HUMAN_BODY)):1;};
+          // 人間の系統は描かれる背丈（m）、ほかの生き物は体の大きさから背丈のめやすを出す。
+          for(const cr of state.creatures){
+            const stage=humanStage(cr.genes), tall=stage?humanHeight(stage,cr.genes.size):bodySize(cr.genes)*1.1;
+            const e=sizeOf.get(cr.species)??{sum:0,n:0};e.sum+=tall;e.n++;sizeOf.set(cr.species,e);
+          }
+          const fit=(id:number)=>{const e=sizeOf.get(id);return e?Math.max(.7,Math.min(2.4,e.sum/e.n/HOUSE_HEIGHT_REF)):1.8;};
           for(const sp of [...(state.speciesArchive??[]),...state.species])stageOf.set(sp.id,archetype(formOf(sp.key))?.primate??0);
           const c={n1:0,n2:0,lodge:0,tent:0,thatch:0,pit:0,box:0,gable:0,stilt:0,brick:0,tile:0,door:0,pad:0};
           const hut=new T.Object3D();

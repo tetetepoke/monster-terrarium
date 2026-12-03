@@ -3,7 +3,7 @@ import { createServer } from 'vite';
 const server=await createServer({server:{middlewareMode:true,ws:false},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
 try {
   const {terrain,preset:currentPreset,biomes}=await server.ssrLoadModule('/src/world.ts');
-  // 段階13で世界の広さの初期値を34mから48mに広げた。それより前の段階のテストは、調整した34mの世界で確かめる。
+  // 段階13で世界の広さの初期値を34mから72mに広げた。それより前の段階のテストは、調整した34mの世界で確かめる。
   const preset=(biome,seed)=>({...currentPreset(biome,seed),size:34});
   const {islandFogDensity,overviewWeight}=await server.ssrLoadModule('/src/weather-visibility.ts');
   const worstWeather={fog:1,rain:1,snow:1};
@@ -1057,8 +1057,8 @@ try {
     const {bestiary}=await server.ssrLoadModule('/src/bestiary.ts');
     const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
     const form=n=>bestiary.find(a=>a.name===n).id;
-    const seed=12202, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
-    const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
+    const seed=12202, settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const spots=[];for(let x=-30;x<=30;x++)for(let z=-30;z<=30;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const A=spots.reduce((m,p)=>Math.hypot(p.x,p.z)<Math.hypot(m.x,m.z)?p:m);
     const civ=form('文明人'), bird=bestiary.find(a=>a.mode==='bird'&&a.diet!=='meat')?.id;
     const near=spots.filter(q=>{const d=Math.hypot(q.x-A.x,q.z-A.z);return d>1.2&&d<5;});
@@ -1099,7 +1099,7 @@ try {
     const {bestiary,evolveForm}=await server.ssrLoadModule('/src/bestiary.ts');
     const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
     const form=n=>bestiary.find(a=>a.name===n).id;
-    const seed=13302, settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const seed=13304, settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const A=spots.reduce((m,p)=>Math.hypot(p.x,p.z)<Math.hypot(m.x,m.z)?p:m);
     const near=spots.filter(q=>{const d=Math.hypot(q.x-A.x,q.z-A.z);return d>1.2&&d<5;});
@@ -1112,7 +1112,7 @@ try {
       const list=human?near:out, p=list[(i*7)%list.length];c.x=p.x+.3;c.z=p.z+.3;c.target={x:c.x,z:c.z};c.path=undefined;
     });
     st.species=[0,1].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0,cooking:0}:{})}));
-    st.nests=[];for(let j=0;j<4;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*1.57)*5,z:A.z+Math.sin(j*1.57)*5,strength:1,built:0,level:j<2?3:2});st.nextNest=4;
+    st.nests=[];for(let j=0;j<4;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*1.57)*6,z:A.z+Math.sin(j*1.57)*6,strength:1,built:0,level:j<2?3:2});st.nextNest=4;
     st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.4,motif:.1,custom:'dance',fence:1});
     let tilled=-1, harvests=0, castleAt=-1, inside=0;
     for(let i=0;i<20000;i++){
@@ -1146,9 +1146,9 @@ try {
   {
     const {CLASH_DISTANCE,TOWN_GAP,tie}=await server.ssrLoadModule('/src/ecosystem.ts');
     assert.ok(TOWN_GAP<CLASH_DISTANCE,'Towns are founded apart, but may still end up close enough to clash');
-    // 広い世界：初期値は48m。広い島ほど草木も多く、密度はほぼ同じ。
+    // 広い世界：初期値は72m。広い島ほど草木も多く、密度はほぼ同じ。
     const wide=currentPreset(6,7), small={...wide,size:34};
-    assert.equal(wide.size,48);
+    assert.equal(wide.size,72);
     const density=(st)=>terrain(7,st).features.filter(f=>f.type!=='reed').length/(st.size/2)**2;
     assert.ok(Math.abs(density(wide)/density(small)-1)<.25,'Plant density stays similar on a wider island');
     const seed=13401, settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;

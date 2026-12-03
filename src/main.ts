@@ -5,6 +5,7 @@ import { dayPhase, dayPhaseNames, daylightAt, environment, weatherNames, worldAg
 import { describe, formOf, personName } from './species';
 import { archetype, stageNames } from './bestiary';
 import { speciesGuide } from './species-guide';
+import { inspector } from './inspector';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { customNames, ecosystem, orderNames } from './ecosystem';
 import { makeScene } from './scene';
@@ -157,13 +158,18 @@ async function start(){
   try{scene=makeScene(host);}catch{status.textContent='このブラウザでは WebGL 2 を利用できません。';return;}
   // カメラ：初期視点に戻るボタンと、追尾中の表示。
   homeView.addEventListener('click',()=>scene.resetView());
+  // 個体観察画面（PROJECT LIVING WORLD Phase 9）：追尾中の表示を押すと開く。
+  const inspect=inspector(get<HTMLDialogElement>('inspector'),()=>sim&&snapshot?{state:sim.state,seed:snapshot.seed}:undefined,id=>scene.follow(id));
+  followLabel.addEventListener('click',()=>{const id=scene.following;if(id!==undefined)inspect.open(id);});
+  setInterval(()=>inspect.refresh(),1000);
   scene.onFollow(id=>{
     followLabel.hidden=id===undefined;
     if(id!==undefined){
       const name=scene.nameOf(id), family=scene.familyOf(id);
       // 家族で暮らしていれば、家の名前と家族の人数も出す。
       const home=family&&snapshot?`・${personName(family.home+5000,snapshot.seed)}家（${family.size}人）`:'';
-      followLabel.textContent=(name?`「${name}」を追尾中`:'追尾中')+home;
+      const who=snapshot?(sim?.state.favorites?.find(f=>f.id===id)?.name??personName(id,snapshot.seed)):'';
+      followLabel.textContent=(name?`「${who}」（${name}）を追尾中`:'追尾中')+home+' ▸ くわしく';
     }
   });
   let gestureTimer=0;

@@ -165,6 +165,7 @@ export function inspector(dialog: HTMLDialogElement, getState: () => { state: St
 
   return {
     open(id: number) { current = id; tab = '基本'; render(); if (!dialog.open) dialog.showModal(); },
-    refresh() { if (dialog.open) render(); },
+    // 基本と状態だけ1秒ごとに更新する（ほかの項目は読んでいるあいだ動かさない）。
+    refresh() { if (dialog.open && (tab === '基本' || tab === '状態')) render(); },
   };
 }

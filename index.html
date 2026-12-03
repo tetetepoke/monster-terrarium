@@ -37,6 +37,12 @@
     <section id="guide-portrait" hidden><canvas width="288" height="132" aria-label="記録された個体の3Dモデル"></canvas><p></p></section>
     <ul id="guide-list"></ul>
   </dialog>
+  <dialog id="inspector" aria-labelledby="ins-title">
+    <div class="ins-header"><h2 id="ins-title" class="ins-title"></h2><form method="dialog"><button type="submit">閉じる</button></form></div>
+    <div class="ins-actions"><button type="button" class="ins-star" aria-pressed="false">☆ お気に入り</button><button type="button" class="ins-rename">呼び名をつける</button></div>
+    <nav class="ins-tabs" aria-label="観察の項目"></nav>
+    <div class="ins-body"></div>
+  </dialog>
   <button id="meteor-button" type="button" hidden>隕石</button>
   <section id="game-over" role="status" aria-live="assertive" hidden><strong>ゲームオーバー</strong><span>この世界は終わりました</span></section>
   <small id="build-version" aria-label="アプリのバージョン">__TERRARIUM_BUILD_VERSION__</small>

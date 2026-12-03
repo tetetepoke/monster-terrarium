@@ -821,7 +821,7 @@ export function makeScene(host:HTMLElement) {
     renderer.render(scene,camera);
   }
   return {build,observe,draw,startMeteor,clearMeteor,setPreview(value:boolean){preview=value;},
-    resetView(){rig.reset();},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
+    resetView(){rig.reset();},follow(id:number){rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
     get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
     /** 追尾中の生き物の家族：住む家と、その家の家族の人数。 */
     familyOf(id:number){const c=state?.creatures.find(c=>c.id===id);if(c?.home===undefined||!state)return undefined;return {home:c.home,size:state.creatures.filter(p=>p.home===c.home).length};}};

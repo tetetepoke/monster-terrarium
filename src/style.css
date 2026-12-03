@@ -91,8 +91,41 @@ select,button{font:inherit;width:100%;border-radius:11px;padding:12px 14px}selec
 
 html,body{overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}button{touch-action:manipulation}#view{touch-action:none}
 #home-view{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));width:34px;height:34px;padding:7px;border:0;border-radius:50%;background:#101b1699;color:#e7efe0;cursor:pointer;opacity:.75}#home-view:hover,#home-view:focus-visible{opacity:1}#home-view svg{width:100%;height:100%;display:block}
-#following{position:absolute;left:calc(max(12px,env(safe-area-inset-left)) + 42px);top:calc(max(12px,env(safe-area-inset-top)) + 7px);padding:3px 10px;border-radius:12px;background:#101b1699;color:#e7efe0;font-size:11px;pointer-events:none}
+#following{position:absolute;left:calc(max(12px,env(safe-area-inset-left)) + 42px);top:calc(max(12px,env(safe-area-inset-top)) + 7px);padding:3px 10px;border-radius:12px;background:#101b1699;color:#e7efe0;font-size:11px;pointer-events:auto;cursor:pointer;border:1px solid #c9dc9840;z-index:6}
 /* 細い縦画面では、時計の文字が右下の「図鑑」「隕石」ボタンと重ならないよう、ボタンより上に置き、横幅も控える。 */
 @media (max-width:720px) and (orientation:portrait){
   #clock{bottom:calc(max(12px,env(safe-area-inset-bottom)) + 62px);max-width:calc(100% - max(5vw,env(safe-area-inset-left)) - 16px)}
 }
+
+/* 個体観察画面（PROJECT LIVING WORLD Phase 9） */
+#inspector{width:min(560px,calc(100% - 24px));max-height:calc(100% - 24px);padding:16px;border:1px solid #becdb955;border-radius:18px;background:#172820;color:#eff3e1;overflow:auto}
+#inspector::backdrop{background:#07120db3}
+.ins-header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ins-header h2{margin:0;font-size:clamp(18px,4.4vw,22px)}
+.ins-header button,.ins-actions button,.ins-follow{width:auto;margin:0;padding:6px 10px;font-size:12px}
+.ins-actions{display:flex;gap:8px;margin:8px 0}
+.ins-actions button[aria-pressed=true]{background:#5a4a1d;color:#ffe9a8}
+.ins-tabs{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 10px}
+.ins-tabs button{width:auto;margin:0;padding:5px 9px;font-size:12px;border-radius:14px;border:1px solid #bfcb9f30;background:#1f3429;color:#dfe8d2}
+.ins-tabs button[aria-pressed=true]{background:#e2e8ba;color:#172820}
+.ins-rows{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0;font-size:13px}
+.ins-rows dt{color:#b9c9a6}.ins-rows dd{margin:0}
+.ins-gauge{display:grid;grid-template-columns:7.5em 1fr 3em;align-items:center;gap:8px;font-size:12px;margin:5px 0}
+.ins-gauge i{height:7px;border-radius:4px;background:linear-gradient(90deg,#d8e59b var(--v),#2a3e33 var(--v))}
+.ins-gauge small{grid-column:1/-1;color:#b9c9a6;margin-top:-3px}
+.ins-list,.ins-life{margin:0;padding-left:18px;font-size:12.5px;line-height:1.7}
+.ins-life time{display:inline-block;min-width:4.5em;color:#b9c9a6}
+.ins-links{display:flex;flex-wrap:wrap;gap:6px}
+.ins-link{width:auto;margin:0;padding:4px 9px;font-size:12px;border-radius:12px;border:1px solid #bfcb9f40;background:#20352a;color:#eaf0de}
+.ins-link small{margin-left:5px;color:#b9c9a6;font-size:10px}
+.ins-dead{opacity:.7}
+.ins-body h4{margin:12px 0 6px;font-size:12px;color:#c9d8b2}
+.ins-note{font-size:12px;color:#b9c9a6}
+.ins-follow{margin-top:12px}
+
+/* 世界の歴史（Phase 9） */
+#history-button{position:absolute;right:calc(env(safe-area-inset-right) + 130px);bottom:calc(env(safe-area-inset-bottom) + 27px);width:auto;margin:0;padding:8px 12px;border:1px solid #c9dc9860;border-radius:20px;background:#1f2420ba;color:#eff3d7;font-size:12px;font-weight:500}
+#history{width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);padding:16px;border:1px solid #becdb955;border-radius:18px;background:#172820;color:#eff3e1;overflow:auto}
+#history::backdrop{background:#07120db3}
+#history h4{margin:12px 0 6px;font-size:12px;color:#c9d8b2}
+#history-recent{background:#20352a;border-radius:10px;padding:2px 10px 8px}

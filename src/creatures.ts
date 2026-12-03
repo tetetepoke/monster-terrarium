@@ -326,7 +326,7 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
   return P;
 }
 
-type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'|'load'> & Partial<Pick<Creature,'stress'>>;
+type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'|'load'> & Partial<Pick<Creature,'stress'|'velocity'|'fatigue'|'leisure'>>;
 export function creatureView(c:RenderCreature){
   const stage=humanStage(c.genes);
   return stage===undefined?proceduralView(c):humanView(c,stage,()=>proceduralView(c),()=>nightGlow);
@@ -367,6 +367,12 @@ function proceduralView(c:RenderCreature){
   const distant=new T.Group();distant.add(lite.body);root.add(distant);
   const baked=bakeTree(distant);
   let sleeping=0, presence=0, motion=0, lowered=0, swim=0, fly=0, party=0;
+  // 生命らしい細かな動き（PROJECT LIVING WORLD Phase 1）：歩調は速さに合わせ、呼吸・瞬き・見渡すなどは個体ごとに周期をずらす。
+  const torsoBase=P.torso.scale.clone(), seedPhase=(c.id*0.61803)%1;
+  const breathRate=1.1+((c.id*37)%10)*.06, blinkEvery=3.1+(c.id%9)*.37, idleEvery=8+(c.id%7)*1.3;
+  let alertness=0, phase=c.id, lastT=-1, lastYaw=0, lead=0, idleLook=0, idleSniff=0, idleTilt=0, idleShake=0, idleStretch=0, idleYawn=0, idleScratch=0;
+  /** 個体ごと・時間帯ごとに決まる0〜1の値（乱数を使わず、同じ個体なら毎回同じ動きの並び）。 */
+  const hash=(k:number)=>{const v=Math.sin(k*127.1+c.id*311.7)*43758.5453;return v-Math.floor(v);};
   const healthy=coat.color.clone(), pale=new T.Color(0x9a9a8e);
   let shownSick=0, shownGlow=-1;
   const mode=form.mode, crawl=mode==='serpent'||mode==='fish'||mode==='tentacle'||mode==='blob';
@@ -383,39 +389,77 @@ function proceduralView(c:RenderCreature){
     presence+=((leaving?0:1)-presence)*(leaving?.045:.08);
     root.scale.setScalar(visualSize*growth(c)*Math.max(.001,presence));
     P.body.visible=!lod;distant.visible=lod;
-    motion+=((c.moving?1:0)-motion)*(c.moving?.18:.06);
+    const dt=lastT<0?0:Math.min(.1,Math.max(0,t-lastT));lastT=t;
+    // 歩調：今の速さに合わせて足を運ぶ（加速中はゆっくり、全力では速く大きく）。
+    const cruise=Math.max(.3,g.speed*1.18), ratio=(c.velocity??(c.moving?cruise:0))/cruise;
+    motion+=((c.moving?Math.min(1.15,.25+ratio*.75):0)-motion)*(c.moving?.18:.06);
     const sleep=c.action==='sleep'&&!c.moving;
-    sleeping+=(Number(sleep)-sleeping)*.12;
+    // 日なたぼっこや木陰での休息は、目を開けたまま体を半分横たえる（Phase 2）。
+    const lounging=c.action==='rest'&&!c.moving&&(c.leisure==='bask'||c.leisure==='shade');
+    sleeping+=((sleep?1:lounging?.55:0)-sleeping)*.12;
     const fighting=c.action==='contest';
-    const pace=(c.action==='hunt'||c.action==='flee'||fighting?11:7)*(mode==='insect'||mode==='spider'?1.6:1);
-    const gait=t*pace+c.id;
+    const cadence=(fighting?11:6.2*(.55+.45*Math.min(2.4,ratio)))*(mode==='insect'||mode==='spider'?1.6:1);
+    phase+=dt*(c.moving?cadence:fighting?11:0);
+    const gait=phase;
+    // 向きを変えるとき、頭は胴より先にそちらを向く。
+    const yaw=root.rotation.y, turnSpeed=dt>0?Math.atan2(Math.sin(yaw-lastYaw),Math.cos(yaw-lastYaw))/dt:0;lastYaw=yaw;
+    lead+=(Math.max(-.55,Math.min(.55,turnSpeed*.18))-lead)*.2;
+    // 止まっているあいだの仕草：見渡す・匂いを嗅ぐ・首をかしげる・身震い・伸び・あくび・体を掻く。
+    // 警戒（Phase 4）：頭を上げて耳を立て、じっと様子をうかがう。
+    alertness+=((c.action==='watch'?1:0)-alertness)*.15;
+    const idle=!c.moving&&!sleep&&!fighting&&c.action!=='eat'&&c.action!=='drink'&&c.action!=='celebrate'&&c.action!=='watch'&&!crawl;
+    const slot=Math.floor((t+seedPhase*idleEvery)/idleEvery), into=(t+seedPhase*idleEvery)%idleEvery, pick=hash(slot);
+    const on=(lo:number,hi:number,len:number)=>idle&&pick>=lo&&pick<hi&&into<len?Math.sin(Math.PI*into/len):0;
+    const ease=(v:number,to:number)=>v+(to-v)*.1;
+    idleLook=ease(idleLook,on(0,.3,4.5)*Math.sin(into*1.3)*.75);
+    idleSniff=ease(idleSniff,on(.3,.45,3));
+    idleTilt=ease(idleTilt,on(.45,.55,2.2)*(hash(slot+.5)<.5?-1:1)*.35);
+    idleShake=ease(idleShake,on(.55,.62,1.3));
+    idleStretch=ease(idleStretch,on(.62,.7,2.6));
+    idleYawn=ease(idleYawn,on(.7,.77,2));
+    idleScratch=ease(idleScratch,on(.77,.84,2.2));
+    // 呼吸：胸と腹がふくらむ。走ったあとや疲れているときは速く、眠っているときはゆっくり深く。
+    const breath=Math.sin(t*Math.PI*2*breathRate*(sleep?.6:1+Math.min(1,ratio)*.8+(c.fatigue??0)*.3)+c.id);
+    if(mode!=='blob')P.torso.scale.set(torsoBase.x*(1+breath*.012),torsoBase.y*(1+breath*(sleep?.035:.022)),torsoBase.z);
     swim+=((swimming||mode==='fish'&&swimming?1:0)-swim)*.1;
     const bob=mode==='blob'?Math.abs(Math.sin(gait*.7))*.12*motion:mode==='tentacle'?Math.sin(t*2+c.id)*.06:Math.abs(Math.sin(gait))*.075*motion*(crawl?0:1);
     P.body.position.y=(P.ride-sleeping*P.drop+Math.sin(t*2+c.id)*.02+bob)*(1-swim)+swim*(Math.sin(t*2.4+c.id)*.03-.05+(mode==='fish'||mode==='tentacle'?.05:0));
     if(mode==='blob'){const sq=1+Math.sin(gait*.7)*.12*motion+Math.sin(t*3+c.id)*.03;P.torso.scale.set(.48/Math.sqrt(sq),.36*sq,.48/Math.sqrt(sq));}
     P.fins.forEach((fin,i)=>fin.rotation.x=Math.sin(t*(4+swim*5)+i*Math.PI)*.35);
     party+=((c.action==='celebrate'?1:0)-party)*.08;
-    if(party>.01){P.body.position.y+=Math.abs(Math.sin(t*6+c.id))*.12*party;P.body.rotation.z=Math.sin(t*2.5+c.id)*.12*party;}else P.body.rotation.z=0;
+    if(party>.01){P.body.position.y+=Math.abs(Math.sin(t*6+c.id))*.12*party;P.body.rotation.z=Math.sin(t*2.5+c.id)*.12*party;}
+    else P.body.rotation.z=idleShake*Math.sin(t*38)*.16;
+    // 伸び：前に体を倒して前脚を伸ばす。
+    P.body.rotation.x=-idleStretch*.22;
     distant.position.y=P.body.position.y;
     fly+=((flying?1:0)-fly)*.1;
     P.wings.forEach(({root:w,side,flat})=>{
       const beat=Math.sin(t*(flat?28:14)+c.id);
       w.rotation.z=side*(flat?(-(1-fly)*.15+fly*beat*.6):(-(1-fly)*1.15+fly*beat*.75));
     });
-    lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'||c.action==='gather'||c.action==='pantry'))-lowered)*.08;
-    P.head.rotation.x=(P.upright?P.upright*.85:0)+(fighting?.22+.18*Math.sin(t*12):0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id);
-    P.tail.rotation.y=Math.sin(t*(mode==='fish'?7:c.action==='play'||c.action==='court'?9:3)+c.id)*(mode==='fish'?.53:.31);
+    lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'||c.action==='gather'||c.action==='pantry'||c.action==='scavenge'))-lowered)*.08;
+    P.head.rotation.x=(P.upright?P.upright*.85:0)+(fighting?.22+.18*Math.sin(t*12):0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id)
+      +idleSniff*(.55+Math.sin(t*9)*.06)-idleYawn*.45+idleStretch*.15-alertness*.35;
+    P.head.rotation.y=lead+idleLook;
+    P.head.rotation.z=idleTilt+idleShake*Math.sin(t*38+1)*.25;
+    P.tail.rotation.y=Math.sin(t*(mode==='fish'?7:c.action==='play'||c.action==='court'?9:2.4+seedPhase*1.6)+c.id)*(mode==='fish'?.53:.31)*(1-sleeping*.8);
     // ヘビのくねり、触手のゆらぎ。
     P.segments.forEach((seg,i)=>seg.rotation.y=Math.sin(gait*.9-i*.9)*(.18+.25*motion)*(1-sleeping*.7));
     P.tentacles.forEach((tt,i)=>{tt.rotation.x=Math.sin(t*2.6+i*1.3+c.id)*.35;tt.rotation.z=Math.cos(t*2.1+i)*.25;});
-    P.ears.forEach((ear,i)=>ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09+sleeping*.41));
-    P.eyes.forEach(eye=>eye.visible=!sleep&&(t+c.id*.71)%4.3> .11);
+    P.ears.forEach((ear,i)=>ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09*(1-alertness)+sleeping*.41-alertness*.2));
+    // 瞬き：個体ごとに間隔が違う。あくびのときは目を細める。
+    P.eyes.forEach(eye=>eye.visible=!sleep&&(t+c.id*.71)%blinkEvery>.12&&idleYawn<.6);
     P.legs.forEach(({hip,knee},i)=>{
       const many=P.legs.length>4;
       const wave=Math.sin(gait+(many?i*1.3:(i%2+Math.floor(i/2))*Math.PI))*motion;
       hip.scale.setScalar(1-swim*.92);
       hip.rotation.x=wave*(many?.4:.58)*(1-swim*.5)*(1-fly)+fly*-.7+(P.legs.length===2?.2:i<2?-.87:.82)*sleeping*(many?.3:1);
       if(!many)knee.rotation.x=Math.max(0,-wave)*.48+sleeping*.85;
+      // 伸び（前脚を前へ）と、体を掻く（後ろ脚をすばやく動かす）。
+      if(!many&&P.legs.length===4){
+        if(i<2)hip.rotation.x+=-idleStretch*.6;
+        if(i===3)hip.rotation.x+=idleScratch*(.9+Math.sin(t*30)*.35);
+      }
     });
     P.arms.forEach((arm,i)=>{arm.rotation.x=Math.sin(gait+(i?0:Math.PI))*.5*motion+lowered*-.9+sleeping*-.3-party*(2.2+Math.sin(t*6+i)*.4);});
     if(carrying)P.arms[0].rotation.x=-.8+Math.sin(gait)*.08*motion;

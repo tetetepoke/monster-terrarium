@@ -2,13 +2,20 @@ import { random, type Point, type Terrain, type Settings } from './world';
 import { averageGenes, geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
 import { SPECIATION, formOf, speciesKey, speciesName, twoGroups, type Species } from './species';
+import { acceleration, angleDelta, nextSpeed, turnRate, turnToward } from './steering';
+import { chronicle } from './chronicle';
+import { enrich, fitTraces, growthFactor, makeTraces, tread, validTraces, weather as weatherTraces, type Carcass, type Traces } from './traces';
+import { addRecord, moment, prune, recordDeath, validLineage, type Lineage } from './lineage';
+import { avoids, bondWith, closest, fadeBonds, touchBond, validBonds, type Bond } from './bonds';
+import { notice, senseProfile, type SenseProfile, type SenseWorld } from './senses';
+import { drives as feel, leisureKind, leisureScore, learnTemper, reasonFor, temperament, weigh, type Leisure, type TemperShift } from './mind';
 import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, archetypeByName, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
 import { MAX_FRONTIER, terrain } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
-import { bodyRadius, foodDemand, waterOnly } from './animal-shape';
+import { bodyRadius, bodySize, foodDemand, waterOnly } from './animal-shape';
 import { canProvision, CHILD_FEED_RADIUS, feedFrom, MAX_CARRIED_FOOD, MAX_NEST_FOOD, spoil } from './provisioning';
 import { foodExperience, knownRisk, rememberSite, type Experience } from './experience';
 import { HERD_LIMIT, MIN_HUNT_PARTY, humanLineage, inFormation, livestockKind, predator, type Harvest, type Livestock } from './civilization';
@@ -24,8 +31,10 @@ export type Genome = {
   /** 図鑑の型の番号（段階11、bestiary.ts）。古い個体は読み込み時に決まる。 */
   form?:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide'|'rally'|'herd'|'pen'|'farm'|'castle'|'collect';
-type Memory = Experience & {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide'|'rally'|'herd'|'pen'|'farm'|'castle'|'collect'|'rest'|'guard'|'watch'|'patrol'|'scavenge';
+type Memory = Experience & {food?:Point; danger?:Point; bed?:Point; avoid?:Point[];
+  /** 水を飲んだ場所（Phase 3）。見えない水場でも、覚えていれば向かえる。 */
+  water?:Point};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
   stress:number; alert:number; loneliness:number; temperature:number;
@@ -62,6 +71,16 @@ export type Creature = Point & {
   visit?:number; carry?:number;
   /** 持ち帰った獲物の肉（段階10）と、焼いている残り時間。 */
   meat?:number; roasting?:number;
+  /** 今の速さ（m/s、PROJECT LIVING WORLD Phase 1）。加速度の上限つきで変わる。 */
+  velocity?:number;
+  /** 経験で変わった性格の分（Phase 2）、今の行動を始めた時刻、行動の理由（実際の判断から作った言葉）、休み方。 */
+  temper?:TemperShift; since?:number; why?:string; leisure?:Leisure;
+  /** 狩りの段階（Phase 4）：忍び寄る・追う。追い始めた時刻と、諦めたあと次に狩るまでの時刻。 */
+  huntPhase?:'stalk'|'chase'; chaseFrom?:number; huntRest?:number;
+  /** 最後に遠くの捕食者を見張った時刻（同じ相手に慣れるため）。 */
+  watched?:number;
+  /** 個体間の関係（Phase 4、相手ごとの信頼・愛着・恐れ・敵意）。 */
+  bonds?:Bond[];
   /** 運んでいる資材（段階13）と、資材を集める作業の進み（秒）。 */
   load?:Material; work?:number;
   provisions?:{amount:number; nest:number};
@@ -176,7 +195,15 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   /** 開拓で広がった土地（m、段階10）と、混み合いが続いた時間。 */
   frontier?:number; crowded?:number;
   /** 洞穴（段階10）。 */
-  caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number };
+  caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number;
+  /** 家系の記録（PROJECT LIVING WORLD Phase 5）：個体ID→親・誕生・死亡・人生の出来事。亡くなったあとも残る。 */
+  lineage?:Lineage;
+  /** お気に入り（Phase 9）：観察者が印をつけた個体のIDと、その呼び名。家系の記録は優先して残す。 */
+  favorites?:{id:number; name?:string}[];
+  /** 土の栄養と獣道（Phase 6・7）と、分解されていく亡きがら。 */
+  traces?:Traces; carcasses?:Carcass[];
+  /** 世界の歴史（Phase 9）：重要な出来事の年表。 */
+  chronicle?:LifeEvent[] };
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
@@ -296,6 +323,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   state.eggs??=[];
   // 段階7より前の個体には免疫の遺伝子がないため、中央の値で補う。
   for(const c of state.creatures)c.genes.immunity??=.5;
+  // 新しい記録（Phase 4・5）が壊れていても、保存データ全体は捨てず、その記録だけ作り直す。
+  if(!validLineage(state.lineage))state.lineage={};
+  state.traces=validTraces(state.traces)?fitTraces(state.traces,land.half):makeTraces(land.half);
+  state.carcasses=(state.carcasses??[]).filter(k=>Number.isFinite(k.x)&&Number.isFinite(k.amount));
+  for(const c of state.creatures)if(!validBonds(c.bonds))c.bonds=undefined;
   for(const e of state.eggs)e.genes.immunity??=.5;
   const towns=state.settlements;
   const chance=mutationChance(settings.mutation);
@@ -371,6 +403,11 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   const aging=settings.evolution/100;
   function record(event:LifeEvent){
     state.history.log.push(event);
+    // 家系の記録（Phase 5）：死亡と、リーダーになった出来事を人生に残す。
+    if(event.type==='death')recordDeath(state.lineage??={},event.id,event.t,event.cause??'age');
+    if(event.type==='leader')moment(state.lineage??={},event.id,{t:event.t,kind:'leader'});
+    // 世界の歴史（Phase 9）：重要な出来事は年表に残す。
+    chronicle(state,event);
     if(state.history.log.length>LOG_LIMIT)state.history.log.splice(0,state.history.log.length-LOG_LIMIT);
   }
   const avoid=(c:Creature)=>c.memory.avoid??[];
@@ -484,6 +521,14 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   function resolveContest(c:Creature, rival:Creature, dt:number){
     if((c.contestUntil??0)>state.elapsed||!isAdult(rival))return;
+    // にらみ合い（Phase 4）：争いの最初の約2.5秒は威嚇だけ。明らかに弱い側（体格・力・気の強さで比べる）は、ここで退く。
+    touchBond(c,rival.id,{hostility:dt*.05},state.elapsed);touchBond(rival,c.id,{hostility:dt*.05,fear:dt*.02},state.elapsed);
+    if(c.since!==undefined&&state.elapsed-c.since<2.5){
+      rival.stress=limit(rival.stress+dt*.12);
+      const might=(x:Creature)=>bodySize(x.genes)*(.5+x.genes.strength)*(.6+x.genes.aggression*.6)*x.health;
+      if(might(rival)<might(c)*.7&&pushAway(rival,c)){c.contestUntil=state.elapsed+50;c.rethink=0;learnTemper(c,{bold:.01});}
+      return;
+    }
     // A wary or exhausted animal yields before contact when it has space to escape.
     if(rival.genes.aggression<.32&&rival.health>.18&&pushAway(rival,c)){
       c.contestUntil=state.elapsed+50;c.rethink=0;
@@ -495,6 +540,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const [loser,winner] of [[rival,c],[c,rival]]){
       loser.health=limit(loser.health-dt*contestDamage(winner,loser)*(loser===c?.55:1));
       loser.stress=limit(loser.stress+dt*.22);
+      // 性格は経験で少し変わる（Phase 2）：争いで押された側は慎重に、押した側は少し大胆になる。
+      learnTemper(loser,{bold:-dt*.004});learnTemper(winner,{bold:dt*.002});
       if(loser.health<=0)record({t:state.elapsed,type:'death',id:loser.id,generation:loser.generation,cause:'territory',species:loser.species});
     }
     const yielded=(rival.health>0&&rival.health<=.38&&pushAway(rival,c))||
@@ -612,6 +659,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       assignSpecies(child,a,b);
       // 家族：夫婦は同じ家に住み、生まれた子もその家の子になる。
       joinFamily(a,b);child.home=a.home??b.home;
+      // 人生の記録（Phase 5）：初めてのつがい。
+      for(const [x,y] of [[a,b],[b,a]])if(!(state.lineage?.[x.id]?.life??[]).some(m=>m.kind==='mate'&&m.detail===String(y.id)))moment(state.lineage??={},x.id,{t:state.elapsed,kind:'mate',detail:String(y.id)});
       const nest=nestFor(a);
       if(nest){child.memory.bed={x:nest.x,z:nest.z};a.memory.bed={x:nest.x,z:nest.z};}
       born.push(child);
@@ -791,7 +840,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const f of state.food){
       // 年齢のない植物（初期の植物や旧セーブ）は、位置から決まる年齢で始め、いっせいに枯れないようにする。
       f.age=(f.age??spread({x:f.z,z:f.x})*PLANT_LIFE)+dt;
-      f.amount=limit(f.amount+dt*(foodRegrowth(f,growth)-(drought?.002:0)));
+      // 土の栄養が多いほどよく育ち、獣道では育ちにくい（Phase 6・7）。育つ分だけ土の栄養を使う。
+      const fertile=f.water?1:growthFactor(state.traces,f), grown=dt*foodRegrowth(f,growth)*fertile;
+      f.amount=limit(f.amount+grown-dt*(drought?.002:0));
+      if(!f.water&&grown>0&&state.traces)enrich(state.traces,f,-grown*.02);
       // 根が残るため、食べ尽くされても育つ季節なら回復する。育たない季節は枯れたとみなさない。
       f.bare=f.amount<.05&&growth>.35?(f.bare??0)+dt:0;
       // 実った植物は近くに種を落とす。混み合うほど芽生えにくい。
@@ -836,6 +888,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     Object.assign(land,terrain(seed,settings,state.frontier,state.landMarks));guardLand();
     nature.resync();survey();
     plantCap=Math.min(roomy(),Math.round(grassland*settings.food/100*1.4)+10)+Math.min(Math.max(0,MAX_PLANTS-roomy()),newGround());
+    state.traces=fitTraces(state.traces,land.half);
     // 新しい土地には草花の種が届き、苗木も少し根づく。
     const ring=(r0:number,r1:number):Point=>{const a=rng()*Math.PI*2, r=Math.sqrt(r0*r0+rng()*(r1*r1-r0*r0));return {x:Math.cos(a)*r,z:Math.sin(a)*r};};
     for(let i=0;i<40&&state.food.length<plantCap;i++){
@@ -1174,6 +1227,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const c of state.creatures)counts.set(c.species,(counts.get(c.species)??0)+1);
     plants(dt,env.growth,env.temperature,env.rain);
     nature.tick(dt,env);
+    // 痕跡と分解（Phase 6・7）：獣道は通らなければ戻り、亡きがらは少しずつ分解されて土の栄養になる。
+    if(state.traces){
+      if(Math.floor(state.elapsed)!==Math.floor(state.elapsed-dt))weatherTraces(state.traces,1);
+      for(const k of state.carcasses??[]){const rot=Math.min(k.amount,dt*.003);k.amount-=rot;enrich(state.traces,k,rot*2.2);}
+      if(state.carcasses?.some(k=>k.amount<=.01))state.carcasses=state.carcasses.filter(k=>k.amount>.01);
+    }
     // 木の実：育ちきった広葉樹に、草木の育つ季節ほど早く実る（1つ約8分）。
     for(const t of state.trees??[])if(t.dead===undefined&&t.growth>.8&&fruitTree(t,settings.biome)&&(t.fruit??0)<MAX_FRUIT)
       t.fruit=Math.min(MAX_FRUIT,(t.fruit??0)+dt/480*Math.max(.15,env.growth));
@@ -1233,6 +1292,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }
     }
     const visiting=new Set(state.creatures.filter(c=>c.visit!==undefined).map(c=>c.species));
+    // 感覚（PROJECT LIVING WORLD Phase 3）：明るさ・霧・風と、視線をさえぎる木や岩。
+    const senseWorld:SenseWorld={daylight,fog:env.fog,windAngle:env.windAngle,wind:env.wind,obstacles:land.obstacles};
+    const profiles=new Map<number,SenseProfile>();
+    const profileOf=(c:Creature)=>{let p=profiles.get(c.id);if(!p){p=senseProfile(c.genes,c.nocturnal);profiles.set(c.id,p);}return p;};
+    /** 気づくか：見える・聞こえる・匂う。隠れている相手は、すぐそばでなければ気づかない。 */
+    const perceives=(c:Creature,p:Creature)=>(!p.hidden||distance(c,p)<1.6)&&notice(c,profileOf(c),p,bodySize(p.genes),p.velocity??(p.moving?p.genes.speed:0),senseWorld)!==undefined;
     for(const c of state.creatures){
       if(c.health<=0)continue;
       const g=c.genes;
@@ -1242,9 +1307,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       if(c.hidden&&c.action!=='hide')c.hidden=undefined;
       const pen=c.pen===undefined?undefined:towns.find(t=>t.id===c.pen&&t.abandoned===undefined&&(t.fence??0)>=1);
       if(c.pen!==undefined&&!pen){c.pen=undefined;c.rethink=0;}
+      // 自分を狙う狩りや近くの捕食者は、気づいたときだけ脅威になる（Phase 3）。
       const threat=nearest(c,state.creatures.filter(p=>p!==c&&
         (human?p.health>0&&((p.action==='hunt'&&p.peer===c.id)||predator(p)&&distance(c,p)<7)&&!fencedIn(p,c):
-          p.action==='hunt'&&p.peer===c.id)));
+          p.action==='hunt'&&p.peer===c.id)&&perceives(c,p)));
       if(human&&threat&&c.action!=='flee'&&c.action!=='hide')c.rethink=0;
       c.age+=dt*aging;
       c.cooldown=Math.max(0,c.cooldown-dt*aging);
@@ -1261,6 +1327,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       if(c.flying&&c.moving){c.hunger=limit(c.hunger+dt*.002);c.fatigue=limit(c.fatigue+dt*.003);}
       if(swimming)c.thirst=limit(c.thirst-dt*.2);
       c.stress=limit(c.stress+dt*(threat&&distance(c,threat)<7?.13:-.09));
+      // 追われる経験は臆病さを、仲間と遊ぶ経験は社交性を少し育てる（Phase 2）。
+      if(threat&&distance(c,threat)<5){learnTemper(c,{bold:-dt*.0015});touchBond(c,threat.id,{fear:dt*.06},state.elapsed);}
+      // そばで眠る・休む仲間とは、少しずつ信頼が深まる。関係はゆっくり薄れる。
+      if((c.action==='sleep'||c.action==='rest')&&!c.moving&&Math.floor(state.elapsed/4)!==Math.floor((state.elapsed-dt)/4))
+        for(const p of state.creatures)if(p!==c&&p.species===c.species&&(p.action==='sleep'||p.action==='rest')&&distance(p,c)<2.5)touchBond(c,p.id,{trust:.03,affinity:.02},state.elapsed);
+      fadeBonds(c,dt);
+      if(c.action==='play'&&!c.moving)learnTemper(c,{social:dt*.001,curious:dt*.0005});
       c.alert=c.stress;
       c.temperature+=(env.temperature+daylight*4-c.temperature)*dt*.05;
       const ready=adult&&!elder&&c.cooldown<=0&&c.hunger<.6&&c.thirst<.65&&c.health>.6;
@@ -1290,8 +1363,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const foodCost=(f:Food)=>distance(c,f)/habitatEfficiency(g,Boolean(f.water));
         const learnedCost=(f:Food)=>foodCost(f)-foodExperience(c.memory,f,state.elapsed)*2.5+
           riskAt(f)*(1-Math.max(0,c.hunger-.55))*5;
+        // 食べ物は、見える・匂う範囲にあるか、前に食べた場所として覚えているものだけを候補にする（Phase 3）。
+        const senses=profileOf(c), light=senses.night+(1-senses.night)*daylight;
+        const foodRange=Math.max(senses.sight*light*(1-env.fog*.5),senses.smell*(1+env.wind*.3));
         for(const f of state.food){
-          if(f.amount<=.13||(!g.fins&&f.water)||!reachable(f))continue;
+          if(f.amount<=.13||(!g.fins&&f.water))continue;
+          if(distance(c,f)>foodRange&&foodExperience(c.memory,f,state.elapsed)<=0)continue;
+          if(!reachable(f))continue;
           const cost=learnedCost(f);
           if(cost<bestMeal){plant=f;bestMeal=cost;}
         }
@@ -1300,8 +1378,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           ?state.food.find(f=>distance(f,rememberedFood)<.01&&f.amount>.15&&reachable(f)&&
             (g.fins||!f.water)&&learnedCost(f)<bestMeal+(c.memory.foodSites?.length?.25:2)):undefined;
         const meal=familiarFood??plant;
-        const pond=nearest(c,shore.filter(reachable));
-        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&!p.hidden&&p.pen===undefined&&p.genes.diet!=='meat'&&distance(c,p)<(armed(c)?22:13)&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!fencedIn(c,p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
+        // 水場は遠くからでも見えるが、見えない範囲の水場は覚えていなければ行けない（Phase 3）。
+        const pond=nearest(c,shore.filter(w=>(distance(c,w)<senses.sight*1.8*light||(c.memory.water&&distance(w,c.memory.water)<4))&&reachable(w)));
+        const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&!p.hidden&&p.pen===undefined&&p.genes.diet!=='meat'&&distance(c,p)<(armed(c)?22:13)&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!fencedIn(c,p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id)&&perceives(c,p))):undefined;
         const mate=c.fertility>.3&&adult?nearest(c,state.creatures.filter(p=>distance(c,p)<16&&compatible(c,p))):undefined;
         // 同じ種族の巣が近くにあれば、そこで眠る。
         const occupied=nearest(c,state.nests.filter(n=>n.vacantAt===undefined&&n.species===c.species&&distance(n,c)<14&&reachable(n)));
@@ -1393,7 +1472,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           !state.creatures.some(p=>p.species===e.species&&isAdult(p)&&distance(p,e)<2))):undefined;
         if(clutch&&!human)options.push({action:'hunt',score:c.hunger*1.3-distance(c,clutch)*.03,target:clutch});
         // 武器を持つ人間は、お腹がすくと積極的に狩りに出る（獲物は集落のたき火で焼いて食べる）。
-        if(prey&&!human&&g.diet!=='plant')options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23+(armed(c)&&homeTown(c)&&c.hunger>.3?.25:0)-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
+        // 死肉を食べる（Phase 6）：肉食・雑食の生き物は、気づいた亡きがらを食べる。
+        if(g.diet!=='plant'&&adult&&!waterOnly(g)){
+          const meat=nearest(c,(state.carcasses??[]).filter(k=>k.species!==c.species&&k.amount>.05&&(distance(c,k)<senses.sight*light*.9||distance(c,k)<senses.smell*(1+env.wind))&&reachable(k)));
+          if(meat)options.push({action:'scavenge',score:c.hunger*1.25-distance(c,meat)*.03,target:meat});
+        }
+        if(prey&&!human&&g.diet!=='plant'&&(c.huntRest??0)<=state.elapsed)options.push({action:'hunt',score:c.hunger*1.48+g.aggression*.23+(armed(c)&&homeTown(c)&&c.hunger>.3?.25:0)-distance(c,prey)*.036-c.fatigue*.23,target:prey,peer:prey.id});
         if(parent&&distance(c,parent)>2.2&&c.age<lifeOf(g)*MATURITY*.7)options.push({action:'follow',score:.55+(1-c.age/(lifeOf(g)*MATURITY))*.3-c.fatigue*.3,target:parent,peer:parent.id});
         // 道具を使う種族：巣を住居に建て替え、集落の周りに種をまく。
         // 住居と集落は火を使う初期人類から、種まき（農耕）は人類から（図鑑の型を持つ系統の場合）。
@@ -1569,6 +1653,54 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             (p.action==='flee'||p.action==='hide')&&distance(p,c)<2.5);
           if(child)c.gesture={kind:'warning',until:state.elapsed+3};
         }
+        // ---- 生命の脳（PROJECT LIVING WORLD Phase 2）：欲求の競合・性格・何もしない時間・子を守る ----
+        const temper=temperament(g,c.temper);
+        const predators=state.creatures.filter(p=>p!==c&&p.health>0&&p.species!==c.species&&!p.flying&&
+          (p.genes.diet==='meat'||p.action==='hunt')&&bodySize(p.genes)>bodySize(g)*.7&&distance(p,c)<9&&perceives(c,p));
+        const nearestDanger=nearest(c,predators);
+        const threatLevel=Math.max(threat?Math.max(0,1-distance(c,threat)/8):0,nearestDanger?Math.max(0,1-distance(c,nearestDanger)/9)*.7:0);
+        const children=state.creatures.filter(p=>p.health>0&&p.parents.includes(c.id)&&!isAdult(p)&&distance(p,c)<12);
+        const endangered=children.find(ch=>state.creatures.some(p=>p.species!==c.species&&p.health>0&&!p.flying&&(p.action==='hunt'&&p.peer===ch.id&&distance(p,ch)<8||p.genes.diet==='meat'&&distance(p,ch)<2.5)));
+        const strainNow=climateStress(g,env.temperature);
+        const d=feel(c,temper,{threat:threatLevel,kinNear:kin.length,homeNear:!!(occupied&&distance(occupied,c)<5),childrenNear:children.length,
+          childInDanger:!!endangered,young:Math.min(1,c.age/(lifeOf(g)*MATURITY)),cold:env.temperature<12?strainNow:0,heat:env.temperature>26?strainNow:0,ownsNest:!!occupied});
+        // 子が危ないときは、疲れていても子のそばへ駆けつける。
+        if(endangered&&adult)options.push({action:'guard',score:1.05+d.parenting*.4,target:endangered,peer:endangered.id});
+        // 何もしない時間：満ち足りて安心しているとき、日なた・木陰・仲間のそば・その場で休む。
+        if(adult||c.age>lifeOf(g)*MATURITY*.6){
+          const kind=leisureKind(d,daylight);
+          let spot:Point={x:c.x,z:c.z};
+          if(kind==='shade'){const tree=nearest(c,standingTrees().filter(tr=>distance(tr,c)<10&&reachable(tr)));if(tree){const a=c.id*1.3;spot={x:tree.x+Math.cos(a)*1.1,z:tree.z+Math.sin(a)*1.1};}}
+          else if(kind==='bask'){for(let i=0;i<6;i++){const a=rng()*Math.PI*2,r=1+rng()*3,x=c.x+Math.cos(a)*r,z=c.z+Math.sin(a)*r;if(passable(g,x,z)&&standingTrees().every(tr=>Math.hypot(tr.x-x,tr.z-z)>2.5)){spot={x,z};break;}}}
+          else if(kind==='company'){const best=closest(c.bonds,id=>kin.some(p=>p.id===id));const pal=(best?kin.find(p=>p.id===best.id):undefined)??nearest(c,kin.filter(p=>!p.moving));if(pal){const a=rng()*Math.PI*2;spot={x:pal.x+Math.cos(a)*1.2,z:pal.z+Math.sin(a)*1.2};}}
+          if(!passable(g,spot.x,spot.z))spot={x:c.x,z:c.z};
+          options.push({action:'rest',score:leisureScore(d,daylight),target:spot});
+          c.leisure=kind;
+        }
+        // 警戒（Phase 4）：まだ遠い捕食者に気づいたら、まず立ち止まって様子を見る。近づいてくれば逃げる。
+        // 同じ相手を見続けるうちに慣れる（一度様子を見たら、しばらくは見張らない）。
+        if(nearestDanger&&!threat&&distance(c,nearestDanger)>5&&nearestDanger.action!=='hunt'&&(c.action==='watch'?state.elapsed-(c.since??0)<3:state.elapsed-(c.watched??-1e9)>40)){
+          options.push({action:'watch',score:.35+d.fear*.5,target:{x:c.x,z:c.z}});
+        }
+        if(c.action==='watch')c.watched=state.elapsed;
+        // 縄張りの見回り（Phase 4）：気の強い大人は、巣のまわりをときどき歩いて確かめる。
+        if(adult&&occupied&&d.territory>.45&&!d.fear){
+          const a=state.elapsed*.05+c.id, x=occupied.x+Math.cos(a)*5, z=occupied.z+Math.sin(a)*5;
+          if(passable(g,x,z)&&reachable({x,z}))options.push({action:'patrol',score:.16+d.territory*.22,target:{x,z}});
+        }
+        // 群れ（Phase 4）：仲間を好む種は、群れの年長の個体の行き先についていく（少しずつずらして、ぴったりそろわない）。
+        if(g.social>.55&&kin.length>=2&&!d.fear){
+          const elder=kin.filter(p=>isAdult(p)&&p.age>c.age&&p.moving&&(p.action==='explore'||p.action==='patrol')).sort((a,b)=>b.age-a.age)[0];
+          if(elder){const a=c.id*2.399, r=1.4+(c.id%3)*.6, x=elder.target.x+Math.cos(a)*r, z=elder.target.z+Math.sin(a)*r;
+            if(passable(g,x,z)&&reachable({x,z}))options.push({action:'explore',score:.22+g.social*.2+d.social*.15,target:{x,z}});}
+        }
+        // 関係（Phase 4）：嫌いな相手や怖い相手が近くにいれば離れる。人恋しいときは親しい相手のそばへ。
+        const foe=nearest(c,state.creatures.filter(p=>p!==c&&p.health>0&&distance(p,c)<4&&avoids(bondWith(c.bonds,p.id))));
+        if(foe){const a=Math.atan2(c.z-foe.z,c.x-foe.x), x=c.x+Math.cos(a)*4, z=c.z+Math.sin(a)*4;if(passable(g,x,z))options.push({action:'walk',score:.42+temper.caution*.2,target:{x,z}});}
+        const friendBond=closest(c.bonds,id=>state.creatures.some(p=>p.id===id&&p.health>0));
+        const friend=friendBond?state.creatures.find(p=>p.id===friendBond.id):undefined;
+        if(friend&&distance(friend,c)>3&&distance(friend,c)<20&&d.social>.35){const a=c.id*1.7;options.push({action:'explore',score:.2+d.social*.3+friendBond!.affinity*.2,target:{x:friend.x+Math.cos(a)*1.3,z:friend.z+Math.sin(a)*1.3}});}
+        weigh(options,d,temper,c.action,state.elapsed-(c.since??state.elapsed));
         // 行動の継続ボーナス。目的地に着く前や欲求が満たされる前に別の行動へ乗り換え続ける迷いを防ぐ。
         const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5,relocate:.25,fish:.5,fence:.5,gather:.25,provision:.25,pantry:c.hunger};
         for(const o of options)if(o.action===c.action&&(need[o.action]??0)>.12)o.score+=.32;
@@ -1591,7 +1723,22 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           c.hunger=limit(c.hunger-(c.carry??0)*.5);c.visit=undefined;c.carry=undefined;
         }
         c.movingNest=decision.action==='relocate'?occupied?.id:undefined;
+        if(c.action!==decision.action){
+          c.since=state.elapsed;
+          // 警戒の伝わり（Phase 3）：逃げ出す仲間に気づいた個体は身構え、危険のあった場所を覚える。
+          const danger=(threat??nearestDanger) as Creature|undefined;
+          if(decision.action==='flee'&&danger)for(const kin of state.creatures)if(kin!==c&&kin.species===c.species&&distance(kin,c)<profileOf(kin).hearing&&perceives(kin,c)){
+            kin.stress=limit(kin.stress+.22);kin.rethink=Math.min(kin.rethink,.3);rememberSite(kin.memory,'riskSites',danger,.4,state.elapsed);
+          }
+        }
+        // 親から学ぶ（Phase 3）：親についていく子は、親の覚えている水場と食べ物の場所を少しずつ覚える。
+        if(decision.action==='follow'&&parent&&distance(parent,c)<4){
+          if(parent.memory.water&&!c.memory.water)c.memory.water={...parent.memory.water};
+          const site=parent.memory.foodSites?.[0];if(site&&site.value>0)rememberSite(c.memory,'foodSites',site,site.value*.5,state.elapsed);
+        }
         c.action=decision.action;
+        // 行動の理由：この判断に使った欲求から言葉にする。
+        c.why=reasonFor(decision.action,d,{leisure:c.leisure,threatName:decision.action==='flee'||decision.action==='hide'?state.species.find(s=>s.id===((threat??nearestDanger) as Creature|undefined)?.species)?.name:undefined,order:(()=>{const k=homeTown(c)?.order?.kind;const fits=k&&(k===decision.action||k==='house'&&decision.action==='build');return fits?orderNames[k!]:undefined;})()});
         if(c.action!=='hide')c.hidden=undefined;
         c.plantTarget=decision.plantTarget;
         c.target={x:decision.target.x,z:decision.target.z};
@@ -1614,8 +1761,21 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
       }
       const peer=state.creatures.find(p=>p.id===c.peer&&p.health>0&&(c.action!=='hunt'||!p.hidden&&p.pen===undefined));
+      // 狩りの段階（Phase 4）：遠くの獲物には忍び寄り、近づくか気づかれたら全力で追う。追い続けても届かなければ諦めて休む。
+      if(c.action==='hunt'&&peer&&!human){
+        const fleeing=peer.action==='flee'||peer.action==='hide';
+        const next=distance(c,peer)>6&&!fleeing?'stalk':'chase';
+        if(next==='chase'&&c.huntPhase!=='chase')c.chaseFrom=state.elapsed;
+        c.huntPhase=next;
+        const stamina=12+g.strength*10-c.fatigue*6;
+        // 追いかけが長すぎるか、狩りを始めてからずっと届かなければ諦める。
+        if(next==='chase'&&state.elapsed-(c.chaseFrom??state.elapsed)>stamina||state.elapsed-(c.since??state.elapsed)>stamina*3.5){
+          c.huntRest=state.elapsed+25;c.huntPhase=undefined;c.rethink=0;c.fatigue=limit(c.fatigue+.08);
+          learnTemper(c,{bold:-.004});
+        }
+      }else if(c.action!=='hunt')c.huntPhase=undefined;
       if(peer)c.target={x:peer.x,z:peer.z};
-      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'||c.action==='contest'))c.rethink=0;
+      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'||c.action==='guard'||c.action==='contest'))c.rethink=0;
       // 木の上：その木が立っている限りとどまり、疲れていれば眠る。危険が去り、休めたか、飢えや渇きが強くなれば降りる。
       let perched=false;
       if(c.perch!==undefined){
@@ -1634,14 +1794,15 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
       }
       const gap=distance(c,c.target);
-      const reach=c.action==='contest'?1.26:c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.6:c.action==='climb'?.45+bodyRadius(g)+.3:c.action==='visit'?1.6:c.action==='gather'||c.action==='provision'||c.action==='pantry'?1.15:.58;
+      const reach=c.action==='contest'?1.26:c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'||c.action==='guard'?1.6:c.action==='climb'?.45+bodyRadius(g)+.3:c.action==='visit'?1.6:c.action==='gather'||c.action==='provision'||c.action==='pantry'?1.15:.58;
       c.moving=false;
+      const wasSpeed=c.velocity??0;
       let arrived=gap<=reach+.02;
       if(!arrived){
         const pace=(adult?1:.85)*(elder?.8:1);
         // 体型による速さ：2本脚は少し遅い。ヒレを持つ個体は水中で速く、陸で遅い。
         const body=(g.legs===2&&!swimming?.88:1)*efficiency*(1-(c.sick??0)*.4);
-        const speed=g.speed*pace*body*(c.flying?1.6:1)*(c.action==='hunt'?2.75:c.action==='flee'||c.action==='hide'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
+        const speed=g.speed*pace*body*(c.flying?1.6:1)*(c.action==='hunt'?(c.huntPhase==='stalk'?.55:2.75):c.action==='flee'||c.action==='hide'||c.action==='guard'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
         // 経路があれば、次の経由地点へ向かう。
         while(c.path&&c.path.length>1&&distance(c,c.path[0])<.45){c.path.shift();c.best=undefined;}
         const waypoint=c.path&&c.path.length>1?c.path[0]:undefined;
@@ -1654,23 +1815,42 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
         // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
         const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
-        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='farm'||c.action==='castle'||c.action==='collect'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
+        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='farm'||c.action==='castle'||c.action==='collect'||c.action==='rest'||c.action==='watch'||c.action==='scavenge'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
         if(blocked&&!waypoint&&gap<reach+settle)arrived=true;
         else{
           // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
           // 抜けられない場合は下の「3秒近づけない」処理で回り道をする。
           const side=c.side??1;
+          // 自然な移動（PROJECT LIVING WORLD Phase 1）：通れる方向を選んだら、向きは旋回の速さの上限つきで、
+          // 速さは加速度の上限つきで変える。急な方向転換では速さを落とし、目的地の手前でゆるめる。
+          const urgent=c.action==='flee'||c.action==='hide'||c.action==='hunt';
+          const radius=bodyRadius(g);
           for(const offset of [0,.6*side,-.6*side,1.2*side,-1.2*side,1.8*side,-1.8*side]){
             const angle=direction+offset, step=offset===0?stride:Math.min(dt*speed*.7,gap);
-            const x=c.x+Math.sin(angle)*step,z=c.z+Math.cos(angle)*step;
-            if(free(x,z)){c.x=x;c.z=z;c.angle=angle;c.moving=true;if(offset)c.side=Math.sign(offset);break;}
+            if(!free(c.x+Math.sin(angle)*step,c.z+Math.cos(angle)*step))continue;
+            const turning=angleDelta(c.angle,angle);
+            const v=nextSpeed(c.velocity??0,speed*(offset===0?1:.7),turning,waypoint?distance(c,waypoint)+1.5:gap-reach,dt,acceleration(radius,urgent));
+            // 目的地が旋回の半径より近いときは、回り込み続けないよう急に向きを変えられる。
+            const near=waypoint?distance(c,waypoint):gap;
+            const heading=turnToward(c.angle,angle,Math.max(turnRate(radius,urgent,!!c.flying),(c.velocity??0)/Math.max(.3,near)*1.3),dt);
+            const move=Math.min(v*dt,step);
+            // 向きを変えている途中の向きに進めるならそちらへ、ふさがっていれば選んだ方向へ進む（めり込まないように）。
+            const hx=c.x+Math.sin(heading)*move, hz=c.z+Math.cos(heading)*move;
+            const ax=c.x+Math.sin(angle)*move, az=c.z+Math.cos(angle)*move;
+            let moved=true;
+            if(free(hx,hz)){c.x=hx;c.z=hz;}
+            else if(free(ax,az)){c.x=ax;c.z=az;}
+            else moved=false;
+            c.angle=heading;c.velocity=moved?v:v*.5;c.moving=moved&&move>1e-4;if(offset)c.side=Math.sign(offset);
+            break;
           }
         }
         // 3秒近づけない（行き止まりで往復している場合を含む）なら、その目的地を届かない場所として覚え、
         // 近くの通れる場所へ回り道してから考え直す。
         const now=distance(c,aim);
         // まったく動けない（四方を仲間にふさがれている）ときは、早めに回り道へ切り替える。
-        if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt*(c.moving?1:3);
+        // 加速中や曲がっている途中（Phase 1）はゆっくり近づくので、速さに応じて「近づけない」時間の進みをゆるめる。
+        if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt*(c.moving?Math.max(.35,Math.min(1,(c.velocity??0)/Math.max(.2,speed))):3);
         if(c.stuck>3){
           if(c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='relocate'){
             c.memory.avoid=[...avoid(c),{x:c.target.x,z:c.target.z}].slice(-6);
@@ -1678,11 +1858,21 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           }
           for(let i=0;i<20;i++){
             const a=rng()*Math.PI*2, r=1.5+rng()*3.5, x=c.x+Math.cos(a)*r, z=c.z+Math.sin(a)*r;
-            if(passable(g,x,z)){c.action='walk';c.target={x,z};c.peer=undefined;c.path=undefined;c.rethink=1.6+rng();break;}
+            if(passable(g,x,z)){c.action='walk';c.since=state.elapsed;c.why='行き止まりを避けて回り道';c.target={x,z};c.peer=undefined;c.path=undefined;c.rethink=1.6+rng();break;}
           }
           c.stuck=0;c.best=undefined;
         }
       }else{c.stuck=0;c.best=undefined;}
+      // 止まった（着いた・ふさがれた）ときは、急には止まらず減速する（次に動き出すときはゆっくり加速する）。
+      if(!c.moving)c.velocity=Math.max(0,wasSpeed-acceleration(bodyRadius(g),false).down*dt);
+      // 足跡（Phase 7）：歩いた場所は踏み固められ、よく通る場所が獣道になる。
+      else if(!c.flying&&state.traces&&!inWater(c))tread(state.traces,c,bodySize(g),dt);
+      // 糞（Phase 6）：草や実を食べた生き物は、ときどき休む場所に糞を落とす。土が肥え、運ばれた種が芽を出すことがある。
+      if(!c.moving&&g.diet!=='meat'&&!c.flying&&state.traces&&c.memory.food&&rng()<dt/240){
+        enrich(state.traces,c,.06);
+        if(rng()<.35&&state.food.filter(f=>!f.water).length<plantCap-2&&land.walkable(c.x,c.z)&&state.food.every(f=>Math.hypot(f.x-c.x,f.z-c.z)>.9))
+          state.food.push({x:c.x,z:c.z,amount:.08,age:0,bare:0});
+      }
       // 飛んでいる個体は、着いた場所に降りられるときだけ着地する。降りられなければ近くの降りられる場所へ向かう。
       if(arrived&&c.flying&&!perched){
         // 柵で囲まれたほかの種族の集落の中には降りない。
@@ -1724,7 +1914,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           else if(c.home!==undefined&&adultsIn(c.home)>2&&state.creatures.some(p=>p.home===c.home&&c.parents.includes(p.id)))c.home=undefined;
         }
       }else if(c.action==='drink'){
-        c.thirst=limit(c.thirst-dt*.28);
+        c.thirst=limit(c.thirst-dt*.28);c.memory.water={x:c.x,z:c.z};
       }else if(c.action==='gather'){
         const source=state.food.find(f=>!f.water&&f.amount>.13&&distance(f,c.target)<.01&&distance(f,c)<1.4);
         const nest=nearest(c,state.nests.filter(n=>ownsNest(n)&&distance(c,n)<16&&
@@ -1775,6 +1965,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             if(distance(f,c.target)<.01)c.plantTarget=undefined;
           }
           c.memory.food={x:f.x,z:f.z};
+          // 観察学習（Phase 3）：食べているところを見た仲間は、そこを食べ物の場所として少しだけ覚える。
+          if(Math.floor(state.elapsed/2)!==Math.floor((state.elapsed-dt)/2))
+            for(const kin of state.creatures)if(kin!==c&&kin.species===c.species&&distance(kin,c)<8&&perceives(kin,c))rememberSite(kin.memory,'foodSites',f,.25,state.elapsed);
         }else{
           // 集落の蓄えを食べる。
           const own=homeTown(c);
@@ -1862,6 +2055,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           if(armed(c)&&homeTown(c)){c.hunger=limit(c.hunger-.12);c.meat=.45;c.rethink=0;}
           else c.hunger=limit(c.hunger-.35);
           record({t:state.elapsed,type:'death',id:peer.id,generation:peer.generation,cause:'predation'});
+          moment(state.lineage??={},c.id,{t:state.elapsed,kind:'firstHunt'});
         }
       }else if(c.action==='build'&&state.nests.some(n=>n.species===c.species&&n.level===2&&homeTown(c)?.order?.kind==='house'&&homeTown(c)?.order?.target===n.id&&distance(n,c)<1.9)){
         // 大きな家（段階12）：リーダーの指示で、小屋を大きな家に建て替える。
@@ -1876,6 +2070,14 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             record({t:state.elapsed,type:'house',id:hut.id,generation:c.generation,species:c.species,other:own.id});
           }
         }
+      }else if(c.action==='scavenge'){
+        const meat=(state.carcasses??[]).find(k=>distance(k,c)<1.6&&k.amount>.02);
+        if(meat){const bite=Math.min(meat.amount,dt*.12);meat.amount-=bite;c.hunger=limit(c.hunger-bite*1.6);if(c.hunger<.15)c.rethink=0;}
+        else c.rethink=0;
+      }else if(c.action==='rest'){
+        // 何もしない時間：少しずつ疲れがとれ、気持ちが落ち着く。日なたは寒さを、木陰は暑さをやわらげる。
+        c.fatigue=limit(c.fatigue-dt*.012);c.stress=limit(c.stress-dt*.04);
+        if(state.creatures.some(p=>p!==c&&p.species===c.species&&distance(p,c)<2.5))c.loneliness=limit(c.loneliness-dt*.05);
       }else if(c.action==='collect'){
         const own=homeTown(c);
         if(!own){c.load=undefined;c.work=undefined;c.rethink=0;}
@@ -2008,6 +2210,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         c.rethink=0;
       }else if(c.action==='play'){
         c.stress=limit(c.stress-dt*.22);c.loneliness=limit(c.loneliness-dt*.25);
+        if(peer)touchBond(c,peer.id,{affinity:dt*.04,trust:dt*.02},state.elapsed);
       }else if(c.action==='court'&&peer&&compatible(c,peer)&&c.cooldown<=0){
         birth(c,peer,born);
       }
@@ -2046,8 +2249,26 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         record({t:state.elapsed,type:'death',id:c.id,generation:c.generation,cause});
       }
     }
+    // 家系の記録（Phase 5）：新しく現れた個体を記録し、大人になる・年老いるといった節目を残す。
+    {
+      const book=state.lineage??={};
+      for(const c of [...state.creatures,...born]){
+        const rec=book[c.id]??addRecord(book,{id:c.id,species:c.species,parents:[...c.parents],generation:c.generation,born:state.elapsed-c.age/aging},
+          c.parents.length?'born':state.elapsed>5?'arrived':'born',state.elapsed);
+        if(rec.species!==c.species)rec.species=c.species;
+        if(c.parents.length&&isAdult(c)&&!rec.life.some(m=>m.kind==='grown'))moment(book,c.id,{t:state.elapsed,kind:'grown'});
+        if(c.age>lifeOf(c.genes)*ELDER&&!rec.life.some(m=>m.kind==='elder'))moment(book,c.id,{t:state.elapsed,kind:'elder'});
+      }
+      if(Math.floor(state.elapsed/60)!==Math.floor((state.elapsed-dt)/60))prune(book,state.creatures.map(c=>c.id),(state.favorites??[]).map(f=>f.id));
+    }
     const deceased=state.creatures.filter(c=>c.health<=0);
     const dead=deceased.length;
+    // 亡きがら（Phase 6）：その場に残り、分解されて土に還る。食べられた場合は小さく残る。
+    for(const c of deceased){
+      const eaten=state.history.log.some(e=>e.type==='death'&&e.id===c.id&&e.cause==='predation');
+      if(!waterOnly(c.genes)&&land.height(c.x,c.z)>-.1)(state.carcasses??=[]).push({x:c.x,z:c.z,amount:bodySize(c.genes)*(eaten?.2:.6),t:state.elapsed,species:c.species});
+    }
+    if((state.carcasses?.length??0)>40)state.carcasses=state.carcasses!.slice(-40);
     if(dead)for(const c of state.creatures){
       if(c.health<=0||(archetype(c.genes.form)?.primate??0)<3||c.action==='hunt')continue;
       if(deceased.some(p=>distance(c,p)<7&&(c.parents.includes(p.id)||p.parents.includes(c.id)||

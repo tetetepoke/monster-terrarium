@@ -305,7 +305,7 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
   return P;
 }
 
-export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'>){
+export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'>){
   const g=c.genes, root=new T.Group();
   root.scale.setScalar(bodySize(g)*growth(c));
   const form=archetype(g.form)??legacyForm(g);
@@ -323,6 +323,15 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
   const mats={coat,trim,shell,accent,skin};
   const P=assemble(form,g,mats,true);
   root.add(P.body);
+  const basket=form.primate&&form.primate>=3&&P.arms[0]?new T.Group():undefined;
+  if(basket){
+    basket.position.set(0,-.45,.16);
+    shape(basket,wood,0,0,0,.15,.08,.14,simple);
+    shape(basket,amber,-.04,.06,.025,.06,.05,.06,simple);
+    shape(basket,amber,.05,.07,-.03,.06,.07,.06,simple);
+    basket.visible=false;
+    P.arms[0].add(basket);
+  }
   // 遠景：同じ組み立てを粗い形で作り、材質ごとにまとめて描画回数を減らす。
   const lite=assemble(form,g,mats,false);
   const distant=new T.Group();distant.add(lite.body);root.add(distant);
@@ -334,6 +343,8 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
   function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false,flying=false,armed=false,leader=false){
     if(P.crown)P.crown.visible=leader;
+    const carrying=basket!==undefined&&(c.provisions?.amount??0)>.02;
+    if(basket)basket.visible=carrying;
     if(P.tool){P.tool.visible=holding;P.tool.scale.y=armed?.62:.42;if(P.tip)P.tip.visible=armed;}
     const ill=c.sick??0;
     if(Math.abs(ill-shownSick)>.02){shownSick=ill;coat.color.copy(healthy).lerp(pale,ill*.7);}
@@ -360,7 +371,7 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
       const beat=Math.sin(t*(flat?28:14)+c.id);
       w.rotation.z=side*(flat?(-(1-fly)*.15+fly*beat*.6):(-(1-fly)*1.15+fly*beat*.75));
     });
-    lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'))-lowered)*.08;
+    lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'||c.action==='gather'||c.action==='pantry'))-lowered)*.08;
     P.head.rotation.x=(P.upright?P.upright*.85:0)+(fighting?.22+.18*Math.sin(t*12):0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id);
     P.tail.rotation.y=Math.sin(t*(mode==='fish'?7:c.action==='play'||c.action==='court'?9:3)+c.id)*(mode==='fish'?.53:.31);
     // ヘビのくねり、触手のゆらぎ。
@@ -376,6 +387,7 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
       if(!many)knee.rotation.x=Math.max(0,-wave)*.48+sleeping*.85;
     });
     P.arms.forEach((arm,i)=>{arm.rotation.x=Math.sin(gait+(i?0:Math.PI))*.5*motion+lowered*-.9+sleeping*-.3-party*(2.2+Math.sin(t*6+i)*.4);});
+    if(carrying)P.arms[0].rotation.x=-.8+Math.sin(gait)*.08*motion;
     return presence>.02;
   }
   return {root,update,dispose(){baked.forEach(geometry=>geometry.dispose());coat.dispose();trim.dispose();shell.dispose();accent.dispose();skin.dispose();}};

@@ -2,6 +2,7 @@
 import { lifeOf, type Creature, type State } from './ecosystem';
 import { speciesKey, speciesName, type Species } from './species';
 import { fields, type Settings } from './world';
+import { MAX_CARRIED_FOOD, MAX_NEST_FOOD } from './provisioning';
 import { MAX_TERRAIN_MARKS } from './weathering';
 
 export const SNAPSHOT_VERSION = 4;
@@ -55,8 +56,11 @@ export function valid(v: unknown): v is Snapshot {
     (s.rainRunoff===undefined||finite(s.rainRunoff)&&s.rainRunoff>=0);
   return landscapeValid && archiveValid && Array.isArray(s.species) && Array.isArray(s.nests) && Number.isInteger(s.nextNest) &&
     s.species.every(x => x && Number.isInteger(x.id) && typeof x.key === 'string') &&
-    s.nests.every(n => n && finite(n.x, n.z, n.strength, n.species)) &&
-    s.creatures.every(c => Number.isInteger(c.species) && s.species.some(x => x.id === c.species));
+    s.nests.every(n => n && finite(n.x, n.z, n.strength, n.species) &&
+      (n.provisions===undefined||finite(n.provisions)&&n.provisions>=0&&n.provisions<=MAX_NEST_FOOD+1e-9)) &&
+    s.creatures.every(c => Number.isInteger(c.species) && s.species.some(x => x.id === c.species) &&
+      (c.provisions===undefined||c.provisions!==null&&Number.isInteger(c.provisions.nest)&&
+        finite(c.provisions.amount)&&c.provisions.amount>=0&&c.provisions.amount<=MAX_CARRIED_FOOD));
 }
 
 /** 読み込めるか（版1〜版3は移行してから使う）。 */

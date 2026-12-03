@@ -23,6 +23,55 @@ try {
   assert.equal(bodySize(beetle),.46);
   assert.equal(bodySize({...beetle,fins:true}),1);
   assert.ok(bodyRadius(beetle)<bodyRadius(deer)&&foodDemand(beetle)<foodDemand(deer)&&foodDemand(deer)<foodDemand(lion));
+  {
+    const {applyForm,archetypeByName}=await server.ssrLoadModule('/src/bestiary.ts');
+    const {valid}=await server.ssrLoadModule('/src/snapshot.ts');
+    const {MAX_NEST_FOOD}=await server.ssrLoadModule('/src/provisioning.ts');
+    const settings=preset(0,2201);
+    const flat=()=>{
+      const land=terrain(2201,settings);
+      return {...land,features:[],walkable:(x,z)=>Math.hypot(x,z)<land.base-.5,swimmable:()=>false,height:()=>1};
+    };
+    let sim=ecosystem(2201,flat(),settings);
+    const [parent,child]=sim.state.creatures;
+    for(const c of [parent,child]){
+      applyForm(c.genes,archetypeByName('初期人類'),1);
+      Object.assign(c,{species:parent.species,thirst:0,fatigue:0,health:1,nocturnal:false,memory:{},cooldown:100});
+    }
+    Object.assign(parent,{x:0,z:0,hunger:.25,age:195,rethink:0});
+    Object.assign(child,{x:0,z:1.5,hunger:.6,age:0,parents:[parent.id],rethink:100,action:'sleep',target:{x:0,z:1.5}});
+    const nest={id:0,x:0,z:0,species:parent.species,strength:1,built:0,level:2};
+    sim.state.creatures=[parent,child];
+    sim.state.nests=[nest];
+    sim.state.nextNest=1;
+    sim.state.food=[{x:4,z:0,amount:.85,age:0}];
+    let gathered=false;
+    for(let i=0;i<240&&!parent.provisions;i++){
+      sim.step(.05,1);
+      gathered ||= parent.action==='gather';
+    }
+    assert.ok(gathered&&parent.provisions,'The parent must autonomously gather and carry food');
+    assert.ok(parent.x>2.5&&sim.state.food[0].amount<.5,'The carried food was removed from a distant food source');
+    assert.ok(child.hunger>.6,'The child receives nothing before delivery');
+    const snapshot=JSON.parse(JSON.stringify({version:4,state:sim.state,seed:2201,settings,born:0,saved:1}));
+    assert.ok(valid(snapshot));
+    assert.ok(!valid({...snapshot,state:{...snapshot.state,nests:[{...nest,provisions:-1}]}}));
+    sim=ecosystem(2201,flat(),settings,snapshot.state);
+    const [carrier,young]=sim.state.creatures;
+    const home=sim.state.nests[0];
+    let returning=false;
+    for(let i=0;i<240&&carrier.provisions;i++){
+      sim.step(.05,1);
+      returning ||= carrier.action==='provision';
+    }
+    assert.ok(returning&&!carrier.provisions&&young.hunger<.42,'Reloaded parent returns and feeds the child');
+    assert.ok(home.provisions>0&&home.provisions<=MAX_NEST_FOOD,'The surplus goes into the bounded nest pantry');
+    const initial=home.provisions;
+    sim.state.creatures=[];
+    sim.step(15,1);
+    assert.ok(home.provisions<initial,'Nest food spoils without being eaten');
+    console.log('Household provisioning passed: gathering, travel, reload, feeding, storage and spoilage.');
+  }
   const required=['walk','eat','sleep','drink','explore','hunt','play','flee'];
   const seen=new Set();
   for(const seed of [1,23,456,789]){

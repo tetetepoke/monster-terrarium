@@ -905,6 +905,8 @@ try {
     st.nests=[];for(let j=0;j<3;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*2.1)*2.5,z:A.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:2});st.nextNest=3;
     st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.2,motif:.1,custom:'dance'});
     const orders=new Set(), seen=new Set();let fished=0, entered=0, leaders=0;
+    // 住人の種族から分かれた子孫の種族は仲間なので、柵の内側に入ってよい。
+    const kin=(id,town)=>{let sp=st.species.find(s=>s.id===id);while(sp){if(sp.id===town)return true;sp=sp.ancestor==null?undefined:st.species.find(s=>s.id===sp.ancestor);}return false;};
     const before=new Map();
     for(let i=0;i<48000;i++){
       sim.step(.075,.6);
@@ -913,7 +915,7 @@ try {
       for(const c of st.creatures){
         if(c.action==='fish')fished++;
         const d=Math.hypot(c.x-t.x,c.z-t.z), was=before.get(c.id);
-        if(t.abandoned===undefined&&(t.fence??0)>=1&&c.species!==t.species&&!c.flying&&!c.genes.fins&&was!==undefined&&was>=FENCE_RADIUS&&d<FENCE_RADIUS-.3)entered++;
+        if(t.abandoned===undefined&&(t.fence??0)>=1&&!kin(c.species,t.species)&&!c.flying&&!c.genes.fins&&was!==undefined&&was>=FENCE_RADIUS&&d<FENCE_RADIUS-.3)entered++;
         before.set(c.id,d);
       }
       // リーダーはその集落の種族の個体（亡くなった直後の1歩だけは、次の見直しまで残る）。

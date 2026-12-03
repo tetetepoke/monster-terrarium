@@ -105,7 +105,7 @@ function migrateV1(v: Legacy): Legacy {
   const copy = JSON.parse(JSON.stringify(v)) as Legacy;
   const creatures = copy.state.creatures.map(c => ({
     ...c,
-    age: lifeOf(c.genes) * (.26 + ((c.id * .137) % .28)),
+    age: lifeOf(c.genes) * (.13 + ((c.id * .137) % .14)),
     health: Math.max(.5, Math.min(1, Number.isFinite(c.health) ? c.health : 1)),
     fertility: 0,
     generation: 1,

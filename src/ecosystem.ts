@@ -140,8 +140,9 @@ export const MAX_POPULATION=40;
 export const populationLimit=(state:State)=>MAX_POPULATION+Math.round((state.frontier??0)*2);
 const LOG_LIMIT=40;
 /** 寿命遺伝子からシミュレーション秒の寿命を求める。進化速度100%で約5〜22分（初期個体は7.5〜17.5分）。 */
-export const lifeOf=(g:Genome)=>g.lifespan*5;
-export const MATURITY=.22, ELDER=.8;
+// 寿命（秒）。大人になるまでの時間（寿命の11%）は、以前（寿命×5秒の22%）と同じ長さのまま、大人として暮らす時間を延ばした。
+export const lifeOf=(g:Genome)=>g.lifespan*10;
+export const MATURITY=.11, ELDER=.8;
 /** 体の大きさの成長率（0.45〜1）。描画と移動速度に使う。 */
 export function growth(c:Pick<Creature,'age'|'genes'>){
   const t=Math.min(1,c.age/(lifeOf(c.genes)*MATURITY));
@@ -199,7 +200,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       genes.hue=rng();
     }
     // 初期個体は若い成体から始め、観察を始めて間もなく世代交代が見えるようにする。
-    const age=lifeOf(genes)*(.22+rng()*.12);
+    const age=lifeOf(genes)*(.12+rng()*.08);
     founders.push({...place((x,z)=>(waterOnly(genes)?land.swimmable(x,z):land.walkable(x,z,bodyRadius(genes)))&&founders.every(c=>Math.hypot(x-c.x,z-c.z)>1.2)),id,genes,hunger:.28+rng()*.47,thirst:rng()*.53,fatigue:rng()*.63,
       age,health:1,stress:0,alert:0,loneliness:0,temperature:settings.temperature,fertility:0,
       action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:id%4===0,target:place(),rethink:0,
@@ -475,7 +476,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     const population=state.creatures.length+born.length+eggs.length;
     if(population>=populationLimit(state)){a.cooldown=b.cooldown=30;a.fertility*=.4;return;}
     const demand=[...state.creatures,...born,...eggs].reduce((sum,member)=>sum+foodDemand(member.genes),0);
-    let room=Math.min(1,1.15-demand/capacity(state,settings));
+    const support=capacity(state,settings);
+    let room=Math.min(1,1.15-demand/support);
     // 肉食は獲物の数が支えられる範囲でしか増えない（捕食者が増えすぎて共倒れになるのを防ぐ）。
     if(a.genes.diet==='meat'){
       const all=[...state.creatures,...born];
@@ -488,7 +490,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 多様性（段階11）：数の多い種族は収容力に近づくと先に増えにくくなり、少ない種族は残りの余地を使える。
     const own=state.creatures.filter(p=>p.species===a.species).length, share=own/Math.max(1,state.creatures.length);
     const kinds=new Set(state.creatures.map(p=>p.species)).size;
-    if(kinds>=3){room-=Math.max(0,share-.3)*1.6;if(own<=4)room=Math.max(room,.45);}
+    // 少ない種族の優遇も、島全体の食べる量が収容力を大きく超えているときは使わない（長生きの個体が残る分、増えすぎないように）。
+    if(kinds>=3){room-=Math.max(0,share-.3)*1.6;if(own<=4&&demand<support*1.15)room=Math.max(room,.45);}
     if(room<=0||rng()>room*scarce*(.55+(a.genes.fertility+b.genes.fertility)*.22)){
       a.cooldown=b.cooldown=25+rng()*20;a.fertility*=.4;return;
     }
@@ -647,7 +650,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     addSpecies({id,key:speciesKey(pair[0]),name:speciesName(id,seed),born:state.elapsed,ancestor:null,peak:2,arrived:state.elapsed},pair[0]);
     pair.forEach((genes,k)=>{
       const at={x:first.x+(k?.9:0),z:first.z+(k?.4:0)}, spot=fits(at.x,at.z)?at:first;
-      state.creatures.push({...spot,id:state.nextId++,genes,hunger:.3,thirst:.3,fatigue:.2,age:lifeOf(genes)*.25,health:1,stress:0,alert:0,loneliness:0,
+      state.creatures.push({...spot,id:state.nextId++,genes,hunger:.3,thirst:.3,fatigue:.2,age:lifeOf(genes)*.14,health:1,stress:0,alert:0,loneliness:0,
         temperature:settings.temperature,fertility:0,action:'explore',angle:rng()*6.28,moving:false,memory:{},nocturnal:rng()<.2,target:place(),rethink:0,
         generation:1,parents:[],offspring:0,cooldown:20,species:id});
     });
@@ -824,7 +827,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     if(members.length<3){t.order=undefined;return;}
     if(!leader){
       // 経験は年とともに増えるが、寿命の近い者は選ばれにくい（すぐに代替わりしないように）。
-      const merit=(c:Creature)=>{const life=c.age/lifeOf(c.genes);return c.genes.intelligence*.5+c.genes.strength*.25+c.genes.social*.25+Math.min(1,life*2)*.25-(life>.75?.4:0);};
+      const merit=(c:Creature)=>{const life=c.age/lifeOf(c.genes);return c.genes.intelligence*.5+c.genes.strength*.25+c.genes.social*.25+Math.min(1,life*4)*.25-(life>.75?.4:0);};
       leader=members.reduce((m,c)=>merit(c)>merit(m)?c:m);
       t.leader=leader.id;t.order=undefined;
       record({t:state.elapsed,type:'leader',id:leader.id,generation:leader.generation,species:t.species,other:t.id});

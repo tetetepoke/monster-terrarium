@@ -484,11 +484,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     return nest;
   }
   function birth(a:Creature,b:Creature,born:Creature[]){
+    let spotsLeft=Infinity;
     if(a.pen!==undefined){
       const kind=livestockKind(a);
       const live=[...state.creatures,...born].filter(c=>c.pen===a.pen&&livestockKind(c)===kind).length;
       const incubating=state.eggs!.filter(e=>e.pen===a.pen&&livestockKind(e)===kind).length;
-      if(live+incubating>=HERD_LIMIT)return;
+      spotsLeft=HERD_LIMIT-live-incubating;
+      if(spotsLeft<=0)return;
     }
     const eggs=state.eggs!;
     const population=state.creatures.length+born.length+eggs.length;
@@ -515,10 +517,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     }
     const litter=rng()<(a.genes.fertility+b.genes.fertility)*.18&&room>.35?2:1;
     // 卵で産む系統は、少し多めに産む（卵のうちに失われることがあるため）。
-    const laying=oviparous(a.genes), clutch=laying?litter+(rng()<.35?1:0):litter;
-    for(let n=0;n<clutch;n++){
+    const laying=oviparous(a.genes)||a.pen!==undefined&&livestockKind(a)==='chicken', clutch=laying?litter+(rng()<.35?1:0):litter;
+    for(let n=0;n<Math.min(clutch,spotsLeft);n++){
       if(state.creatures.length+born.length+eggs.length>=populationLimit(state))break;
       const {genes}=inherit(a.genes,b.genes,rng,chance);
+      const stockForm=a.pen===undefined?undefined:archetype(a.genes.form);
+      if(stockForm)applyForm(genes,stockForm,0);
       if(laying){
         if(eggs.length>=MAX_EGGS)break;
         const nest=nestFor(a), base:Point=nest??a;

@@ -10,6 +10,7 @@ import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-ar
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
 import { bodyRadius, foodDemand, waterOnly } from './animal-shape';
 import { canProvision, CHILD_FEED_RADIUS, feedFrom, MAX_CARRIED_FOOD, MAX_NEST_FOOD, spoil } from './provisioning';
+import { foodExperience, knownRisk, rememberSite, type Experience } from './experience';
 import type { TerrainMark } from './weathering';
 export type Genome = {
   head:number; body:number; size:number; eyes:number; eyeSize:number; legs:0|2|4|6|8; legLength:number;
@@ -23,7 +24,7 @@ export type Genome = {
   form?:number;
 };
 export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry';
-type Memory = {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
+type Memory = Experience & {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
   stress:number; alert:number; loneliness:number; temperature:number;
@@ -59,6 +60,7 @@ export type Creature = Point & {
   /** 持ち帰った獲物の肉（段階10）と、焼いている残り時間。 */
   meat?:number; roasting?:number;
   provisions?:{amount:number; nest:number};
+  plantTarget?:true;
   movingNest?:number;
   contestUntil?:number;
 };
@@ -443,6 +445,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const open=(step:number)=>passable(c.genes,c.x+x*step,c.z+z*step);
       if(!open(.65)||!open(1.25)||!open(2.1))continue;
       c.memory.danger={x:threat.x,z:threat.z};
+      rememberSite(c.memory,'riskSites',c,.8,state.elapsed);
       c.stress=Math.max(c.stress,.55);
       c.target={x:c.x+x*2.1,z:c.z+z*2.1};
       c.action='flee';c.peer=undefined;c.rethink=2;c.path=undefined;
@@ -964,16 +967,21 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const reachable=(p:Point)=>avoid.every(a=>distance(a,p)>1.2)&&(region===0||regionOf(grid(g),p)===region);
         let plant:Food|undefined;
         let bestMeal=Infinity;
+        const perceivedDanger=threat??nature.hazard(c);
+        if(perceivedDanger&&distance(c,perceivedDanger)<7)rememberSite(c.memory,'riskSites',c,.65,state.elapsed);
+        const riskAt=(p:Point)=>knownRisk(c.memory,p,state.elapsed);
         const foodCost=(f:Food)=>distance(c,f)/habitatEfficiency(g,Boolean(f.water));
+        const learnedCost=(f:Food)=>foodCost(f)-foodExperience(c.memory,f,state.elapsed)*2.5+
+          riskAt(f)*(1-Math.max(0,c.hunger-.55))*5;
         for(const f of state.food){
           if(f.amount<=.13||(!g.fins&&f.water)||!reachable(f))continue;
-          const cost=foodCost(f);
+          const cost=learnedCost(f);
           if(cost<bestMeal){plant=f;bestMeal=cost;}
         }
         const rememberedFood=c.memory.food;
-        const familiarFood=rememberedFood&&plant&&distance(c,rememberedFood)<bestMeal+2
+        const familiarFood=rememberedFood&&plant
           ?state.food.find(f=>distance(f,rememberedFood)<.01&&f.amount>.15&&reachable(f)&&
-            (g.fins||!f.water)&&foodCost(f)<bestMeal+2):undefined;
+            (g.fins||!f.water)&&learnedCost(f)<bestMeal+(c.memory.foodSites?.length?.25:2)):undefined;
         const meal=familiarFood??plant;
         const pond=nearest(c,shore.filter(reachable));
         const prey=adult?nearest(c,state.creatures.filter(p=>p!==c&&p.genes.diet!=='meat'&&distance(c,p)<(armed(c)?22:13)&&(g.fins||!inWater(p)||p.flying)&&p.perch===undefined&&!inCave(p)&&!fencedIn(c,p)&&!(usesTools(c)&&(p.species===c.species||(counts.get(p.species)??0)<=5))&&(counts.get(p.species)??0)>3&&(!p.flying||canFly(g))&&!c.parents.includes(p.id)&&!p.parents.includes(c.id))):undefined;
@@ -984,21 +992,22 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const home=nearest<Point>(c,[...(occupied?[occupied]:[]),
           ...state.caves!.filter(v=>v.species===c.species&&v.progress>=1&&distance(v,c)<14&&reachable(v))]);
         const rest=waterOnly(g)?{x:c.x,z:c.z}:home??vacant??c.memory.bed??{x:c.x,z:c.z};
-        const danger=threat??nature.hazard(c)??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
+        const danger=perceivedDanger??(c.memory.danger&&distance(c,c.memory.danger)<3&&c.stress>.24?c.memory.danger:undefined);
         // 群れ：社交的な個体は、同じ種族の仲間の近くを歩き回る。
         const kin=state.creatures.filter(p=>p!==c&&p.species===c.species&&distance(c,p)<11);
         // 散策先は、いくつかの候補のうち混み合っていない場所を選ぶ（みんなが一か所に集まり続けないように）。
         const crowdAt=(p:Point,r=3.5)=>state.creatures.reduce((n,o)=>o!==c&&Math.hypot(o.x-p.x,o.z-p.z)<r?n+1:n,0);
-        let drift=place(), driftCrowd=crowdAt(drift);
-        for(let i=0;i<3;i++){const p=place(), n=crowdAt(p);if(n<driftCrowd){drift=p;driftCrowd=n;}}
+        const explorationCost=(p:Point)=>crowdAt(p)+riskAt(p)*4;
+        let drift=place(), driftCrowd=explorationCost(drift);
+        for(let i=0;i<3;i++){const p=place(), n=explorationCost(p);if(n<driftCrowd){drift=p;driftCrowd=n;}}
         // 群れで暮らす種族は仲間の近くを歩くが、仲間がすでに大勢いるところへは寄らない。
         // 道具を使う種族（人間への系統など）は、住居のまわりに集まって暮らす。
         if(g.social>.45&&kin.length>=2&&usesTools(c)){
           const cx=kin.reduce((s,p)=>s+p.x,0)/kin.length, cz=kin.reduce((s,p)=>s+p.z,0)/kin.length;
-          for(let i=0;i<8;i++){const x=cx+(rng()*2-1)*2.5, z=cz+(rng()*2-1)*2.5;if(passable(g,x,z)){drift={x,z};break;}}
+          for(let i=0;i<8;i++){const x=cx+(rng()*2-1)*2.5, z=cz+(rng()*2-1)*2.5;if(passable(g,x,z)&&riskAt({x,z})<=Math.max(.2,riskAt(drift))){drift={x,z};break;}}
         }else if(g.social>.45&&kin.length>=2&&kin.length<6){
           const cx=kin.reduce((s,p)=>s+p.x,0)/kin.length, cz=kin.reduce((s,p)=>s+p.z,0)/kin.length;
-          for(let i=0;i<8;i++){const x=cx+(rng()*2-1)*4, z=cz+(rng()*2-1)*4;if(passable(g,x,z)&&crowdAt({x,z})<5){drift={x,z};break;}}
+          for(let i=0;i<8;i++){const x=cx+(rng()*2-1)*4, z=cz+(rng()*2-1)*4;if(passable(g,x,z)&&explorationCost({x,z})<5){drift={x,z};break;}}
         }
         // A resident ordinarily explores near its resting site. Occasional long trips
         // remain possible, and hunger, thirst and courtship can take it elsewhere.
@@ -1006,12 +1015,12 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           const bed=c.memory.bed;
           for(let i=0;i<6;i++){
             const x=bed.x+(rng()*2-1)*5, z=bed.z+(rng()*2-1)*5;
-            if(passable(g,x,z)){drift={x,z};break;}
+            if(passable(g,x,z)&&riskAt({x,z})<=Math.max(.2,riskAt(drift))){drift={x,z};break;}
           }
         }
         // 子育て：幼い子は親についていく。
         const parent=!adult?state.creatures.find(p=>p.id===c.parents[0]&&p.health>0)??state.creatures.find(p=>p.id===c.parents[1]&&p.health>0):undefined;
-        const options:{action:Action; score:number; target:Point; peer?:number; site?:Point&{yaw:number}}[]=[
+        const options:{action:Action; score:number; target:Point; peer?:number; plantTarget?:true; site?:Point&{yaw:number}}[]=[
           {action:'walk',score:.16+rng()*.12,target:drift},
           {action:'explore',score:.19+g.curiosity*.17*(adult?1:.6)+rng()*.12,target:drift},
           {action:'sleep',score:c.fatigue*1.23+(c.nocturnal?daylight:1-daylight)*.22+(elder?.08:0)+env.storm*.25+env.snow*.1+(c.sick??0)*.5,target:rest},
@@ -1024,7 +1033,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const rival=contestRival(c,meal,occupied);
         if(rival)options.push({action:'contest',score:.57+g.aggression*.42+c.hunger*.10-c.fatigue*.32,target:rival,peer:rival.id});
         // 知能の高い個体は、遠くの食べ物でも迷わず目指す。
-        if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(foodCost(meal),16)*.024*(1.25-g.intelligence*.5)),target:meal});
+        if(meal&&g.diet!=='meat')options.push({action:'eat',score:c.hunger*(1.62-Math.min(foodCost(meal),16)*.024*(1.25-g.intelligence*.5)),target:meal,plantTarget:true});
         if(forager&&c.thirst<.76&&c.fatigue<.82){
           const destination=c.provisions&&state.nests.find(n=>n.id===c.provisions?.nest&&ownsNest(n)&&reachable(n));
           const depot=destination||occupied;
@@ -1173,6 +1182,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
         c.movingNest=decision.action==='relocate'?occupied?.id:undefined;
         c.action=decision.action;
+        c.plantTarget=decision.plantTarget;
         c.target={x:decision.target.x,z:decision.target.z};
         c.peer=decision.peer;
         c.rethink=c.action==='flee'?.75:2.2+rng()*2.2;
@@ -1296,7 +1306,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           source.amount-=amount;
           c.provisions={amount,nest:nest.id};
           c.memory.food={x:source.x,z:source.z};
-        }
+          rememberSite(c.memory,'foodSites',source,.55,state.elapsed);
+        }else if(!source&&gap<1.4)rememberSite(c.memory,'foodSites',c.target,-.8,state.elapsed);
         c.rethink=0;
       }else if(c.action==='provision'){
         const load=c.provisions;
@@ -1322,11 +1333,19 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           }else c.rethink=0;
         }else c.rethink=0;
       }else if(c.action==='eat'){
+        if(c.plantTarget&&gap<1.4&&!state.food.some(p=>p.amount>.02&&distance(p,c.target)<.01)){
+          rememberSite(c.memory,'foodSites',c.target,-.8,state.elapsed);
+          c.plantTarget=undefined;
+        }
         // 手の届く範囲（1.4m）でいちばん実りの多い植物を食べる（食べ尽くされた株の前で待ち続けないように）。
         const f=state.food.filter(p=>p.amount>.02&&(g.fins||!p.water)&&distance(c,p)<Math.max(1.4,bodyRadius(g)+1)).reduce<Food|undefined>((m,p)=>!m||p.amount>m.amount?p:m,undefined);
         if(f){
           // 腕のある2本脚の個体は、食べ物を集めるのが速い。
           const bite=Math.min(f.amount,dt*.25*appetite*(g.arms?1.4:1)*(usesTools(c)?1.3:1)*(f.water?habitatEfficiency(g,true):1));f.amount-=bite;c.hunger=limit(c.hunger-bite/appetite);
+          if(!c.memory.food||distance(c.memory.food,f)>.01||c.plantTarget){
+            rememberSite(c.memory,'foodSites',f,.45,state.elapsed);
+            if(distance(f,c.target)<.01)c.plantTarget=undefined;
+          }
           c.memory.food={x:f.x,z:f.z};
         }else{
           // 集落の蓄えを食べる。

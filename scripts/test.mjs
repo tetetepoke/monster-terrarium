@@ -72,6 +72,54 @@ try {
     assert.ok(home.provisions<initial,'Nest food spoils without being eaten');
     console.log('Household provisioning passed: gathering, travel, reload, feeding, storage and spoilage.');
   }
+  {
+    const {foodExperience,knownRisk,rememberSite}=await server.ssrLoadModule('/src/experience.ts');
+    const {valid}=await server.ssrLoadModule('/src/snapshot.ts');
+    const seed=3201, settings=preset(0,seed);
+    const flat=()=>{
+      const land=terrain(seed,settings);
+      return {...land,features:[],walkable:(x,z)=>Math.hypot(x,z)<land.base-.5,swimmable:()=>false,height:()=>1};
+    };
+    let sim=ecosystem(seed,flat(),settings);
+    const [animal,other]=sim.state.creatures;
+    Object.assign(animal,{x:0,z:0,hunger:.8,thirst:0,fatigue:0,rethink:0,nocturnal:false,action:'walk',memory:{},cooldown:100});
+    Object.assign(animal.genes,{diet:'plant',fins:false,wings:0,arms:false});
+    sim.state.creatures=[animal];
+    const near={x:2,z:0,amount:.8,age:0}, farther={x:-3.1,z:0,amount:.8,age:0};
+    sim.state.food=[near,farther];
+    sim.step(.05,1);
+    assert.equal(animal.action,'eat');
+    assert.deepEqual(animal.target,{x:2,z:0});
+    near.amount=0;
+    animal.x=1.6;
+    sim.step(.05,1);
+    assert.ok(foodExperience(animal.memory,near,sim.state.elapsed)<0);
+    Object.assign(animal,{x:-2.8,rethink:0});
+    sim.step(.05,1);
+    assert.ok(foodExperience(animal.memory,farther,sim.state.elapsed)>0);
+    assert.equal(foodExperience(other.memory,near,sim.state.elapsed),0,'Experiences are individual');
+    const snapshot=JSON.parse(JSON.stringify({version:4,seed,settings,born:0,saved:1,state:sim.state}));
+    assert.ok(valid(snapshot));
+    sim=ecosystem(seed,flat(),settings,snapshot.state);
+    const [loaded]=sim.state.creatures;
+    Object.assign(loaded,{x:0,z:0,rethink:0});
+    sim.state.food[0].amount=.8;
+    sim.step(.05,1);
+    assert.deepEqual(loaded.target,{x:-3.1,z:0},'An experienced individual chooses a different viable plant');
+    const now=sim.state.elapsed;
+    rememberSite(loaded.memory,'riskSites',farther,1,now);
+    loaded.rethink=0;
+    sim.step(.05,1);
+    assert.deepEqual(loaded.target,{x:2,z:0},'Remembered danger can change the destination');
+    assert.equal(knownRisk(other.memory,farther,now),0);
+    assert.equal(knownRisk(loaded.memory,farther,now+241),0);
+    for(let i=0;i<12;i++)rememberSite(loaded.memory,'riskSites',{x:i*3,z:4},.7,now+i);
+    assert.equal(loaded.memory.riskSites.length,6);
+    const broken=JSON.parse(JSON.stringify(snapshot));
+    broken.state.creatures[0].memory.riskSites=[{x:0,z:0,time:0,value:4}];
+    assert.equal(valid(broken),false);
+    console.log('Individual learning passed: successful and empty food trips, independent decisions, saved memory, risk and forgetting.');
+  }
   const required=['walk','eat','sleep','drink','explore','hunt','play','flee'];
   const seen=new Set();
   for(const seed of [1,23,456,789]){

@@ -26,8 +26,10 @@ export function speciesGuide(dialog:HTMLDialogElement, opener:HTMLButtonElement)
   const canvas=portrait.querySelector('canvas')!;
   const caption=portrait.querySelector('p')!;
   let renderer:T.WebGLRenderer|undefined;
+  let previewRevision=0;
 
-  function preview(entry:SpeciesRecord){
+  async function preview(entry:SpeciesRecord){
+    const revision=++previewRevision;
     portrait.hidden=false;
     canvas.hidden=true;
     caption.textContent=`「${entry.name}」の個体の見た目は記録されていません。`;
@@ -36,17 +38,19 @@ export function speciesGuide(dialog:HTMLDialogElement, opener:HTMLButtonElement)
     const context=canvas.getContext('2d');
     if(!context)return;
     try{
-      if(!renderer){
-        renderer=new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'});
-        renderer.setSize(canvas.width,canvas.height,false);
-      }
-      const scene=new T.Scene(), camera=new T.OrthographicCamera(-2.5,2.5,1.15,-1.15,.1,20);
-      const light=new T.DirectionalLight(0xffe1b5,2.6);
-      light.position.set(2,5,4);
-      scene.add(light,new T.HemisphereLight(0xf0f9e4,0x686757,1.8));
       const genes=entry.genes;
       const view=creatureView({id:entry.id,age:lifeOf(genes)*.3,genes,action:'walk',moving:false});
       try{
+        if('ready' in view)await view.ready;
+        if(revision!==previewRevision||!dialog.open)return;
+        if(!renderer){
+          renderer=new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'});
+          renderer.setSize(canvas.width,canvas.height,false);
+        }
+        const scene=new T.Scene(), camera=new T.OrthographicCamera(-2.5,2.5,1.15,-1.15,.1,20);
+        const light=new T.DirectionalLight(0xffe1b5,2.6);
+        light.position.set(2,5,4);
+        scene.add(light,new T.HemisphereLight(0xf0f9e4,0x686757,1.8));
         for(let i=0;i<64;i++)view.update(2.2,false,false,genes.fins);
         view.root.rotation.y=.68;
         scene.add(view.root);
@@ -66,6 +70,7 @@ export function speciesGuide(dialog:HTMLDialogElement, opener:HTMLButtonElement)
   }
 
   dialog.addEventListener('close',()=>{
+    previewRevision++;
     renderer?.dispose();
     renderer=undefined;
     list.replaceChildren();

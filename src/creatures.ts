@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bakeTree } from './bake-mesh';
+import { humanView, humanStage } from './human-view';
 import { growth, type Creature, type Genome } from './ecosystem';
 import { bodySize } from './animal-shape';
 import { archetype, legacyForm, type Archetype, type Look, type Mode } from './bestiary';
@@ -305,10 +306,18 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
   return P;
 }
 
-export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'>){
+type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'>;
+export function creatureView(c:RenderCreature){
+  const stage=humanStage(c.genes);
+  return stage===undefined?proceduralView(c):humanView(c,stage,()=>proceduralView(c),()=>nightGlow);
+}
+
+function proceduralView(c:RenderCreature){
   const g=c.genes, root=new T.Group();
-  root.scale.setScalar(bodySize(g)*growth(c));
   const form=archetype(g.form)??legacyForm(g);
+  // Small arthropods use a smaller visual scale than their navigation footprint.
+  const visualSize=bodySize(g)*(form.mode==='insect'||form.mode==='spider'?.28:1);
+  root.scale.setScalar(visualSize*growth(c));
   const L=form.look;
   // 色：型の毛色に、個体の色相の遺伝子を少し混ぜる（同じ型でも個体ごとに少しずつ違う）。
   const inherited=new T.Color().setHSL(g.hue,.5,.4+g.fur*.15);
@@ -350,7 +359,7 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
     if(Math.abs(ill-shownSick)>.02){shownSick=ill;coat.color.copy(healthy).lerp(pale,ill*.7);}
     if(Math.abs(nightGlow-shownGlow)>.01){shownGlow=nightGlow;coat.emissive.copy(coat.color).multiplyScalar(nightGlow*.32+Math.max(0,g.glow-.6)*.6);trim.emissive.copy(trim.color).multiplyScalar(nightGlow*.26);}
     presence+=((leaving?0:1)-presence)*(leaving?.045:.08);
-    root.scale.setScalar(bodySize(g)*growth(c)*Math.max(.001,presence));
+    root.scale.setScalar(visualSize*growth(c)*Math.max(.001,presence));
     P.body.visible=!lod;distant.visible=lod;
     motion+=((c.moving?1:0)-motion)*(c.moving?.18:.06);
     const sleep=c.action==='sleep'&&!c.moving;
@@ -391,28 +400,4 @@ export function creatureView(c:Pick<Creature,'genes'|'age'|'id'|'moving'|'action
     return presence>.02;
   }
   return {root,update,dispose(){baked.forEach(geometry=>geometry.dispose());coat.dispose();trim.dispose();shell.dispose();accent.dispose();skin.dispose();}};
-}
-
-/** 遠景用：入れ子の部品をすべて、材質ごとに1つの形へまとめる。 */
-function bakeTree(group:T.Group){
-  group.updateMatrixWorld(true);
-  const inverse=new T.Matrix4().copy(group.matrixWorld).invert();
-  const batches=new Map<T.Material,T.BufferGeometry[]>();
-  group.traverse(part=>{
-    if(!(part instanceof T.Mesh))return;
-    const geometry=part.geometry.index?part.geometry.toNonIndexed():part.geometry.clone();
-    // 円（翼の膜）など法線・UV の構成が違う形も、位置と法線だけにそろえてまとめる。
-    for(const name of Object.keys(geometry.attributes))if(name!=='position'&&name!=='normal')geometry.deleteAttribute(name);
-    geometry.applyMatrix4(new T.Matrix4().multiplyMatrices(inverse,part.matrixWorld));
-    const material=part.material as T.Material;
-    const batch=batches.get(material);
-    if(batch)batch.push(geometry);else batches.set(material,[geometry]);
-  });
-  group.clear();
-  return Array.from(batches,([material,parts])=>{
-    const geometry=mergeGeometries(parts)??parts[0];
-    parts.forEach(part=>{if(part!==geometry)part.dispose();});
-    group.add(new T.Mesh(geometry,material));
-    return geometry;
-  });
 }

@@ -1,0 +1,172 @@
+import * as T from 'three';
+import { archetype } from './bestiary';
+import { bakeTree } from './bake-mesh';
+import { growth, type Creature, type Genome } from './ecosystem';
+
+const stages=[
+  {file:'archaic-human',height:1.48},
+  {file:'early-human',height:1.59},
+  {file:'village-human',height:1.68},
+  {file:'civilized-human',height:1.71},
+] as const;
+type Stage=typeof stages[number];
+type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'>;
+type View={
+  root:T.Group;
+  update(t:number,lod:boolean,leaving?:boolean,swimming?:boolean,holding?:boolean,flying?:boolean,armed?:boolean,leader?:boolean):boolean;
+  dispose():void;
+  ready?:Promise<void>;
+};
+
+export const humanStage=(g:Genome)=>stages[(archetype(g.form)?.primate??0)-3];
+export const humanHeight=(stage:Stage,size:number)=>stage.height*T.MathUtils.clamp(1+(size-.78)*.35,.84,1.16);
+
+type Model={object:T.Object3D; height:number};
+const cache=new Map<string,Promise<Model|undefined>>();
+function model(stage:Stage,low:boolean){
+  const file=stage.file+(low?'-low':'');
+  let pending=cache.get(file);
+  if(!pending){
+    pending=import('three/addons/loaders/GLTFLoader.js')
+      .then(({GLTFLoader})=>new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/humans/${file}.glb`))
+      .then(gltf=>{
+        const object=gltf.scene;
+        const bounds=new T.Box3().setFromObject(object);
+        const height=bounds.max.y-bounds.min.y;
+        if(low){
+          const source=new Set<T.BufferGeometry>();
+          object.traverse(node=>{if(node instanceof T.Mesh)source.add(node.geometry);});
+          bakeTree(object);
+          source.forEach(geometry=>geometry.dispose());
+        }
+        object.position.y=-bounds.min.y;
+        return {object,height};
+      }).catch(()=>undefined);
+    cache.set(file,pending);
+  }
+  return pending;
+}
+
+const itemGeometry=new T.IcosahedronGeometry(1,0);
+const shaftGeometry=new T.CylinderGeometry(.013,.019,.48,6);
+const propWood=new T.MeshStandardMaterial({color:0x65402b});
+const propStone=new T.MeshStandardMaterial({color:0x9ca0a0});
+const cloth=new T.MeshStandardMaterial({color:0xa32922});
+const berry=new T.MeshStandardMaterial({color:0xe3a253});
+
+function instance(template:Model,g:Genome){
+  const object=template.object.clone(true);
+  const materials=new Map<T.Material,T.MeshStandardMaterial>();
+  object.traverse(node=>{
+    if(!(node instanceof T.Mesh)||!(node.material instanceof T.MeshStandardMaterial))return;
+    const source=node.material;
+    let material=materials.get(source);
+    if(!material){
+      material=source.clone();
+      if(source.name==='Skin')material.color.multiplyScalar(.85+g.hue*.28);
+      if(source.name==='Hair')material.color.multiplyScalar(.88+g.fur*.32);
+      materials.set(source,material);
+    }
+    node.material=material;
+  });
+  const rig=new T.Group();
+  rig.scale.setScalar(1/template.height);
+  rig.add(object);
+  return {rig,object,materials:[...materials.values()].map(material=>({material,color:material.color.clone()}))};
+}
+
+function nearRig(object:T.Object3D){
+  const node=(name:string)=>object.getObjectByName(name)??new T.Object3D();
+  const arms=['L','R'].map(side=>({shoulder:node('Shoulder'+side),elbow:node('Elbow'+side)}));
+  const legs=['L','R'].map(side=>({hip:node('Hip'+side),knee:node('Knee'+side),foot:node('Foot'+side)}));
+  const head=node('Head'), torso=node('Torso');
+  const kit=new T.Group(), shaft=new T.Mesh(shaftGeometry,propWood), stone=new T.Mesh(itemGeometry,propStone);
+  shaft.rotation.x=1.18;stone.position.set(0,.09,.24);stone.scale.set(.04,.045,.08);kit.add(shaft,stone);
+  kit.position.set(0,-.23,.03);arms[1].elbow.add(kit);
+  const band=new T.Mesh(itemGeometry,cloth);band.position.set(0,.148,.018);band.scale.set(.101,.022,.087);head.add(band);
+  const basket=new T.Group(), pouch=new T.Mesh(itemGeometry,propWood), fruit=new T.Mesh(itemGeometry,berry);
+  pouch.scale.set(.061,.055,.048);fruit.position.set(0,.045,.008);fruit.scale.set(.048,.028,.035);basket.add(pouch,fruit);
+  basket.position.set(0,-.24,.045);arms[0].elbow.add(basket);
+  const carriedOnBelt=object.getObjectByName('ForagingPouch');
+  if(carriedOnBelt)carriedOnBelt.visible=false;
+  return {arms,legs,head,torso,kit,stone,band,basket};
+}
+
+export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,night:()=>number):View{
+  const root=new T.Group(), body=new T.Group();
+  root.add(body);
+  let near:ReturnType<typeof instance>|undefined, far:ReturnType<typeof instance>|undefined;
+  let pose:ReturnType<typeof nearRig>|undefined, nearLoad:Promise<void>|undefined;
+  let fallback:View|undefined, gone=false, presence=0, motion=0, crouch=0, glow=-1, sickness=-1;
+  const getNear=()=>nearLoad??=model(stage,false).then(template=>{
+    if(!template||gone)return;
+    near=instance(template,c.genes);
+    pose=nearRig(near.object);
+    near.rig.visible=false;body.add(near.rig);
+    glow=-1;
+  });
+  void model(stage,true).then(template=>{
+    if(!template||gone)return;
+    far=instance(template,c.genes);
+    far.rig.visible=false;body.add(far.rig);
+    glow=-1;
+  });
+  return {
+    root,
+    get ready(){return getNear();},
+    update(t,lod,leaving=false,swimming=false,holding=false,flying=false,armed=false,leader=false){
+      if(!lod)void getNear();
+      const selected=lod?far??near:near??far;
+      if(!selected){
+        fallback??=makeFallback();
+        if(!fallback.root.parent)root.add(fallback.root);
+        return fallback.update(t,lod,leaving,swimming,holding,flying,armed,leader);
+      }
+      if(fallback){fallback.root.removeFromParent();fallback.dispose();fallback=undefined;}
+      presence+=(Number(!leaving)-presence)*(leaving?.075:.17);
+      root.scale.setScalar(humanHeight(stage,c.genes.size)*growth(c)*Math.max(.001,presence));
+      if(near)near.rig.visible=selected===near;
+      if(far)far.rig.visible=selected===far;
+      motion+=(Number(c.moving)-motion)*.15;
+      const ageLean=stage===stages[0]?.13:0;
+      const resting=!c.moving&&c.action==='sleep';
+      const bending=!c.moving&&['eat','gather','drink','pantry','cook','fish'].includes(c.action);
+      crouch+=((resting?1:bending?.65:0)-crouch)*.13;
+      const gait=t*(c.action==='hunt'||c.action==='flee'?11:7)+c.id;
+      body.position.y=.022*motion*(1-Math.cos(gait*2))-.22*crouch;
+      if(pose&&selected===near){
+        const {head,torso,arms,legs,kit,stone,band,basket}=pose;
+        torso.rotation.set(ageLean+crouch*.55,.06*motion*Math.cos(gait),c.action==='celebrate'?.06*Math.sin(t*5):0);
+        head.rotation.set(-crouch*.19,.045*Math.sin(t*1.8+c.id),0);
+        const carrying=(c.provisions?.amount??0)>.02;
+        kit.visible=holding&&!carrying;stone.visible=armed;band.visible=leader;basket.visible=carrying;
+        for(let i=0;i<2;i++){
+          const side=i===0?-1:1;
+          const wave=Math.cos(gait)*motion*side;
+          legs[i].hip.rotation.set(.34*wave-crouch*.53,0,side*.035);
+          legs[i].knee.rotation.x=Math.max(0,-wave)*.56+crouch*.91;
+          legs[i].foot.rotation.x=-crouch*.37;
+          arms[i].shoulder.rotation.set(carrying&&i===0?-.62:-.29*wave-crouch*.33,0,side*.10);
+          arms[i].elbow.rotation.x=carrying&&i===0?-.72:-.12-Math.max(0,wave)*.18;
+        }
+      }
+      const ill=c.sick??0, light=night();
+      if(Math.abs(ill-sickness)>.02||Math.abs(light-glow)>.02){
+        for(const variant of [near,far])for(const {material,color} of variant?.materials??[]){
+          material.color.copy(color).lerp(pale,ill*.45);
+          material.emissive.copy(material.color).multiplyScalar(light*.18);
+        }
+        sickness=ill;glow=light;
+      }
+      return presence>.02;
+    },
+    dispose(){
+      gone=true;
+      fallback?.dispose();
+      for(const variant of [near,far])for(const {material} of variant?.materials??[])material.dispose();
+      root.clear();
+    }
+  };
+}
+
+const pale=new T.Color(0x9a9a8e);

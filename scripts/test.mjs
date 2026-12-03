@@ -120,6 +120,46 @@ try {
     assert.equal(valid(broken),false);
     console.log('Individual learning passed: successful and empty food trips, independent decisions, saved memory, risk and forgetting.');
   }
+  {
+    const {humanMotion,motionFrame}=await server.ssrLoadModule('/src/human-motion.ts');
+    const cases=[
+      ['sleep',{action:'sleep'}],['eat',{action:'eat'}],['angry',{action:'contest',moving:true}],
+      ['cry',{gesture:{kind:'grief'}}],['sad',{gesture:{kind:'grief'},adult:true}],
+      ['laugh',{action:'play'}],['dance',{action:'celebrate'}],['scold',{gesture:{kind:'warning'}}],
+      ['flee',{action:'flee',moving:true}],['run',{action:'hunt',moving:true}],
+      ['climb',{action:'climb',perch:1}],['chop',{action:'build'}],['kill',{gesture:{kind:'kill'}}],
+      ['fight',{action:'contest'}],['walk',{action:'walk',moving:true}],['hide',{action:'hide',hidden:true}],
+    ];
+    const frames=new Set();
+    for(const [kind,state] of cases){
+      assert.equal(humanMotion({action:'walk',moving:false,...state},!state.adult),kind);
+      frames.add(JSON.stringify(motionFrame(kind,1.4,2,0)));
+    }
+    assert.equal(frames.size,cases.length,'All requested motions have a distinct pose');
+    const {applyForm,archetypeByName}=await server.ssrLoadModule('/src/bestiary.ts');
+    const seed=2713,settings={...preset(0,seed),disasters:0};
+    const flat={...terrain(seed,settings),features:[{type:'rock',x:0,z:0,height:2,radius:.7,yaw:0,tint:0}],
+      walkable:(x,z)=>Math.hypot(x,z)<12&&Math.hypot(x,z)>.72,swimmable:()=>false,height:()=>1};
+    const sim=ecosystem(seed,flat,settings);
+    const [child,hunter,parent]=sim.state.creatures;
+    for(const c of [child,parent])applyForm(c.genes,archetypeByName('初期人類'),1);
+    applyForm(hunter.genes,archetypeByName('ライオン'),1);
+    Object.assign(child,{x:.9,z:1.15,age:0,health:1,hunger:.1,stress:.5,rethink:0,parents:[parent.id]});
+    Object.assign(parent,{x:2.9,z:1.15,age:250,health:1,hunger:.1,rethink:0,action:'walk'});
+    Object.assign(hunter,{x:-3,z:0,health:1,action:'hunt',peer:child.id,rethink:100,target:{x:-3,z:0}});
+    sim.state.creatures=[child,parent,hunter];
+    sim.step(.05,1);
+    assert.equal(child.action,'hide','A threatened child seeks the far side of a rock');
+    assert.equal(parent.gesture?.kind,'warning','A nearby parent calls a threatened child');
+    Object.assign(child,{x:child.target.x,z:child.target.z,rethink:4});
+    sim.step(.05,1);
+    assert.equal(child.hidden,true);
+    hunter.peer=undefined;
+    child.health=0;
+    sim.step(.05,1);
+    assert.equal(parent.gesture?.kind,'grief','A nearby parent reacts to a loss');
+    console.log('Human actions passed: 16 distinct poses, seeking cover, warning and grief.');
+  }
   const required=['walk','eat','sleep','drink','explore','hunt','play','flee'];
   const seen=new Set();
   for(const seed of [1,23,456,789]){
@@ -925,7 +965,7 @@ try {
     const {canClimb}=await server.ssrLoadModule('/src/ecosystem.ts');
     const {fruitTree}=await server.ssrLoadModule('/src/nature.ts');
     const {bestiary,applyForm}=await server.ssrLoadModule('/src/bestiary.ts');
-    for(const a of bestiary){const g=applyForm({...mother.genes},a,1);assert.equal(canClimb(g),(a.primate??0)>=1&&(a.primate??0)<=2,a.name);}
+    for(const a of bestiary){const g=applyForm({...mother.genes},a,1);assert.equal(canClimb(g),(a.primate??0)>=1&&g.arms&&!g.fins,a.name);}
     assert.ok(!fruitTree({tint:.9},1)&&!fruitTree({tint:.9},3)&&!fruitTree({tint:.3},5)&&fruitTree({tint:.8},5));
     const seed=11400, settings={...preset(5,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const monkey=bestiary.find(a=>a.name==='リスザル');

@@ -2,6 +2,7 @@ import * as T from 'three';
 import { archetype } from './bestiary';
 import { bakeTree } from './bake-mesh';
 import { humanAge, humanSex } from './human-appearance';
+import { humanMotion, motionFrame } from './human-motion';
 import { growth, type Creature, type Genome } from './ecosystem';
 
 const stages=[
@@ -11,7 +12,7 @@ const stages=[
   {file:'civilized-human',height:1.71},
 ] as const;
 type Stage=typeof stages[number];
-type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'>;
+type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'> & Partial<Pick<Creature,'stress'>>;
 type View={
   root:T.Group;
   update(t:number,lod:boolean,leaving?:boolean,swimming?:boolean,holding?:boolean,flying?:boolean,armed?:boolean,leader?:boolean):boolean;
@@ -59,6 +60,8 @@ const itemGeometry=new T.IcosahedronGeometry(1,0);
 const shaftGeometry=new T.CylinderGeometry(.013,.019,.48,6);
 const propWood=new T.MeshStandardMaterial({color:0x65402b});
 const propStone=new T.MeshStandardMaterial({color:0x9ca0a0});
+const tearMaterial=new T.MeshStandardMaterial({color:0x87c8ed,roughness:.3});
+const smileMaterial=new T.MeshStandardMaterial({color:0x472520,roughness:1});
 const cloth=new T.MeshStandardMaterial({color:0xa32922});
 const berry=new T.MeshStandardMaterial({color:0xe3a253});
 
@@ -99,7 +102,17 @@ function nearRig(object:T.Object3D){
   basket.position.set(0,-.24,.045);arms[0].elbow.add(basket);
   const carriedOnBelt=object.getObjectByName('ForagingPouch');
   if(carriedOnBelt)carriedOnBelt.visible=false;
-  return {arms,legs,head,torso,kit,stone,band,basket};
+  const tears=new T.Group(), smile=new T.Group();
+  for(const side of [-1,1]){
+    const tear=new T.Mesh(itemGeometry,tearMaterial);
+    tear.position.set(side*.037,.083,.098);tear.scale.set(.005,.016,.005);tears.add(tear);
+    const edge=new T.Mesh(itemGeometry,smileMaterial);
+    edge.position.set(side*.014,.064,.106);edge.rotation.z=side*.38;edge.scale.set(.011,.004,.005);smile.add(edge);
+  }
+  const mouth=new T.Mesh(itemGeometry,smileMaterial);
+  mouth.position.set(0,.059,.105);mouth.scale.set(.023,.007,.006);smile.add(mouth);
+  head.add(tears,smile);
+  return {arms,legs,head,torso,kit,stone,band,basket,tears,smile};
 }
 
 export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,night:()=>number):View{
@@ -108,7 +121,7 @@ export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,nig
   root.add(body);
   let near:ReturnType<typeof instance>|undefined, far:ReturnType<typeof instance>|undefined;
   let pose:ReturnType<typeof nearRig>|undefined, nearLoad:Promise<void>|undefined;
-  let fallback:View|undefined, gone=false, presence=0, motion=0, crouch=0, glow=-1, sickness=-1, gray=-1;
+  let fallback:View|undefined, gone=false, presence=0, glow=-1, sickness=-1, gray=-1;
   const getNear=()=>nearLoad??=model(stage,false).then(template=>{
     if(!template||gone)return;
     near=instance(template,c.genes);
@@ -148,31 +161,35 @@ export function humanView(c:RenderCreature,stage:Stage,makeFallback:()=>View,nig
       if(selected.head&&selected.headScale)selected.head.scale.copy(selected.headScale).multiplyScalar(1+child*.35);
       if(near)near.rig.visible=selected===near;
       if(far)far.rig.visible=selected===far;
-      motion+=(Number(c.moving)-motion)*.15;
-      const ageLean=stage===stages[0]?.13:0;
-      const resting=!c.moving&&c.action==='sleep';
-      const bending=!c.moving&&['eat','gather','drink','pantry','cook','fish'].includes(c.action);
-      crouch+=((resting?1:bending?.65:0)-crouch)*.13;
-      const gait=t*(c.action==='hunt'||c.action==='flee'?11:7)*(1+child*.10-elder*.22)+c.id;
-      body.position.y=.022*motion*(1-Math.cos(gait*2))-.22*crouch;
-      if(selected===far){
-        selected.rig.rotation.x=elder*.075;
-      }
+      const kind=humanMotion(c,child>0,leaving);
+      const frame=motionFrame(kind,t,c.id,elder);
+      const ease=(current:number,target:number)=>current+(target-current)*.22;
+      body.position.y=ease(body.position.y,frame.drop+frame.bounce);
+      body.rotation.z=ease(body.rotation.z,frame.lie+frame.roll);
+      if(selected===far)selected.rig.rotation.x=ease(selected.rig.rotation.x,elder*.075+frame.lean*.32);
       if(pose&&selected===near){
-        const {head,torso,arms,legs,kit,stone,band,basket}=pose;
-        torso.rotation.set(ageLean+elder*.18+crouch*.55,.06*motion*Math.cos(gait),c.action==='celebrate'?.06*Math.sin(t*5):0);
-        head.rotation.set(-elder*.16-crouch*.19,.045*Math.sin(t*1.8+c.id),0);
+        const {head,torso,arms,legs,kit,stone,band,basket,tears,smile}=pose;
+        torso.rotation.x=ease(torso.rotation.x,(stage===stages[0]?.13:0)+elder*.18+frame.lean);
+        torso.rotation.y=ease(torso.rotation.y,frame.twist);
+        head.rotation.x=ease(head.rotation.x,-elder*.16+frame.nod);
+        head.rotation.y=ease(head.rotation.y,frame.turn);
         const carrying=(c.provisions?.amount??0)>.02;
-        kit.visible=holding&&!carrying;stone.visible=armed;band.visible=leader;basket.visible=carrying;
+        const chopping=kind==='chop';
+        kit.visible=(holding||chopping)&&!carrying&&kind!=='sleep';
+        kit.rotation.z=chopping?-Math.PI*.43:0;
+        stone.visible=armed||chopping;
+        band.visible=leader;basket.visible=carrying&&kind!=='sleep';
+        tears.visible=kind==='cry';smile.visible=kind==='laugh'||kind==='dance';
         for(let i=0;i<2;i++){
           const side=i===0?-1:1;
-          const wave=Math.cos(gait)*motion*side*(1-elder*.28);
           arms[i].shoulder.scale.y=1-child*.14;
-          legs[i].hip.rotation.set(.34*wave-crouch*.53,0,side*.035);
-          legs[i].knee.rotation.x=Math.max(0,-wave)*.56+crouch*.91;
-          legs[i].foot.rotation.x=-crouch*.37;
-          arms[i].shoulder.rotation.set(carrying&&i===0?-.62:-.29*wave-crouch*.33,0,side*.10);
-          arms[i].elbow.rotation.x=carrying&&i===0?-.72:-.12-Math.max(0,wave)*.18;
+          legs[i].hip.rotation.x=ease(legs[i].hip.rotation.x,frame.hip[i]);
+          legs[i].hip.rotation.z=side*.035;
+          legs[i].knee.rotation.x=ease(legs[i].knee.rotation.x,frame.knee[i]);
+          legs[i].foot.rotation.x=ease(legs[i].foot.rotation.x,-frame.knee[i]*.30);
+          arms[i].shoulder.rotation.x=ease(arms[i].shoulder.rotation.x,carrying&&i===0&&kind!=='sleep'?-.62:frame.arm[i]);
+          arms[i].shoulder.rotation.z=ease(arms[i].shoulder.rotation.z,side*frame.reach[i]);
+          arms[i].elbow.rotation.x=ease(arms[i].elbow.rotation.x,carrying&&i===0&&kind!=='sleep'?-.72:frame.elbow[i]);
         }
       }
       const ill=c.sick??0, light=night();

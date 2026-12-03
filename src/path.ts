@@ -111,3 +111,31 @@ export function findPath(g: Grid, from: Point, to: Point, maxNodes = 3500): Poin
   }
   return out;
 }
+
+/**
+ * つながっている場所ごとの番号（0 は通れないマス）。湖が分かれていたり、陸が水で隔てられていたりすると番号が変わる。
+ * 一度だけ数え、マス目に覚えておく。
+ */
+export function regionOf(g: Grid & { regions?: Int32Array }, p: Point) {
+  if (!g.regions) {
+    const regions = new Int32Array(g.size * g.size);
+    let label = 0;
+    const stack: number[] = [];
+    for (let k = 0; k < regions.length; k++) {
+      if (!g.open[k] || regions[k]) continue;
+      label++; regions[k] = label; stack.push(k);
+      while (stack.length) {
+        const c = stack.pop()!, i = Math.floor(c / g.size), j = c % g.size;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const a = i + di, b = j + dj;
+          if (a < 0 || b < 0 || a >= g.size || b >= g.size) continue;
+          const n = a * g.size + b;
+          if (g.open[n] && !regions[n]) { regions[n] = label; stack.push(n); }
+        }
+      }
+    }
+    g.regions = regions;
+  }
+  const k = nearestOpen(g, index(g, p));
+  return k < 0 ? 0 : g.regions[k];
+}

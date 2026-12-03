@@ -11,6 +11,8 @@ import { makeRig } from './camera-rig';
 import { markInfluence, type TerrainMark } from './weathering';
 import { islandFogDensity, overviewWeight } from './weather-visibility';
 import { MAX_FRUIT, SNAG_TIME } from './nature';
+import { formOf } from './species';
+import { archetype } from './bestiary';
 
 export function makeScene(host:HTMLElement) {
   const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});
@@ -47,6 +49,9 @@ export function makeScene(host:HTMLElement) {
   let drawTrees:((list:(Point&{yaw:number;height:number;tint:number;growth?:number;dead?:number;burnt?:boolean})[],autumn?:number,snow?:number,elapsed?:number)=>void)|undefined, lake:T.Mesh|undefined, flood=0;
   let blaze:T.InstancedMesh|undefined, eggMesh:T.InstancedMesh|undefined;
   let nests:T.InstancedMesh|undefined, walls:T.InstancedMesh|undefined, roofs:T.InstancedMesh|undefined, fires:T.InstancedMesh|undefined;
+  // 進化の段階ごとの住まい：枝の小屋・皮のテント・竪穴住居・高床の家・石とれんがの家。
+  let lodges:T.InstancedMesh|undefined, tents:T.InstancedMesh|undefined, thatch:T.InstancedMesh|undefined, pits:T.InstancedMesh|undefined,
+    boxes:T.InstancedMesh|undefined, gables:T.InstancedMesh|undefined, stilts:T.InstancedMesh|undefined, bricks:T.InstancedMesh|undefined, tiles:T.InstancedMesh|undefined;
   let poles:T.InstancedMesh|undefined, flags:T.InstancedMesh|undefined, stones:T.InstancedMesh|undefined;
   let mounds:T.InstancedMesh|undefined, holes:T.InstancedMesh|undefined, roasts:T.InstancedMesh|undefined, posts:T.InstancedMesh|undefined, rails:T.InstancedMesh|undefined;
   const fireMaterial=new T.MeshBasicMaterial({color:0xffa24a});
@@ -121,7 +126,7 @@ export function makeScene(host:HTMLElement) {
       if(o instanceof T.Mesh){geometries.add(o.geometry);materials.add(o.material as T.Material);}
       if(o instanceof T.InstancedMesh)o.dispose();
     });
-    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=posts=rails=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
+    lastPlants=0;weather?.dispose();weather=undefined;bushes=undefined;nests=walls=roofs=lodges=tents=thatch=pits=boxes=gables=stilts=bricks=tiles=fires=blaze=eggMesh=poles=flags=stones=mounds=holes=roasts=posts=rails=undefined;drawTrees=undefined;lake=undefined;flood=0;groundMaterial=crownMaterial=undefined;
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   let treePine=(tint:number)=>tint<.53;
@@ -348,6 +353,21 @@ export function makeScene(host:HTMLElement) {
     // 住居（丸い壁と円錐の屋根）と、集落の中心のたき火。
     walls=new T.InstancedMesh(new T.CylinderGeometry(1,1.08,1,9),new T.MeshStandardMaterial({color:0x9c7d58,roughness:1,flatShading:true}),MAX_NESTS);
     roofs=new T.InstancedMesh(new T.ConeGeometry(1,1,9),new T.MeshStandardMaterial({color:0x8a6a3e,roughness:1,flatShading:true}),MAX_NESTS);
+    const rough=(color:number)=>new T.MeshStandardMaterial({color,roughness:1,flatShading:true});
+    // 切妻屋根：三角柱（横に寝かせた3角の円柱）。
+    // 切妻屋根：幅1・高さ.5・奥行き1の三角柱（底が原点の高さ）。
+    const ridge=new T.Shape([new T.Vector2(-.5,0),new T.Vector2(.5,0),new T.Vector2(0,.5)]);
+    const gableGeo=new T.ExtrudeGeometry(ridge,{depth:1,bevelEnabled:false});gableGeo.translate(0,0,-.5);
+    lodges=new T.InstancedMesh(new T.ConeGeometry(1,1,5,1,true),new T.MeshStandardMaterial({color:0x6e5434,roughness:1,flatShading:true,side:T.DoubleSide}),MAX_NESTS);
+    tents=new T.InstancedMesh(new T.ConeGeometry(1,1,7),rough(0xc9a477),MAX_NESTS);
+    thatch=new T.InstancedMesh(new T.ConeGeometry(1,1,10),rough(0xb59a5a),MAX_NESTS);
+    pits=new T.InstancedMesh(new T.CylinderGeometry(1,1.04,1,10),rough(0x6a5038),MAX_NESTS);
+    boxes=new T.InstancedMesh(new T.BoxGeometry(1,1,1),rough(0xa98a5e),MAX_NESTS);
+    gables=new T.InstancedMesh(gableGeo,rough(0xa58f55),MAX_NESTS*2);
+    stilts=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,5),rough(0x5e4630),MAX_NESTS*4);
+    bricks=new T.InstancedMesh(new T.BoxGeometry(1,1,1),rough(0xd8c6a2),MAX_NESTS*2);
+    tiles=new T.InstancedMesh(gableGeo,rough(0xa04a32),MAX_NESTS*2);
+    for(const m of [lodges,tents,thatch,pits,boxes,gables,stilts,bricks,tiles]){m.count=0;m.frustumCulled=false;island.add(m);}
     fires=new T.InstancedMesh(new T.ConeGeometry(1,1,6),fireMaterial,MAX_SETTLEMENTS);
     // 集落の文化（段階9）：飾りの色の旗、風習が「旗」なら旗を増やし、「石の輪」なら火を石で囲む。
     poles=new T.InstancedMesh(new T.CylinderGeometry(1,1,1,5),new T.MeshStandardMaterial({color:0x6b5032,roughness:1}),MAX_SETTLEMENTS*4);
@@ -475,27 +495,63 @@ export function makeScene(host:HTMLElement) {
           });
           eggMesh.count=list.length;eggMesh.instanceMatrix.needsUpdate=true;if(eggMesh.instanceColor)eggMesh.instanceColor.needsUpdate=true;
         }
-        if(nests&&walls&&roofs){
+        if(nests&&walls&&roofs&&lodges&&tents&&thatch&&pits&&boxes&&gables&&stilts&&bricks&&tiles){
           const list=state.nests.slice(0,MAX_NESTS);
-          let n1=0,n2=0;
+          // 巣の持ち主の種族の進化の段階（図鑑の型）。型のない昔の系統は0（これまでの丸い小屋）。
+          const stageOf=new Map<number,number>();
+          for(const sp of [...(state.speciesArchive??[]),...state.species])stageOf.set(sp.id,archetype(formOf(sp.key))?.primate??0);
+          const c={n1:0,n2:0,lodge:0,tent:0,thatch:0,pit:0,box:0,gable:0,stilt:0,brick:0,tile:0};
           const hut=new T.Object3D();
+          const put=(mesh:T.InstancedMesh,key:keyof typeof c,x:number,y:number,z:number,sx:number,sy:number,sz:number,turn:number)=>{
+            hut.position.set(x,y,z);hut.scale.set(sx,sy,sz);hut.rotation.set(0,turn,0);hut.updateMatrix();mesh.setMatrixAt(c[key]++,hut.matrix);
+          };
           for(const n of list){
-            const y=land.height(n.x,n.z);
-            if((n.level??1)>=3){
-              // 大きな家（段階12）：小屋より広く高い。
-              hut.position.set(n.x,y+.42,n.z);hut.scale.set(.86,.84,.86);hut.rotation.set(0,n.id,0);hut.updateMatrix();walls.setMatrixAt(n2,hut.matrix);
-              hut.position.set(n.x,y+1.22,n.z);hut.scale.set(1.12,.78,1.12);hut.updateMatrix();roofs.setMatrixAt(n2,hut.matrix);n2++;
-            }else if((n.level??1)>=2){
-              hut.position.set(n.x,y+.28,n.z);hut.scale.set(.5,.56,.5);hut.rotation.set(0,n.id,0);hut.updateMatrix();walls.setMatrixAt(n2,hut.matrix);
-              hut.position.set(n.x,y+.82,n.z);hut.scale.set(.66,.55,.66);hut.updateMatrix();roofs.setMatrixAt(n2,hut.matrix);n2++;
-            }else{
+            const y=land.height(n.x,n.z), level=n.level??1, stage=stageOf.get(n.species)??0, turn=n.id*1.7;
+            if(level<2&&stage===3){
+              // 原人の寝床：枝を立てかけただけの小さな小屋（洞穴がないときの雨よけ）。
+              const k=.55+.25*Math.sqrt(Math.max(0,n.strength));put(lodges,'lodge',n.x,y+.4*k,n.z,.6*k,.8*k,.6*k,turn);
+              continue;
+            }
+            if(level<2){
               const s=.32+.18*Math.sqrt(Math.max(0,n.strength));
               shadowMatrix.position.set(n.x,y+.06,n.z);shadowMatrix.scale.set(s,s,s*.6);
-              shadowMatrix.updateMatrix();nests.setMatrixAt(n1++,shadowMatrix.matrix);
+              shadowMatrix.updateMatrix();nests.setMatrixAt(c.n1++,shadowMatrix.matrix);
+              continue;
+            }
+            const big=level>=3;
+            const along=(d:number)=>({x:n.x+Math.cos(turn)*d,z:n.z-Math.sin(turn)*d});
+            if(stage===0){
+              // 型のない昔の系統：丸い壁と円錐の屋根。
+              // 壁と屋根は同じ番号を使う。
+              if(big){put(walls,'n2',n.x,y+.42,n.z,.86,.84,.86,turn);c.n2--;put(roofs,'n2',n.x,y+1.22,n.z,1.12,.78,1.12,turn);}
+              else{put(walls,'n2',n.x,y+.28,n.z,.5,.56,.5,turn);c.n2--;put(roofs,'n2',n.x,y+.82,n.z,.66,.55,.66,turn);}
+            }else if(stage<=3){
+              // 猿・原人（ふつうは家を建てないが、昔の世界から移した場合など）：枝を立てかけた小屋。
+              const k=big?1.35:1;put(lodges,'lodge',n.x,y+.45*k,n.z,.62*k,.9*k,.62*k,turn);
+            }else if(stage===4){
+              // 初期人類：骨の柱に獣の皮をかぶせたテント。大きな家は二つ並ぶ。
+              put(tents,'tent',n.x,y+.6,n.z,.55,1.2,.55,turn);
+              if(big){const p=along(.95);put(tents,'tent',p.x,land.height(p.x,p.z)+.5,p.z,.45,1,.45,turn);}
+            }else if(stage===5&&!big){
+              // 人類：地面を掘り下げた竪穴住居（低い土の縁と、地面まで届く茅葺き屋根）。
+              put(pits,'pit',n.x,y+.06,n.z,.7,.16,.7,turn);put(thatch,'thatch',n.x,y+.62,n.z,.82,1.05,.82,turn);
+            }else if(stage===5){
+              // 人類の大きな家：高床式（4本の柱の上の板の部屋と茅の切妻屋根）。
+              for(const [dx,dz] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+                const lx=dx*.5, lz=dz*.36, ox=n.x+Math.cos(turn)*lx+Math.sin(turn)*lz, oz=n.z-Math.sin(turn)*lx+Math.cos(turn)*lz;
+                put(stilts,'stilt',ox,y+.35,oz,.06,.7,.06,turn);
+              }
+              put(boxes,'box',n.x,y+.98,n.z,1.15,.55,.85,turn);put(gables,'gable',n.x,y+1.25,n.z,1.4,1.7,1.05,turn);
+            }else{
+              // 文明人：石とれんがの家と、赤い瓦の切妻屋根。大きな家は二階建て。
+              const h=big?1.5:.75;
+              put(bricks,'brick',n.x,y+h/2,n.z,big?1.5:.95,h,big?1.1:.75,turn);
+              put(tiles,'tile',n.x,y+h,n.z,big?1.75:1.15,big?1.3:.9,big?1.3:.92,turn);
             }
           }
-          nests.count=n1;walls.count=roofs.count=n2;
-          for(const m of [nests,walls,roofs])m.instanceMatrix.needsUpdate=true;
+          nests.count=c.n1;walls.count=roofs.count=c.n2;
+          lodges.count=c.lodge;tents.count=c.tent;thatch.count=c.thatch;pits.count=c.pit;boxes.count=c.box;gables.count=c.gable;stilts.count=c.stilt;bricks.count=c.brick;tiles.count=c.tile;
+          for(const m of [nests,walls,roofs,lodges,tents,thatch,pits,boxes,gables,stilts,bricks,tiles])m.instanceMatrix.needsUpdate=true;
         }
         if(posts&&rails){
           // 柵（段階12）：集落のまわりに、できた分だけ杭と横木を並べる。

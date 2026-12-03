@@ -3,13 +3,14 @@ import { averageGenes, geneticDistance, inherit, mutationChance } from './geneti
 import { environment } from './environment';
 import { SPECIATION, formOf, speciesKey, speciesName, twoGroups, type Species } from './species';
 import { acceleration, angleDelta, nextSpeed, turnRate, turnToward } from './steering';
+import { drives as feel, leisureKind, leisureScore, learnTemper, reasonFor, temperament, weigh, type Leisure, type TemperShift } from './mind';
 import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, archetypeByName, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
 import { MAX_FRONTIER, terrain } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
-import { bodyRadius, foodDemand, waterOnly } from './animal-shape';
+import { bodyRadius, bodySize, foodDemand, waterOnly } from './animal-shape';
 import { canProvision, CHILD_FEED_RADIUS, feedFrom, MAX_CARRIED_FOOD, MAX_NEST_FOOD, spoil } from './provisioning';
 import { foodExperience, knownRisk, rememberSite, type Experience } from './experience';
 import { HERD_LIMIT, MIN_HUNT_PARTY, humanLineage, inFormation, livestockKind, predator, type Harvest, type Livestock } from './civilization';
@@ -25,7 +26,7 @@ export type Genome = {
   /** 図鑑の型の番号（段階11、bestiary.ts）。古い個体は読み込み時に決まる。 */
   form?:number;
 };
-export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide'|'rally'|'herd'|'pen'|'farm'|'castle'|'collect';
+export type Action = 'walk'|'eat'|'sleep'|'drink'|'explore'|'hunt'|'play'|'flee'|'court'|'follow'|'build'|'sow'|'climb'|'visit'|'celebrate'|'dig'|'cook'|'relocate'|'contest'|'fish'|'fence'|'gather'|'provision'|'pantry'|'hide'|'rally'|'herd'|'pen'|'farm'|'castle'|'collect'|'rest'|'guard';
 type Memory = Experience & {food?:Point; danger?:Point; bed?:Point; avoid?:Point[]};
 export type Creature = Point & {
   id:number; genes:Genome; hunger:number; thirst:number; fatigue:number; age:number; health:number;
@@ -65,6 +66,8 @@ export type Creature = Point & {
   meat?:number; roasting?:number;
   /** 今の速さ（m/s、PROJECT LIVING WORLD Phase 1）。加速度の上限つきで変わる。 */
   velocity?:number;
+  /** 経験で変わった性格の分（Phase 2）、今の行動を始めた時刻、行動の理由（実際の判断から作った言葉）、休み方。 */
+  temper?:TemperShift; since?:number; why?:string; leisure?:Leisure;
   /** 運んでいる資材（段階13）と、資材を集める作業の進み（秒）。 */
   load?:Material; work?:number;
   provisions?:{amount:number; nest:number};
@@ -498,6 +501,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     for(const [loser,winner] of [[rival,c],[c,rival]]){
       loser.health=limit(loser.health-dt*contestDamage(winner,loser)*(loser===c?.55:1));
       loser.stress=limit(loser.stress+dt*.22);
+      // 性格は経験で少し変わる（Phase 2）：争いで押された側は慎重に、押した側は少し大胆になる。
+      learnTemper(loser,{bold:-dt*.004});learnTemper(winner,{bold:dt*.002});
       if(loser.health<=0)record({t:state.elapsed,type:'death',id:loser.id,generation:loser.generation,cause:'territory',species:loser.species});
     }
     const yielded=(rival.health>0&&rival.health<=.38&&pushAway(rival,c))||
@@ -1264,6 +1269,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       if(c.flying&&c.moving){c.hunger=limit(c.hunger+dt*.002);c.fatigue=limit(c.fatigue+dt*.003);}
       if(swimming)c.thirst=limit(c.thirst-dt*.2);
       c.stress=limit(c.stress+dt*(threat&&distance(c,threat)<7?.13:-.09));
+      // 追われる経験は臆病さを、仲間と遊ぶ経験は社交性を少し育てる（Phase 2）。
+      if(threat&&distance(c,threat)<5)learnTemper(c,{bold:-dt*.0015});
+      if(c.action==='play'&&!c.moving)learnTemper(c,{social:dt*.001,curious:dt*.0005});
       c.alert=c.stress;
       c.temperature+=(env.temperature+daylight*4-c.temperature)*dt*.05;
       const ready=adult&&!elder&&c.cooldown<=0&&c.hunger<.6&&c.thirst<.65&&c.health>.6;
@@ -1572,6 +1580,31 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             (p.action==='flee'||p.action==='hide')&&distance(p,c)<2.5);
           if(child)c.gesture={kind:'warning',until:state.elapsed+3};
         }
+        // ---- 生命の脳（PROJECT LIVING WORLD Phase 2）：欲求の競合・性格・何もしない時間・子を守る ----
+        const temper=temperament(g,c.temper);
+        const predators=state.creatures.filter(p=>p!==c&&p.health>0&&p.species!==c.species&&!p.flying&&
+          (p.genes.diet==='meat'||p.action==='hunt')&&bodySize(p.genes)>bodySize(g)*.7&&distance(p,c)<9);
+        const nearestDanger=nearest(c,predators);
+        const threatLevel=Math.max(threat?Math.max(0,1-distance(c,threat)/8):0,nearestDanger?Math.max(0,1-distance(c,nearestDanger)/9)*.7:0);
+        const children=state.creatures.filter(p=>p.health>0&&p.parents.includes(c.id)&&!isAdult(p)&&distance(p,c)<12);
+        const endangered=children.find(ch=>state.creatures.some(p=>p.species!==c.species&&p.health>0&&!p.flying&&(p.action==='hunt'&&distance(p,ch)<7||p.genes.diet==='meat'&&distance(p,ch)<3.5)));
+        const strainNow=climateStress(g,env.temperature);
+        const d=feel(c,temper,{threat:threatLevel,kinNear:kin.length,homeNear:!!(occupied&&distance(occupied,c)<5),childrenNear:children.length,
+          childInDanger:!!endangered,young:Math.min(1,c.age/(lifeOf(g)*MATURITY)),cold:env.temperature<12?strainNow:0,heat:env.temperature>26?strainNow:0,ownsNest:!!occupied});
+        // 子が危ないときは、疲れていても子のそばへ駆けつける。
+        if(endangered&&adult)options.push({action:'guard',score:1.05+d.parenting*.4,target:endangered,peer:endangered.id});
+        // 何もしない時間：満ち足りて安心しているとき、日なた・木陰・仲間のそば・その場で休む。
+        if(adult||c.age>lifeOf(g)*MATURITY*.6){
+          const kind=leisureKind(d,daylight);
+          let spot:Point={x:c.x,z:c.z};
+          if(kind==='shade'){const tree=nearest(c,standingTrees().filter(tr=>distance(tr,c)<10&&reachable(tr)));if(tree){const a=c.id*1.3;spot={x:tree.x+Math.cos(a)*1.1,z:tree.z+Math.sin(a)*1.1};}}
+          else if(kind==='bask'){for(let i=0;i<6;i++){const a=rng()*Math.PI*2,r=1+rng()*3,x=c.x+Math.cos(a)*r,z=c.z+Math.sin(a)*r;if(passable(g,x,z)&&standingTrees().every(tr=>Math.hypot(tr.x-x,tr.z-z)>2.5)){spot={x,z};break;}}}
+          else if(kind==='company'){const friend=nearest(c,kin.filter(p=>!p.moving));if(friend){const a=rng()*Math.PI*2;spot={x:friend.x+Math.cos(a)*1.2,z:friend.z+Math.sin(a)*1.2};}}
+          if(!passable(g,spot.x,spot.z))spot={x:c.x,z:c.z};
+          options.push({action:'rest',score:leisureScore(d,daylight),target:spot});
+          c.leisure=kind;
+        }
+        weigh(options,d,temper,c.action,state.elapsed-(c.since??state.elapsed));
         // 行動の継続ボーナス。目的地に着く前や欲求が満たされる前に別の行動へ乗り換え続ける迷いを防ぐ。
         const need:Partial<Record<Action,number>>={eat:c.hunger,drink:c.thirst,sleep:c.fatigue,court:c.fertility,hunt:c.hunger,build:.5,visit:.5,dig:.2,cook:.5,relocate:.25,fish:.5,fence:.5,gather:.25,provision:.25,pantry:c.hunger};
         for(const o of options)if(o.action===c.action&&(need[o.action]??0)>.12)o.score+=.32;
@@ -1594,7 +1627,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           c.hunger=limit(c.hunger-(c.carry??0)*.5);c.visit=undefined;c.carry=undefined;
         }
         c.movingNest=decision.action==='relocate'?occupied?.id:undefined;
+        if(c.action!==decision.action)c.since=state.elapsed;
         c.action=decision.action;
+        // 行動の理由：この判断に使った欲求から言葉にする。
+        c.why=reasonFor(decision.action,d,{leisure:c.leisure,threatName:decision.action==='flee'||decision.action==='hide'?state.species.find(s=>s.id===((threat??nearestDanger) as Creature|undefined)?.species)?.name:undefined,order:(()=>{const k=homeTown(c)?.order?.kind;const fits=k&&(k===decision.action||k==='house'&&decision.action==='build');return fits?orderNames[k!]:undefined;})()});
         if(c.action!=='hide')c.hidden=undefined;
         c.plantTarget=decision.plantTarget;
         c.target={x:decision.target.x,z:decision.target.z};
@@ -1618,7 +1654,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }
       const peer=state.creatures.find(p=>p.id===c.peer&&p.health>0&&(c.action!=='hunt'||!p.hidden&&p.pen===undefined));
       if(peer)c.target={x:peer.x,z:peer.z};
-      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'||c.action==='contest'))c.rethink=0;
+      else if(c.peer!==undefined&&(c.action==='hunt'||c.action==='court'||c.action==='play'||c.action==='follow'||c.action==='guard'||c.action==='contest'))c.rethink=0;
       // 木の上：その木が立っている限りとどまり、疲れていれば眠る。危険が去り、休めたか、飢えや渇きが強くなれば降りる。
       let perched=false;
       if(c.perch!==undefined){
@@ -1637,7 +1673,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         }
       }
       const gap=distance(c,c.target);
-      const reach=c.action==='contest'?1.26:c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.6:c.action==='climb'?.45+bodyRadius(g)+.3:c.action==='visit'?1.6:c.action==='gather'||c.action==='provision'||c.action==='pantry'?1.15:.58;
+      const reach=c.action==='contest'?1.26:c.action==='hunt'?1.12:c.action==='play'||c.action==='court'||c.action==='follow'||c.action==='guard'?1.6:c.action==='climb'?.45+bodyRadius(g)+.3:c.action==='visit'?1.6:c.action==='gather'||c.action==='provision'||c.action==='pantry'?1.15:.58;
       c.moving=false;
       const wasSpeed=c.velocity??0;
       let arrived=gap<=reach+.02;
@@ -1645,7 +1681,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const pace=(adult?1:.85)*(elder?.8:1);
         // 体型による速さ：2本脚は少し遅い。ヒレを持つ個体は水中で速く、陸で遅い。
         const body=(g.legs===2&&!swimming?.88:1)*efficiency*(1-(c.sick??0)*.4);
-        const speed=g.speed*pace*body*(c.flying?1.6:1)*(c.action==='hunt'?2.75:c.action==='flee'||c.action==='hide'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
+        const speed=g.speed*pace*body*(c.flying?1.6:1)*(c.action==='hunt'?2.75:c.action==='flee'||c.action==='hide'||c.action==='guard'?2.12:c.action==='play'||c.action==='court'||c.action==='follow'?1.55:1.18);
         // 経路があれば、次の経由地点へ向かう。
         while(c.path&&c.path.length>1&&distance(c,c.path[0])<.45){c.path.shift();c.best=undefined;}
         const waypoint=c.path&&c.path.length>1?c.path[0]:undefined;
@@ -1658,7 +1694,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。
         // 以前は横へ微小に動き続け、到着扱いにならず食事や飲水が始まらなかった。
         const blocked=!free(c.x+Math.sin(direction)*stride,c.z+Math.cos(direction)*stride);
-        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='farm'||c.action==='castle'||c.action==='collect'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
+        const settle=c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='build'||c.action==='sow'||c.action==='climb'||c.action==='celebrate'||c.action==='dig'||c.action==='cook'||c.action==='fish'||c.action==='farm'||c.action==='castle'||c.action==='collect'||c.action==='rest'||c.action==='fence'?.75:c.action==='visit'?1.6:c.action==='hunt'||c.action==='court'||c.action==='contest'?.45:0;
         if(blocked&&!waypoint&&gap<reach+settle)arrived=true;
         else{
           // 後ろ向きの候補は入れない（前進と後退を細かく繰り返して震えるため）。
@@ -1673,7 +1709,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             if(!free(c.x+Math.sin(angle)*step,c.z+Math.cos(angle)*step))continue;
             const turning=angleDelta(c.angle,angle);
             const v=nextSpeed(c.velocity??0,speed*(offset===0?1:.7),turning,waypoint?distance(c,waypoint)+1.5:gap-reach,dt,acceleration(radius,urgent));
-            const heading=turnToward(c.angle,angle,turnRate(radius,urgent,!!c.flying),dt);
+            // 目的地が旋回の半径より近いときは、回り込み続けないよう急に向きを変えられる。
+            const near=waypoint?distance(c,waypoint):gap;
+            const heading=turnToward(c.angle,angle,Math.max(turnRate(radius,urgent,!!c.flying),(c.velocity??0)/Math.max(.3,near)*1.3),dt);
             const move=Math.min(v*dt,step);
             // 向きを変えている途中の向きに進めるならそちらへ、ふさがっていれば選んだ方向へ進む（めり込まないように）。
             const hx=c.x+Math.sin(heading)*move, hz=c.z+Math.cos(heading)*move;
@@ -1690,7 +1728,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         // 近くの通れる場所へ回り道してから考え直す。
         const now=distance(c,aim);
         // まったく動けない（四方を仲間にふさがれている）ときは、早めに回り道へ切り替える。
-        if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt*(c.moving?1:3);
+        // 加速中や曲がっている途中（Phase 1）はゆっくり近づくので、速さに応じて「近づけない」時間の進みをゆるめる。
+        if(c.best===undefined||now<c.best-.3){c.best=now;c.stuck=0;}else c.stuck=(c.stuck??0)+dt*(c.moving?Math.max(.35,Math.min(1,(c.velocity??0)/Math.max(.2,speed))):3);
         if(c.stuck>3){
           if(c.action==='eat'||c.action==='drink'||c.action==='sleep'||c.action==='relocate'){
             c.memory.avoid=[...avoid(c),{x:c.target.x,z:c.target.z}].slice(-6);
@@ -1698,7 +1737,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
           }
           for(let i=0;i<20;i++){
             const a=rng()*Math.PI*2, r=1.5+rng()*3.5, x=c.x+Math.cos(a)*r, z=c.z+Math.sin(a)*r;
-            if(passable(g,x,z)){c.action='walk';c.target={x,z};c.peer=undefined;c.path=undefined;c.rethink=1.6+rng();break;}
+            if(passable(g,x,z)){c.action='walk';c.since=state.elapsed;c.why='行き止まりを避けて回り道';c.target={x,z};c.peer=undefined;c.path=undefined;c.rethink=1.6+rng();break;}
           }
           c.stuck=0;c.best=undefined;
         }
@@ -1898,6 +1937,10 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
             record({t:state.elapsed,type:'house',id:hut.id,generation:c.generation,species:c.species,other:own.id});
           }
         }
+      }else if(c.action==='rest'){
+        // 何もしない時間：少しずつ疲れがとれ、気持ちが落ち着く。日なたは寒さを、木陰は暑さをやわらげる。
+        c.fatigue=limit(c.fatigue-dt*.012);c.stress=limit(c.stress-dt*.04);
+        if(state.creatures.some(p=>p!==c&&p.species===c.species&&distance(p,c)<2.5))c.loneliness=limit(c.loneliness-dt*.05);
       }else if(c.action==='collect'){
         const own=homeTown(c);
         if(!own){c.load=undefined;c.work=undefined;c.rethink=0;}

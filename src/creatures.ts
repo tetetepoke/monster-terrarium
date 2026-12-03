@@ -326,7 +326,7 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
   return P;
 }
 
-type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'|'load'> & Partial<Pick<Creature,'stress'|'velocity'|'fatigue'>>;
+type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'|'load'> & Partial<Pick<Creature,'stress'|'velocity'|'fatigue'|'leisure'>>;
 export function creatureView(c:RenderCreature){
   const stage=humanStage(c.genes);
   return stage===undefined?proceduralView(c):humanView(c,stage,()=>proceduralView(c),()=>nightGlow);
@@ -394,7 +394,9 @@ function proceduralView(c:RenderCreature){
     const cruise=Math.max(.3,g.speed*1.18), ratio=(c.velocity??(c.moving?cruise:0))/cruise;
     motion+=((c.moving?Math.min(1.15,.25+ratio*.75):0)-motion)*(c.moving?.18:.06);
     const sleep=c.action==='sleep'&&!c.moving;
-    sleeping+=(Number(sleep)-sleeping)*.12;
+    // 日なたぼっこや木陰での休息は、目を開けたまま体を半分横たえる（Phase 2）。
+    const lounging=c.action==='rest'&&!c.moving&&(c.leisure==='bask'||c.leisure==='shade');
+    sleeping+=((sleep?1:lounging?.55:0)-sleeping)*.12;
     const fighting=c.action==='contest';
     const cadence=(fighting?11:6.2*(.55+.45*Math.min(2.4,ratio)))*(mode==='insect'||mode==='spider'?1.6:1);
     phase+=dt*(c.moving?cadence:fighting?11:0);

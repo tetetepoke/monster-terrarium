@@ -56,7 +56,7 @@ export function drives(c: Creature, t: Temperament, ctx: { threat: number; kinNe
 /** 行動を最低これだけは続ける（秒）。逃げる・隠れるは短く、ほかの行動へ割り込める。 */
 export const MIN_DURATION: Partial<Record<Action, number>> = {
   eat: 4, drink: 3, sleep: 12, explore: 5, play: 5, court: 4, follow: 3, rest: 10, build: 6, farm: 5, collect: 5,
-  castle: 6, fence: 6, cook: 5, dig: 6, fish: 8, visit: 8, celebrate: 6, hunt: 3, flee: 1.5, hide: 3, guard: 3,
+  castle: 6, fence: 6, cook: 5, dig: 6, fish: 8, visit: 8, celebrate: 6, hunt: 3, flee: 1.5, hide: 3, guard: 3, watch: 1.5, patrol: 6,
 };
 /** すぐに割り込める緊急の行動。 */
 export const URGENT: ReadonlySet<Action> = new Set<Action>(['flee', 'hide', 'contest', 'hunt', 'guard']);
@@ -120,7 +120,9 @@ export function reasonFor(action: Action, d: Drives, extra: { leisure?: Leisure;
     case 'contest': return d.territory > .3 ? '縄張りを守る' : '取り合い';
     case 'rest': return extra.leisure === 'bask' ? '日なたで体を温める' : extra.leisure === 'shade' ? '木陰で涼む' : extra.leisure === 'company' ? '仲間のそばで過ごす' : `ひと休み（安心 ${pct(d.safety)}）`;
     case 'visit': return 'ほかの集落へ出かける';
-    case 'walk': return '行き止まりを避けて回り道';
+    case 'walk': return '行き止まりを避けて回り道、または苦手な相手から離れる';
+    case 'watch': return `遠くの捕食者の様子をうかがう（恐怖 ${pct(d.fear)}）`;
+    case 'patrol': return `縄張りを見回る（縄張り意識 ${pct(d.territory)}）`;
     case 'relocate': return '食べ物の多い場所へ巣を移す';
     case 'climb': return '木に登る';
     case 'dig': return '巣穴を掘る';

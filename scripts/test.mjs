@@ -1310,6 +1310,35 @@ try {
     assert.ok(learned,'Animals learn food places by watching others eat');
   }
   console.log('Living World Phase 3 passed: sight, field of view, occlusion, night, hearing, scent and wind, remembered water, learning by watching.');
+  // ---- PROJECT LIVING WORLD Phase 4：捕食・縄張り・群れ・関係 ----
+  {
+    const {touchBond,fadeBonds,closest,avoids,MAX_BONDS}=await server.ssrLoadModule('/src/bonds.ts');
+    const owner={};
+    for(let i=0;i<20;i++)touchBond(owner,i,{affinity:i*.01},0);
+    assert.ok(owner.bonds.length<=MAX_BONDS,'Only the strongest relationships are kept');
+    touchBond(owner,99,{affinity:.8,trust:.5},0);
+    assert.equal(closest(owner.bonds,()=>true).id,99,'The closest friend is the one with the most affinity');
+    touchBond(owner,50,{hostility:.6},0);assert.ok(avoids(owner.bonds.find(b=>b.id===50)),'Hostile animals are avoided');
+    const before=owner.bonds.find(b=>b.id===99).affinity;fadeBonds(owner,1800);
+    assert.ok(Math.abs(owner.bonds.find(b=>b.id===99).affinity-before/2)<1e-9,'Relationships fade by half in about half an hour');
+    // 追いつけない獲物は、やがて諦める。
+    const seed=1404, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const spots=[];for(let x=-10;x<=10;x++)for(let z=-10;z<=10;z++)if(land.walkable(x,z,.7))spots.push({x,z});
+    const [hunter,prey]=st.creatures;
+    st.creatures=[hunter,prey];
+    Object.assign(hunter.genes,{diet:'meat',speed:.4,strength:.2,aggression:.9,form:undefined,legs:4,wings:0,fins:false});
+    Object.assign(prey.genes,{diet:'plant',speed:2.4,form:undefined,legs:4,wings:0,fins:false});
+    hunter.species=0;prey.species=1;st.species=[{...st.species[0],id:0},{...st.species[0],id:1,key:'prey'}];
+    const a=spots[0], b=spots.find(p=>Math.hypot(p.x-a.x,p.z-a.z)>3&&Math.hypot(p.x-a.x,p.z-a.z)<5)??spots[1];
+    Object.assign(hunter,{x:a.x,z:a.z,hunger:.9,thirst:0,fatigue:0,action:'hunt',peer:prey.id,target:{x:b.x,z:b.z},rethink:60,age:hunter.age});
+    Object.assign(prey,{x:b.x,z:b.z,hunger:0,thirst:0,fatigue:0,rethink:0});
+    let gaveUp=false, chased=false;
+    // 見失う・疲れる・時間がかかりすぎる、のどれかで狩りをやめる。
+    for(let i=0;i<1200&&!gaveUp;i++){sim.step(.075,.6);if(hunter.huntPhase==='chase')chased=true;if(chased&&((hunter.huntRest??0)>st.elapsed||hunter.action!=='hunt'))gaveUp=true;if(prey.health<=0)break;}
+    assert.ok(chased,'The hunter chases');
+    assert.ok(gaveUp||prey.health<=0,'A hunter that cannot catch up gives up');
+  }
+  console.log('Living World Phase 4 passed: relationships, hunting stages and giving up.');
   console.log('Stage 13 passed: fields are tilled, planted and harvested; samurai build a castle.');
   // ---- 段階13：近すぎる集落どうしは、境で争う ----
   {

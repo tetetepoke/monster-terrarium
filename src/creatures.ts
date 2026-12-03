@@ -370,7 +370,7 @@ function proceduralView(c:RenderCreature){
   // 生命らしい細かな動き（PROJECT LIVING WORLD Phase 1）：歩調は速さに合わせ、呼吸・瞬き・見渡すなどは個体ごとに周期をずらす。
   const torsoBase=P.torso.scale.clone(), seedPhase=(c.id*0.61803)%1;
   const breathRate=1.1+((c.id*37)%10)*.06, blinkEvery=3.1+(c.id%9)*.37, idleEvery=8+(c.id%7)*1.3;
-  let phase=c.id, lastT=-1, lastYaw=0, lead=0, idleLook=0, idleSniff=0, idleTilt=0, idleShake=0, idleStretch=0, idleYawn=0, idleScratch=0;
+  let alertness=0, phase=c.id, lastT=-1, lastYaw=0, lead=0, idleLook=0, idleSniff=0, idleTilt=0, idleShake=0, idleStretch=0, idleYawn=0, idleScratch=0;
   /** 個体ごと・時間帯ごとに決まる0〜1の値（乱数を使わず、同じ個体なら毎回同じ動きの並び）。 */
   const hash=(k:number)=>{const v=Math.sin(k*127.1+c.id*311.7)*43758.5453;return v-Math.floor(v);};
   const healthy=coat.color.clone(), pale=new T.Color(0x9a9a8e);
@@ -405,7 +405,9 @@ function proceduralView(c:RenderCreature){
     const yaw=root.rotation.y, turnSpeed=dt>0?Math.atan2(Math.sin(yaw-lastYaw),Math.cos(yaw-lastYaw))/dt:0;lastYaw=yaw;
     lead+=(Math.max(-.55,Math.min(.55,turnSpeed*.18))-lead)*.2;
     // 止まっているあいだの仕草：見渡す・匂いを嗅ぐ・首をかしげる・身震い・伸び・あくび・体を掻く。
-    const idle=!c.moving&&!sleep&&!fighting&&c.action!=='eat'&&c.action!=='drink'&&c.action!=='celebrate'&&!crawl;
+    // 警戒（Phase 4）：頭を上げて耳を立て、じっと様子をうかがう。
+    alertness+=((c.action==='watch'?1:0)-alertness)*.15;
+    const idle=!c.moving&&!sleep&&!fighting&&c.action!=='eat'&&c.action!=='drink'&&c.action!=='celebrate'&&c.action!=='watch'&&!crawl;
     const slot=Math.floor((t+seedPhase*idleEvery)/idleEvery), into=(t+seedPhase*idleEvery)%idleEvery, pick=hash(slot);
     const on=(lo:number,hi:number,len:number)=>idle&&pick>=lo&&pick<hi&&into<len?Math.sin(Math.PI*into/len):0;
     const ease=(v:number,to:number)=>v+(to-v)*.1;
@@ -437,14 +439,14 @@ function proceduralView(c:RenderCreature){
     });
     lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'||c.action==='gather'||c.action==='pantry'))-lowered)*.08;
     P.head.rotation.x=(P.upright?P.upright*.85:0)+(fighting?.22+.18*Math.sin(t*12):0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id)
-      +idleSniff*(.55+Math.sin(t*9)*.06)-idleYawn*.45+idleStretch*.15;
+      +idleSniff*(.55+Math.sin(t*9)*.06)-idleYawn*.45+idleStretch*.15-alertness*.35;
     P.head.rotation.y=lead+idleLook;
     P.head.rotation.z=idleTilt+idleShake*Math.sin(t*38+1)*.25;
     P.tail.rotation.y=Math.sin(t*(mode==='fish'?7:c.action==='play'||c.action==='court'?9:2.4+seedPhase*1.6)+c.id)*(mode==='fish'?.53:.31)*(1-sleeping*.8);
     // ヘビのくねり、触手のゆらぎ。
     P.segments.forEach((seg,i)=>seg.rotation.y=Math.sin(gait*.9-i*.9)*(.18+.25*motion)*(1-sleeping*.7));
     P.tentacles.forEach((tt,i)=>{tt.rotation.x=Math.sin(t*2.6+i*1.3+c.id)*.35;tt.rotation.z=Math.cos(t*2.1+i)*.25;});
-    P.ears.forEach((ear,i)=>ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09+sleeping*.41));
+    P.ears.forEach((ear,i)=>ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09*(1-alertness)+sleeping*.41-alertness*.2));
     // 瞬き：個体ごとに間隔が違う。あくびのときは目を細める。
     P.eyes.forEach(eye=>eye.visible=!sleep&&(t+c.id*.71)%blinkEvery>.12&&idleYawn<.6);
     P.legs.forEach(({hip,knee},i)=>{

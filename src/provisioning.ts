@@ -9,7 +9,7 @@ export const CHILD_FEED_RADIUS = 2.8;
 export function canProvision(g: Genome) {
   const form = archetype(g.form);
   return g.arms && g.legs === 2 && !g.fins && g.diet !== 'meat' &&
-    (form ? (form.primate ?? 0) >= 3 : g.intelligence >= .75);
+    (form?.primate ?? 0) >= 3;
 }
 
 /** Consume actual resource units, leaving enough appetite for ordinary foraging. */

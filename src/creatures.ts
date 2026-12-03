@@ -18,6 +18,9 @@ const wood=new T.MeshStandardMaterial({color:0x7b5b3a,roughness:.9});
 const stoneTip=new T.MeshStandardMaterial({color:0x9a968c,roughness:.8,flatShading:true});
 const ivory=new T.MeshStandardMaterial({color:0xe7bd7d,roughness:.84});
 const amber=new T.MeshStandardMaterial({color:0xf2a844,roughness:.68});
+// 侍の鎧の黒い縁取りと、刀の刃。
+const lacquer=new T.MeshStandardMaterial({color:0x1d1a1c,roughness:.45});
+const steel=new T.MeshStandardMaterial({color:0xd9dde2,roughness:.25,metalness:.6});
 const membrane=new T.MeshStandardMaterial({color:0xdfe8ee,roughness:.4,transparent:true,opacity:.42,side:T.DoubleSide,depthWrite:false});
 function shape(p:T.Object3D, mat:T.Material, x:number,y:number,z:number, sx:number,sy:number,sz:number, geo:T.BufferGeometry=sphere){
   const m=new T.Mesh(geo,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);p.add(m);return m;
@@ -30,7 +33,7 @@ type Parts={
   body:T.Group; upper:T.Group; torso:T.Mesh; head:T.Group; tail:T.Group;
   legs:{hip:T.Group;knee:T.Group;splay:number}[]; arms:T.Group[]; wings:{root:T.Group;side:number;flat:boolean}[];
   fins:T.Mesh[]; ears:T.Group[]; eyes:T.Mesh[]; segments:T.Group[]; tentacles:T.Group[];
-  tool?:T.Mesh; tip?:T.Mesh;
+  tool?:T.Mesh; tip?:T.Mesh; katana?:boolean;
   /** リーダーの羽飾り（段階12）。 */
   crown?:T.Group;
   /** 立っているときの胴体の高さと、眠ると下がる量。 */
@@ -126,6 +129,13 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
     if(L.clothes==='pelt')s(upper,accent,0,-torsoH*.45,0,torsoW*1.05,torsoH*.42,torsoD*1.05);
     if(L.clothes==='tunic')s(upper,accent,0,-torsoH*.1,0,torsoW*1.07,torsoH*.85,torsoD*1.07);
     if(L.clothes==='robe'){s(upper,accent,0,-torsoH*.05,0,torsoW*1.08,torsoH*.95,torsoD*1.08);s(upper,amber,0,-torsoH*.35,0,torsoW*1.1,.035,torsoD*1.1);}
+    // 侍の鎧：赤い胴に黒い横縞（小札）と金の帯、腰の草摺。
+    if(L.clothes==='armor'){
+      s(upper,accent,0,-torsoH*.02,0,torsoW*1.1,torsoH*.98,torsoD*1.1);
+      for(let i=0;i<3;i++)s(upper,lacquer,0,torsoH*(.35-i*.3),0,torsoW*1.12,.03,torsoD*1.12);
+      s(upper,amber,0,-torsoH*.55,0,torsoW*1.13,.04,torsoD*1.13);
+      s(upper,lacquer,0,-torsoH*.85,0,torsoW*1.18,torsoH*.32,torsoD*1.18);
+    }
     if(L.hump)s(upper,coat,0,torsoH*.85,-.05,torsoW*.55,torsoH*.6,torsoD*.45);
     if(L.shell==='dome'){s(upper,shell,0,torsoH*.35,0,torsoW*1.25,torsoH*1.05,torsoD*1.25);s(upper,trim,0,-torsoH*.4,0,torsoW*1.2,.05,torsoD*1.2);}
     if(L.shell==='spines')for(let i=0;i<(detailed?9:4);i++){const sp=s(upper,shell,((i%3)-1)*torsoW*.45,torsoH*.85,torsoD*(.5-Math.floor(i/3)*.4),.05,.22,.05,cone);sp.rotation.x=-.4;}
@@ -143,6 +153,8 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
     s(head,face,0,.04,.06,headR,headR,mode==='fish'?.31:headR*1.05);
     if(mode==='biped'&&form.primate&&L.hair)s(head,form.primate>=4?dark:coat,0,.13,-.02,headR*1.07,headR*.8,headR*1.07);
     if(mode==='biped'&&form.primate&&(form.primate??0)<=2)s(head,coat,0,.06,-.02,headR*1.12,headR*1.05,headR*1.05);
+    // 髷：頭の上に前へ倒した小さな束。
+    if(L.topknot){const k=s(head,dark,0,headR*.95,-headR*.15,headR*.18,headR*.18,headR*.5);k.rotation.x=-.25;}
   }else if(mode==='serpent'){s(head,coat,0,.02,.02,headR*1.05,headR*.75,headR*1.3);}
   // リーダーの羽飾り：頭の鉢巻きと、立てた羽。ふだんは隠しておく。
   if(detailed){
@@ -224,7 +236,7 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
     s(splayer,limb,0,-len*.22,0,legW*(hind?1.6:1),len*.36,legW*1.15*(hind?1.6:1));
     const knee=new T.Group();knee.position.y=-len*.5;splayer.add(knee);
     if(mode==='insect'||mode==='spider'){knee.rotation.z=-splay*1.6;}
-    if(mode==='biped'&&form.primate&&(L.clothes==='tunic'||L.clothes==='robe'))s(splayer,accent,0,-len*.08,0,legW*1.15,len*.18,legW*1.3);
+    if(mode==='biped'&&form.primate&&(L.clothes==='tunic'||L.clothes==='robe'||L.clothes==='armor'))s(splayer,L.clothes==='armor'?lacquer:accent,0,-len*.08,0,legW*1.15,len*.18,legW*1.3);
     s(knee,limb,0,-len*.18,0,legW*.7,len*.32,legW*.78);
     const foot=mode==='bird'?amber:mode==='quad'&&(form.look.horns==='antler'||form.name==='ウマ'||form.name==='シマウマ')?dark:mode==='biped'&&form.primate&&form.primate>=4?wood:trim;
     if(mode!=='insect'&&mode!=='spider')s(knee,foot,0,-len*.4,.06,legW*.85,.07,mode==='bird'?.2:.13);
@@ -238,10 +250,18 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
       shoulder.position.set(side*(torsoW+.02),mode==='dino'?.2:.62,mode==='dino'?.45:.14);body.add(shoulder);
       const len=mode==='dino'?.4:ape?1.25:1;
       s(shoulder,L.clothes&&L.clothes!=='pelt'?accent:coat,0,-.2*len,0,.09,.24*len,.1);
+      // 侍の肩の大袖。
+      if(L.clothes==='armor')s(shoulder,accent,side*.02,-.08,0,.13,.12,.13);
       s(shoulder,mode==='biped'&&form.primate?skin:trim,0,-.44*len,.02,.08,.08,.09);
       if(side===1&&mode==='biped'){
-        P.tool=shape(shoulder,wood,0,-.48,.16,.03,.42,.03,stick);P.tool.rotation.x=Math.PI/2.4;P.tool.visible=false;
-        P.tip=shape(P.tool,stoneTip,0,.55,0,2.4,.2,2.4,cone);P.tip.visible=false;
+        if(L.clothes==='armor'){
+          // 侍は槍の代わりに刀を持つ（黒い柄と、細く長い刃）。
+          P.tool=shape(shoulder,lacquer,0,-.48,.16,.032,.16,.032,stick);P.tool.rotation.x=Math.PI/2.4;P.tool.visible=false;
+          P.tip=shape(P.tool,steel,0,1.9,0,.6,1.45,.3,simple);P.tip.visible=false;P.katana=true;
+        }else{
+          P.tool=shape(shoulder,wood,0,-.48,.16,.03,.42,.03,stick);P.tool.rotation.x=Math.PI/2.4;P.tool.visible=false;
+          P.tip=shape(P.tool,stoneTip,0,.55,0,2.4,.2,2.4,cone);P.tip.visible=false;
+        }
       }
       P.arms.push(shoulder);
     }
@@ -306,7 +326,7 @@ function assemble(form:Archetype, g:Genome, mats:{coat:T.Material;trim:T.Materia
   return P;
 }
 
-type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'> & Partial<Pick<Creature,'stress'>>;
+type RenderCreature=Pick<Creature,'genes'|'age'|'id'|'moving'|'action'|'sick'|'provisions'|'perch'|'hidden'|'gesture'|'load'> & Partial<Pick<Creature,'stress'>>;
 export function creatureView(c:RenderCreature){
   const stage=humanStage(c.genes);
   return stage===undefined?proceduralView(c):humanView(c,stage,()=>proceduralView(c),()=>nightGlow);
@@ -316,7 +336,8 @@ function proceduralView(c:RenderCreature){
   const g=c.genes, root=new T.Group();
   const form=archetype(g.form)??legacyForm(g);
   // Small arthropods use a smaller visual scale than their navigation footprint.
-  const visualSize=bodySize(g)*(form.mode==='insect'||form.mode==='spider'?.28:1);
+  // 鳥も見た目だけ小さめに描く（ほかの動物と並ぶと大きすぎたため）。
+  const visualSize=bodySize(g)*(form.mode==='insect'||form.mode==='spider'?.28:form.mode==='bird'?.6:1);
   root.scale.setScalar(visualSize*growth(c));
   const L=form.look;
   // 色：型の毛色に、個体の色相の遺伝子を少し混ぜる（同じ型でも個体ごとに少しずつ違う）。
@@ -352,9 +373,10 @@ function proceduralView(c:RenderCreature){
   /** leaving が真のあいだは静かに小さくなって消える（死の描写を穏やかにするため）。戻り値は表示が残っているか。 */
   function update(t:number,lod:boolean,leaving=false,swimming=false,holding=false,flying=false,armed=false,leader=false){
     if(P.crown)P.crown.visible=leader;
-    const carrying=basket!==undefined&&(c.provisions?.amount??0)>.02;
+    // かごを持つ：食べ物を運ぶときと、木・石・藁の資材を運ぶとき。
+    const carrying=basket!==undefined&&((c.provisions?.amount??0)>.02||c.load!==undefined);
     if(basket)basket.visible=carrying;
-    if(P.tool){P.tool.visible=holding;P.tool.scale.y=armed?.62:.42;if(P.tip)P.tip.visible=armed;}
+    if(P.tool){P.tool.visible=holding;P.tool.scale.y=P.katana?.3:armed?.62:.42;if(P.tip)P.tip.visible=armed;}
     const ill=c.sick??0;
     if(Math.abs(ill-shownSick)>.02){shownSick=ill;coat.color.copy(healthy).lerp(pale,ill*.7);}
     if(Math.abs(nightGlow-shownGlow)>.01){shownGlow=nightGlow;coat.emissive.copy(coat.color).multiplyScalar(nightGlow*.32+Math.max(0,g.glow-.6)*.6);trim.emissive.copy(trim.color).multiplyScalar(nightGlow*.26);}

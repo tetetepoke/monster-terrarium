@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 const server=await createServer({server:{middlewareMode:true,ws:false},optimizeDeps:{noDiscovery:true,include:[]},appType:'custom'});
 try {
-  const {terrain,preset,biomes}=await server.ssrLoadModule('/src/world.ts');
+  const {terrain,preset:currentPreset,biomes}=await server.ssrLoadModule('/src/world.ts');
+  // 段階13で世界の広さの初期値を34mから72mに広げた。それより前の段階のテストは、調整した34mの世界で確かめる。
+  const preset=(biome,seed)=>({...currentPreset(biome,seed),size:34});
   const {islandFogDensity,overviewWeight}=await server.ssrLoadModule('/src/weather-visibility.ts');
   const worstWeather={fog:1,rain:1,snow:1};
   assert.ok(islandFogDensity(9,8,worstWeather)>islandFogDensity(90,25,worstWeather));
@@ -935,7 +937,7 @@ try {
   {
     const {bestiary,foundingForms,evolveForm,applyForm,canUse,legacyForm,stageNames}=await server.ssrLoadModule('/src/bestiary.ts');
     const {speciesKey,describe,formOf}=await server.ssrLoadModule('/src/species.ts');
-    assert.equal(bestiary.length,103,'Original creature type IDs and three livestock forms');
+    assert.equal(bestiary.length,104,'Original creature type IDs, three livestock forms and the samurai');
     assert.equal(new Set(bestiary.map(a=>a.name)).size,bestiary.length,'Names are unique');
     bestiary.forEach((a,i)=>{
       assert.equal(a.id,i);assert.ok([0,2,4,6,8].includes(a.legs)&&['plant','mixed','meat'].includes(a.diet)&&a.scale>0&&a.demand>0);
@@ -1121,8 +1123,8 @@ try {
     const {bestiary}=await server.ssrLoadModule('/src/bestiary.ts');
     const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
     const form=n=>bestiary.find(a=>a.name===n).id;
-    const seed=12202, settings={...preset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
-    const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
+    const seed=12202, settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const spots=[];for(let x=-30;x<=30;x++)for(let z=-30;z<=30;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const A=spots.reduce((m,p)=>Math.hypot(p.x,p.z)<Math.hypot(m.x,m.z)?p:m);
     const civ=form('文明人'), bird=bestiary.find(a=>a.mode==='bird'&&a.diet!=='meat')?.id;
     const near=spots.filter(q=>{const d=Math.hypot(q.x-A.x,q.z-A.z);return d>1.2&&d<5;});
@@ -1157,6 +1159,74 @@ try {
     assert.ok(cooks>0,'They roast the meat by the fire');
   }
   console.log('Stage 12.1 passed: fences keep other animals out, civilized people hunt and roast their catch.');
+  // ---- 段階13：文明人の畑と、侍の城 ----
+  {
+    const {CASTLE_RADIUS}=await server.ssrLoadModule('/src/ecosystem.ts');
+    const {bestiary,evolveForm}=await server.ssrLoadModule('/src/bestiary.ts');
+    const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
+    const form=n=>bestiary.find(a=>a.name===n).id;
+    const seed=13304, settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const spots=[];for(let x=-12;x<=12;x++)for(let z=-12;z<=12;z++)if(land.walkable(x,z,.6))spots.push({x,z});
+    const A=spots.reduce((m,p)=>Math.hypot(p.x,p.z)<Math.hypot(m.x,m.z)?p:m);
+    const near=spots.filter(q=>{const d=Math.hypot(q.x-A.x,q.z-A.z);return d>1.2&&d<5;});
+    const out=spots.filter(q=>{const d=Math.hypot(q.x-A.x,q.z-A.z);return d>10;});
+    st.creatures.forEach((c,i)=>{
+      const human=i<9;
+      if(human)Object.assign(c.genes,{form:form('侍'),legs:2,arms:true,intelligence:.92,social:.9,diet:'mixed',aggression:.4,fins:false,wings:0,strength:.8});
+      else Object.assign(c.genes,{form:undefined,diet:'plant',legs:4,arms:false,intelligence:.3,wings:0,fins:false});
+      c.species=human?0:1;c.hunger=.35;c.flying=false;c.perch=undefined;
+      const list=human?near:out, p=list[(i*7)%list.length];c.x=p.x+.3;c.z=p.z+.3;c.target={x:c.x,z:c.z};c.path=undefined;
+    });
+    st.species=[0,1].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0,cooking:0}:{})}));
+    st.nests=[];for(let j=0;j<4;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*1.57)*6,z:A.z+Math.sin(j*1.57)*6,strength:1,built:0,level:j<2?3:2});st.nextNest=4;
+    st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.4,motif:.1,custom:'dance',fence:1});
+    let tilled=-1, harvests=0, castleAt=-1, inside=0;
+    for(let i=0;i<20000;i++){
+      const t=st.settlements[0];
+      sim.step(.075,.6);
+      if(t.field&&t.field.till>=1&&tilled<0)tilled=i;
+      harvests=t.field?.harvests??0;
+      if(t.castle&&t.castle.progress>=1&&castleAt<0)castleAt=i;
+      if(t.castle&&t.castle.progress>=.3)for(const c of st.creatures)if(!c.flying&&c.perch===undefined&&Math.hypot(c.x-t.castle.x,c.z-t.castle.z)<CASTLE_RADIUS-.05)inside++;
+      assert.equal(t.abandoned,undefined,'town stays');
+    }
+    const t=st.settlements[0];
+    // 文明人から侍への進化
+    const rng=random(5);let seen=0;for(let i=0;i<200;i++)if(evolveForm(bestiary[form('文明人')],.95,rng).name==='侍')seen++;
+    
+    assert.ok(tilled>=0,'Civilized people till a field');
+    assert.ok(harvests>=1,`They plant, grow and harvest vegetables (${harvests})`);
+    assert.ok(castleAt>=0,'Samurai with two big houses build a castle');
+    assert.equal(inside,0,'Nobody stands inside the castle walls');
+    assert.ok(seen>0&&seen<120,`Civilized people sometimes become samurai (${seen}/200)`);
+    // 家族と資材（段階13）：同じ家に住む家族ができ、木・石・藁が集落に集まり、新しく建った家どうしは重ならない。
+    const families=new Map();for(const c of st.creatures)if(c.home!==undefined)families.set(c.home,(families.get(c.home)??0)+1);
+    assert.ok([...families.values()].some(n=>n>=2),'Families share a house');
+    assert.ok(['wood','stone','straw'].some(k=>(t.stock?.[k]??0)>0)||(t.castle?.paid??0)>=3,'Materials are gathered');
+    const {HOUSE_GAP}=await server.ssrLoadModule('/src/ecosystem.ts');
+    const homes=st.nests.filter(n=>(n.level??1)>=2&&n.id>=4);
+    for(const a of homes)for(const b of st.nests.filter(n=>(n.level??1)>=2&&n!==a))assert.ok(Math.hypot(a.x-b.x,a.z-b.z)>=HOUSE_GAP-.01,'New houses keep their distance');
+  }
+  console.log('Stage 13 passed: fields are tilled, planted and harvested; samurai build a castle.');
+  // ---- 段階13：近すぎる集落どうしは、境で争う ----
+  {
+    const {CLASH_DISTANCE,TOWN_GAP,tie}=await server.ssrLoadModule('/src/ecosystem.ts');
+    assert.ok(TOWN_GAP<CLASH_DISTANCE,'Towns are founded apart, but may still end up close enough to clash');
+    // 広い世界：初期値は72m。広い島ほど草木も多く、密度はほぼ同じ。
+    const wide=currentPreset(6,7), small={...wide,size:34};
+    assert.equal(wide.size,72);
+    const density=(st)=>terrain(7,st).features.filter(f=>f.type!=='reed').length/(st.size/2)**2;
+    assert.ok(Math.abs(density(wide)/density(small)-1)<.25,'Plant density stays similar on a wider island');
+    const seed=13401, settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    const [a,b]=[{x:-9,z:0},{x:9,z:0}];
+    st.settlements.splice(0,st.settlements.length,{id:0,species:0,...a,founded:0,store:.4},{id:1,species:1,...b,founded:0,store:.4});
+    st.nests=[0,1,2,3].map(i=>({id:i,species:i<2?0:1,x:(i<2?a.x:b.x)+(i%2?2.5:-2.5),z:2,strength:1,built:0,level:2}));st.nextNest=4;
+    for(const c of st.creatures){c.species=c.id%2;const home=c.species?b:a;c.x=home.x+(c.id%5)*.4;c.z=home.z-1+(c.id%3)*.4;c.target={x:c.x,z:c.z};}
+    let clash=false;
+    for(let i=0;i<12000&&!clash;i++){sim.step(.075,.6);for(const n of st.nests)n.strength=1;clash=st.history.log.some(e=>e.type==='clash');}
+    assert.ok(clash,'Towns that are too close start a border conflict');
+    assert.ok(tie(st.settlements[0],st.settlements[1])<-.2,'Their relationship has soured');
+  }
   console.log('Stage 12 passed: leaders, orders for hunting, building, fishing, fences and bigger houses, fences keep animals out.');
   console.log('Stage 11 passed: creature catalog, founders by habitat, type evolution, human lineage to civilization, stage skills, legacy saves, arrivals.');
   console.log('Stage 10 passed: land grows outward with plants and saplings, caves on hillsides, weapons, roasting prey by the fire.');

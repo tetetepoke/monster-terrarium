@@ -14,6 +14,9 @@ import { cloneToMaster, load, retire, save, type Snapshot, type Space } from './
 import { makeField } from './field';
 import { masterPanel, speedControl } from './master-panel';
 import { frameBudget, islandStep, regionStep, speedMeter } from './master-speed';
+import { masterDashboard } from './master-dashboard';
+import { addHistory, validHistory, worldStats } from './master-stats';
+import { yearLength } from './environment';
 import { makeRegions, type Regions } from './regions';
 /** マスターモード（P13）：管理者用の入口 `?master` から起動し、専用の保存領域を使う。 */
 const master=new URLSearchParams(location.search).has('master'), space:Space=master?'master':'world';
@@ -56,6 +59,8 @@ let regions:Regions|undefined;
 /** マスターモードの速度（P13-05）。開くたびに1倍から始める（保存しない）。 */
 let speed=1, speedUi:ReturnType<typeof speedControl>|undefined, lastDraw=0;
 const meter=speedMeter();
+/** 管理画面の計測（P13-07）：FPS、島の計算の歩数、地域の計算回数（直近1秒）。 */
+const perf={frames:0,steps:0,fps:0,stepsPerSecond:0,regionWork:0,at:0};
 let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
 function startCatchUp(gapMs:number){
   const plan=catchUpPlan(gapMs);
@@ -255,10 +260,20 @@ async function start(){
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     if(master){
+      sim.state.master??={scale:1};
       shownLand=land;applyField(land);
       masterPanel(()=>sim?.state.master?.scale??1,scale=>{if(!sim||!shownLand)return;sim.state.master={...sim.state.master,scale};applyField(shownLand);void persist();},
         {get:()=>regions?.state.density??1,set:v=>{regions?.setDensity(v);void persist();},capacity:()=>regions?.capacity(),outer:()=>regions?.totals().creatures});
       speedUi=speedControl(value=>{speed=value;accumulator=0;});
+      if(sim.state.master&&!validHistory(sim.state.master.history))sim.state.master.history=[];
+      masterDashboard({
+        stats:()=>sim&&snapshot?worldStats(sim.state,snapshot.settings,regions):undefined,
+        history:()=>sim?.state.master?.history??[],
+        density:()=>regions?.density()??[],
+        radius:()=>regions?Math.sqrt(sim?.state.master?.scale??1)*(shownLand?.half??36):(shownLand?.half??36),
+        yearSeconds:()=>snapshot?yearLength(snapshot.settings):1,
+        performance:()=>({fps:perf.fps,memory:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize,stepsPerSecond:perf.stepsPerSecond,regionWork:perf.regionWork,speed:meter.get(),target:speed})
+      });
     }
     startCatchUp(Date.now()-snapshot.saved);
     setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;
@@ -356,12 +371,20 @@ async function start(){
       if(speed>0){
         accumulator+=dt*speed;
         const until=performance.now()+frameBudget(speed);
-        while(accumulator>=step&&performance.now()<until){sim.step(step,daylight);accumulator-=step;}
+        while(accumulator>=step&&performance.now()<until){sim.step(step,daylight);accumulator-=step;perf.steps++;}
         accumulator=Math.min(accumulator,step*2);
       }
       meter.add(now,sim.state.elapsed);
       if(regions)regions.advance(sim,sim.state.elapsed,populationLimit(sim.state),speed>5?6:4,scene.following,regionStep(speed));
       speedUi?.update(meter.get());
+      // 管理画面の計測と、グラフの履歴（シミュレーションの2分ごと）。
+      perf.frames++;
+      if(now-perf.at>=1000){const s=(now-perf.at)/1000;perf.fps=perf.frames/s;perf.stepsPerSecond=perf.steps/s;perf.regionWork=(regions?.takeWork()??0)/s;perf.frames=0;perf.steps=0;perf.at=now;}
+      const history=sim.state.master?.history;
+      if(history&&snapshot&&sim.state.elapsed-(history.at(-1)?.t??-1e9)>=120){
+        const st=worldStats(sim.state,snapshot.settings,regions);
+        addHistory(history,{t:sim.state.elapsed,total:st.total,species:st.species,civ:st.civilizations});
+      }
       regrow();
       // 描画なしの最大速度では、1秒に1回だけ描く。
       if(speed!==Infinity||now-lastDraw>1000){lastDraw=now;scene.draw(now,daylight);}

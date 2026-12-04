@@ -14,6 +14,7 @@ import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, archetypeByName, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
 import { MAX_LOBES, MAX_REACH, lobeKey, terrain, validLobes, type Lobe } from './world';
 import type { RegionState } from './regions';
+import type { HistoryPoint } from './master-stats';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
 import { bodyRadius, bodySize, foodDemand, waterOnly } from './animal-shape';
@@ -204,7 +205,7 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   /** 歩ける陸地の面積（m²）。住める数の上限に使う。 */
   landArea?:number;
   /** マスターモード専用の設定（P13）。通常モードでは使わない。scale はフィールドの面積の倍率。 */
-  master?:{scale:number; regions?:RegionState};
+  master?:{scale:number; regions?:RegionState; history?:HistoryPoint[]};
   /** 洞穴（段階10）。 */
   caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number;
   /** 家系の記録（PROJECT LIVING WORLD Phase 5）：個体ID→親・誕生・死亡・人生の出来事。亡くなったあとも残る。 */

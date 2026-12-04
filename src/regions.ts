@@ -224,6 +224,8 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
     return alive;
   }
   let exchangeAt=state.t;
+  /** 計算した地域の数（管理画面の計算量の表示用、保存しない）。 */
+  let work=0;
   /** 島との出入り（30秒ごと）。島が混み合えば縁の個体が外へ出て、空いていれば外から1体入る。 */
   function exchange(island:IslandLink,islandLimit:number,follow?:number){
     const borders=[...info.values()].filter(i=>live(i)&&i.border);
@@ -251,7 +253,7 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       const start=performance.now();
       while(state.t<until){
         const dt=Math.min(Math.max(REGION_STEP,Math.min(REGION_STEP_MAX,step)),until-state.t);
-        for(const [k,cell] of cells){const i=info.get(k)!;stepCell(i,cell,dt,island);if(!cell.pops.length&&cell.plants<=0)cells.delete(k);}
+        for(const [k,cell] of cells){const i=info.get(k)!;stepCell(i,cell,dt,island);work++;if(!cell.pops.length&&cell.plants<=0)cells.delete(k);}
         state.t+=dt;
         if(state.t-exchangeAt>=30){exchangeAt=state.t;exchange(island,islandLimit,follow);census(island);}
         if(performance.now()-start>budget)break;
@@ -279,6 +281,8 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       return out;
     },
     regionCount:()=>[...info.values()].filter(live).length,
+    /** これまでに計算した地域の回数を返して0に戻す。 */
+    takeWork(){const w=work;work=0;return w;},
     /** 外のフィールド全体の住める数の上限（今の密度で）。実際の数は食料・捕食・環境で変わる。 */
     capacity:()=>Math.round([...info.values()].filter(live).reduce((sum,i)=>sum+capOf(i,false)+capOf(i,true),0)),
     speciesOf:(id:number)=>speciesById.get(id),

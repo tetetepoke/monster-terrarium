@@ -964,6 +964,15 @@ try {
       assert.equal(islandStep(1),.075);assert.equal(islandStep(1000),.35);assert.equal(regionStep(1000),30);assert.ok(frameBudget(Infinity)>frameBudget(1));
       assert.ok(SPEEDS.includes(0)&&SPEEDS.includes(1000)&&SPEEDS.includes(Infinity));
       const m=speedMeter();m.add(0,0);m.add(1000,50);assert.equal(m.get(),50);
+      // 管理画面の集計（P13-07）：島と外の合計、履歴は上限を超えると間引いて全期間を保つ。
+      const {worldStats,addHistory,validHistory,HISTORY_MAX}=await server.ssrLoadModule('/src/master-stats.ts');
+      const ws=worldStats(rsim.state,rsettings,regions);
+      assert.equal(ws.total,ws.island+ws.outer);assert.equal(ws.island,rsim.state.creatures.length);assert.ok(ws.species>0&&ws.births>=rsim.state.history.births);
+      assert.ok(Object.values(ws).every(Number.isFinite));
+      const hist=[];for(let i=0;i<HISTORY_MAX*3;i++)addHistory(hist,{t:i*120,total:i,species:1,civ:0});
+      assert.ok(hist.length<=HISTORY_MAX&&hist[0].t===0&&hist[hist.length-1].t===(HISTORY_MAX*3-1)*120,'History keeps the whole span within its limit');
+      assert.ok(validHistory(hist));assert.ok(!validHistory([{t:'x'}]));
+      addHistory(hist,{t:0,total:1,species:1,civ:0});assert.equal(hist[hist.length-1].t,(HISTORY_MAX*3-1)*120,'Older points are ignored');
     }
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {

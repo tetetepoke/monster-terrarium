@@ -96,7 +96,8 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
   state.density=Math.min(DENSITY_MAX,Math.max(DENSITY_MIN,Number.isFinite(state.density)?state.density:density));
   const cells=new Map<string,Cell>();
   for(const c of state.cells){const i=info.get(c.k);if(i&&live(i))cells.set(c.k,c);}
-  const cellOf=(k:string)=>{let c=cells.get(k);if(!c){c={k,plants:0,pops:[]};cells.set(k,c);}return c;};
+  // 新しく生き物が入った地域には、もともと草木が育っている（7割から始める）。
+  const cellOf=(k:string)=>{let c=cells.get(k);if(!c){const i=info.get(k);c={k,plants:i?plantCap(i)*.7:0,pops:[]};cells.set(k,c);}return c;};
   /** 地域の植物の上限（陸地の割合に比例）と、住める数の上限。 */
   const plantCap=(i:Info)=>i.land*REGION*REGION/REGION_AREA_PER_CREATURE*1.2*(.5+settings.plants/100)*state.density;
   const algaeCap=(i:Info)=>i.water*REGION*REGION/REGION_AREA_PER_CREATURE*.8*state.density;
@@ -286,6 +287,8 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       return out;
     },
     regionCount:()=>[...info.values()].filter(live).length,
+    /** 生き物（3体以上）がフィールドの縁（外周から1.5地域以内）まで広がったか。自動でフィールドを広げる合図。 */
+    atEdge:()=>[...cells.values()].some(c=>{const i=info.get(c.k)!;return Math.hypot(i.x,i.z)>=field.radius-REGION*1.5&&c.pops.reduce((a,p)=>a+p.n,0)>=3;}),
     /** これまでに計算した地域の回数を返して0に戻す。 */
     takeWork(){const w=work;work=0;return w;},
     /** 外のフィールド全体の住める数の上限（今の密度で）。実際の数は食料・捕食・環境で変わる。 */

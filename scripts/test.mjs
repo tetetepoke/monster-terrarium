@@ -964,6 +964,11 @@ try {
       assert.equal(islandStep(1),.075);assert.equal(islandStep(1000),.35);assert.equal(regionStep(1000),30);assert.ok(frameBudget(Infinity)>frameBudget(1));
       assert.ok(SPEEDS.includes(0)&&SPEEDS.includes(1000)&&SPEEDS.includes(Infinity));
       const m=speedMeter();m.add(0,0);m.add(1000,50);assert.equal(m.get(),50);
+      // 自動のフィールド：小さなフィールドでは生き物がすぐ縁に届き、広げる合図になる。広いフィールドの始めはまだ届かない。
+      const small=makeRegions(rseed,rsettings,makeField(rseed,rsettings,rland,5));
+      run(small,90,Math.ceil(rsim.state.creatures.length/.95));assert.ok(small.atEdge(),'Creatures reach the edge of a small field');
+      const wide=makeRegions(rseed,rsettings,makeField(rseed,rsettings,rland,1000));
+      run(wide,1);assert.ok(!wide.atEdge(),'A wide field is not filled at once');
       // 管理画面の集計（P13-07）：島と外の合計、履歴は上限を超えると間引いて全期間を保つ。
       const {worldStats,addHistory,validHistory,HISTORY_MAX}=await server.ssrLoadModule('/src/master-stats.ts');
       const ws=worldStats(rsim.state,rsettings,regions);

@@ -188,7 +188,7 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
         rejected.food+=fertile*(1-fed);
         rejected.space+=fertile*fed-births;
       }
-      const deaths=p.n*(1/life)*(1+2.5*(1-fed)+Math.max(0,crowd-1))*dt;
+      const deaths=Math.min(p.n+births,p.n*(1/life)*(1+2.5*(1-fed)+Math.max(0,crowd-1))*dt);
       p.n=Math.max(0,p.n+births-deaths);
       state.stats.births+=births;state.stats.deaths+=deaths;
       // 遺伝：生まれた分だけ平均が少しずれ（突然変異）、環境に合う方向へ少し寄る（選択）。

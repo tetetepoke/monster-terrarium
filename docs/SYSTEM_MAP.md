@@ -31,6 +31,7 @@
 | 画面・操作・図鑑・個体情報・歴史 | `src/main.ts`, `inspector.ts`, `species-guide.ts`, `index.html` | `inspector`, `speciesGuide` | DOM |
 | 保存・読み込み・移行 | `src/save.ts`, `snapshot.ts` | `load/save/retire(…, space)`, `cloneToMaster`, `valid`, `migrate` | IndexedDB（`world`/`master`） |
 | マスターモード（P13） | `src/main.ts`（`master`, `space`, `applyField`）, `save.ts`, `master-panel.ts` | `?master` で起動 | save |
+| 地域個体群（P13-03） | `src/regions.ts`（純粋） | `makeRegions().advance/totals/density/near`, `validRegions`, `genesOf` | ecosystem（`emigrate`, `admit`, `registerSpecies`）, field, genetics |
 | 広いフィールド（P13-02） | `src/field.ts`（純粋）, `src/field-view.ts`（three） | `makeField().height/surfaceAt/chunk/chunksAround`, `fieldView().update` | world |
 | オフライン経過 | `src/catchup.ts` | `catchUpPlan` | ecosystem |
 | 試験 | `scripts/test.mjs` | 段階ごとのブロック（約40分） | vite SSR |

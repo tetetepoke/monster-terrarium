@@ -867,7 +867,7 @@ export function makeScene(host:HTMLElement) {
     if(rimMesh)rimMesh.visible=!field;
     if(!field&&camera.far!==250){camera.far=250;camera.updateProjectionMatrix();}
   }
-  return {build,observe,draw,startMeteor,clearMeteor,setField,setPreview(value:boolean){preview=value;},
+  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,crowdCount:fields.crowd,setPreview(value:boolean){preview=value;},
     resetView(){rig.reset();},follow(id:number){rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
     get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
     /** 追尾中の生き物の家族：住む家と、その家の家族の人数。 */

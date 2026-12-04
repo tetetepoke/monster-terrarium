@@ -914,6 +914,45 @@ try {
       assert.ok(kinds.has('island')&&(kinds.has('lake')||kinds.has('sea'))&&kinds.size>=5,`Varied surfaces: ${[...kinds]}`);
       assert.ok(field.height(field.radius-1,0)<-3,'The field ends in a cliff to the sea');
     }
+    // P13-03／04：島の外の地域個体群（統計的な生命活動）と、島との出入り。
+    {
+      const {makeField}=await server.ssrLoadModule('/src/field.ts');
+      const {makeRegions,validRegions,genesOf}=await server.ssrLoadModule('/src/regions.ts');
+      const {populationLimit:limitOf}=await server.ssrLoadModule('/src/ecosystem.ts');
+      const rseed=13030, rsettings=currentPreset(6,rseed), rland=terrain(rseed,rsettings), rsim=ecosystem(rseed,rland,rsettings);
+      for(let i=0;i<400;i++)rsim.step(.075,.6);
+      const rfield=makeField(rseed,rsettings,rland,100), regions=makeRegions(rseed,rsettings,rfield);
+      assert.ok(regions.regionCount()>50);
+      const run=(r,minutes,limit=limitOf(rsim.state))=>{const until=r.state.t+minutes*60;while(!r.advance(rsim,until,limit,1e9));};
+      run(regions,1);
+      assert.ok(regions.totals().creatures>0,'Island species settle the bordering regions');
+      run(regions,240);
+      const t=regions.totals(), st=regions.state.stats;
+      assert.ok(t.creatures>0&&t.regions>3,'Populations live and spread over several regions');
+      assert.ok(st.births>0&&st.deaths>0,'Births and deaths continue outside the island');
+      for(const c of regions.state.cells)for(const p of c.pops){assert.ok(p.n>=0&&Number.isFinite(p.n));assert.ok(p.g.every(v=>v>=0&&v<=1));assert.ok(regions.speciesOf(p.s));}
+      assert.ok(validRegions(regions.state));
+      // 保存から続きを作ると同じ状態になる。壊れた保存は捨てて新しく始める。
+      const copy=makeRegions(rseed,rsettings,rfield,JSON.parse(JSON.stringify(regions.state)));
+      assert.equal(copy.totals().creatures,t.creatures);assert.equal(copy.state.t,regions.state.t);
+      assert.equal(makeRegions(rseed,rsettings,rfield,{v:1,t:0,cells:'x'}).state.cells.length,0);
+      // 島が混み合うと縁の個体が外へ出て、空いていると外から入ってくる（数と遺伝子は保たれる）。
+      const before=rsim.state.creatures.length, out=st.emigrants;
+      run(regions,10,before);
+      assert.ok(regions.state.stats.emigrants>out&&rsim.state.creatures.length<before,'A crowded island sends emigrants out');
+      rsim.state.creatures.splice(0,Math.floor(rsim.state.creatures.length*.7));
+      const few=rsim.state.creatures.length, inn=regions.state.stats.immigrants;
+      run(regions,10,Math.ceil(few/.5));
+      assert.ok(regions.state.stats.immigrants>inn&&rsim.state.creatures.length>few,'An emptier island receives immigrants');
+      const newcomer=rsim.state.creatures[rsim.state.creatures.length-1];
+      assert.ok(rsim.state.species.some(sp=>sp.id===newcomer.species&&sp.extinct===undefined),'Immigrant species are known on the island');
+      for(let i=0;i<200;i++)rsim.step(.075,.6);
+      // 収容上限の倍率（P13-04）：密度を上げると、同じ時間でより多く住める。
+      const dense=makeRegions(rseed,rsettings,rfield,undefined,10), sparse=makeRegions(rseed,rsettings,rfield,undefined,1);
+      run(dense,360,999);run(sparse,360,999);
+      assert.ok(dense.totals().creatures>sparse.totals().creatures*1.5,`Density raises the carrying capacity (${dense.totals().creatures} vs ${sparse.totals().creatures})`);
+      assert.equal(genesOf(rsim.state.creatures[0].genes,new Array(27).fill(.5)).diet,rsim.state.creatures[0].genes.diet);
+    }
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {
       const cold={...preset(3,10200),disasters:0}, land=terrain(10200,cold), sim=ecosystem(10200,land,cold), st=sim.state;

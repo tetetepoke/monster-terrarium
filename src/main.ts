@@ -8,11 +8,12 @@ import { speciesGuide } from './species-guide';
 import { inspector } from './inspector';
 import { describeEvent } from './chronicle';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
-import { customNames, ecosystem, orderNames } from './ecosystem';
+import { customNames, ecosystem, orderNames, populationLimit } from './ecosystem';
 import { makeScene } from './scene';
 import { cloneToMaster, load, retire, save, type Snapshot, type Space } from './save';
 import { makeField } from './field';
 import { masterPanel } from './master-panel';
+import { makeRegions, type Regions } from './regions';
 /** マスターモード（P13）：管理者用の入口 `?master` から起動し、専用の保存領域を使う。 */
 const master=new URLSearchParams(location.search).has('master'), space:Space=master?'master':'world';
 
@@ -50,6 +51,7 @@ let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<t
 let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
 /** 閉じていた間の早送りの進み具合。 */
+let regions:Regions|undefined;
 let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
 function startCatchUp(gapMs:number){
   const plan=catchUpPlan(gapMs);
@@ -235,7 +237,12 @@ async function start(){
   function applyField(land:Parameters<typeof makeField>[2]){
     if(!master||!snapshot||!sim)return;
     const scale=sim.state.master?.scale??1;
-    scene.setField(scale>1?makeField(snapshot.seed,snapshot.settings,land,scale):undefined);
+    const field=scale>1?makeField(snapshot.seed,snapshot.settings,land,scale):undefined;
+    scene.setField(field);
+    // 島の外の地域個体群（P13-03）。保存は state.master.regions（マスターの保存領域だけ）。
+    regions=field?makeRegions(snapshot.seed,snapshot.settings,field,sim.state.master?.regions):undefined;
+    if(regions&&sim.state.master)sim.state.master.regions=regions.state;
+    scene.setCrowd(regions?(x,z,range)=>regions!.near(x,z,range):undefined);
   }
   function observe(){
     if(!snapshot)return;
@@ -341,6 +348,7 @@ async function start(){
     while(accumulator>=.075){
       sim?.step(.075,daylight);accumulator-=.075;
     }
+    if(regions&&sim)regions.advance(sim,sim.state.elapsed,populationLimit(sim.state),4,scene.following);
     regrow();
     scene.draw(now,snapshot?daylight:.94);
   }

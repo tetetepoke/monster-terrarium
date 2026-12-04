@@ -16,8 +16,8 @@ export const REGION=64;
 export const REGION_AREA_PER_CREATURE=40;
 /** 1回の計算で進める最大の時間（秒）。大きな時間は分けて進め、倍速でも結果が変わりにくいようにする。 */
 export const REGION_STEP=5;
-/** 収容上限の倍率の範囲（P13-04）。1で島と同じ密度。 */
-export const DENSITY_MIN=.1, DENSITY_MAX=100;
+/** 収容上限の倍率の範囲（P13-04）。1で島と同じ密度。広いフィールドで少ない数も選べるよう下限は小さい。 */
+export const DENSITY_MIN=.005, DENSITY_MAX=100;
 
 const KEYS=Object.keys(numericGenes) as (keyof typeof numericGenes)[];
 /** 個体群：種族、数（小数もとる）、数値遺伝子の平均（KEYS の順、0〜1に正規化）。 */
@@ -267,6 +267,8 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       return out;
     },
     regionCount:()=>[...info.values()].filter(live).length,
+    /** 外のフィールド全体の住める数の上限（今の密度で）。実際の数は食料・捕食・環境で変わる。 */
+    capacity:()=>Math.round([...info.values()].filter(live).reduce((sum,i)=>sum+capOf(i,false)+capOf(i,true),0)),
     speciesOf:(id:number)=>speciesById.get(id),
     setDensity(value:number){state.density=Math.min(DENSITY_MAX,Math.max(DENSITY_MIN,value));}
   };

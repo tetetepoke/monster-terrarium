@@ -252,7 +252,8 @@ async function start(){
     scene.observe(sim.state);scene.setPreview(false);
     if(master){
       shownLand=land;applyField(land);
-      masterPanel(()=>sim?.state.master?.scale??1,scale=>{if(!sim||!shownLand)return;sim.state.master={...sim.state.master,scale};applyField(shownLand);void persist();});
+      masterPanel(()=>sim?.state.master?.scale??1,scale=>{if(!sim||!shownLand)return;sim.state.master={...sim.state.master,scale};applyField(shownLand);void persist();},
+        {get:()=>regions?.state.density??1,set:v=>{regions?.setDensity(v);void persist();},capacity:()=>regions?.capacity(),outer:()=>regions?.totals().creatures});
     }
     startCatchUp(Date.now()-snapshot.saved);
     setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;

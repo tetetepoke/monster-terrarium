@@ -29,7 +29,8 @@
 | 人の見た目と動き | `src/human-view.ts`, `human-motion.ts`, `human-appearance.ts` | `humanView`, `motionFrame` | three, GLB |
 | カメラ | `src/camera-rig.ts`, `main.ts` | `homeView`, `eyeOf` | — |
 | 画面・操作・図鑑・個体情報・歴史 | `src/main.ts`, `inspector.ts`, `species-guide.ts`, `index.html` | `inspector`, `speciesGuide` | DOM |
-| 保存・読み込み・移行 | `src/save.ts`, `snapshot.ts` | `valid`, `migrate`, `SNAPSHOT_VERSION` | IndexedDB |
+| 保存・読み込み・移行 | `src/save.ts`, `snapshot.ts` | `load/save/retire(…, space)`, `cloneToMaster`, `valid`, `migrate` | IndexedDB（`world`/`master`） |
+| マスターモード（P13） | `src/main.ts`（`master`, `space`）, `src/save.ts` | `?master` で起動 | save |
 | オフライン経過 | `src/catchup.ts` | `catchUpPlan` | ecosystem |
 | 試験 | `scripts/test.mjs` | 段階ごとのブロック（約40分） | vite SSR |
 

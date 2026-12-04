@@ -1,6 +1,7 @@
 # 現在の作業状況
 
-- 公開版：v0.17.0（main）。作業ブランチ：`claude/polish-p01`（v0.17.1、未マージ）
-- 今の作業：P01 生物の生命感（耳・尾・歩調・鳥の首振り）
-- 次の作業：P01 の残り（足の接地）を検討 → P02 は実装済みのため確認のみ → P03 食料不足での移住
-- 注意：テストは `npm run test` で約40分。テスト中は `src` を編集しない（vite SSR の再読み込みで結果が乱れる）
+- 公開版：v0.17.0（main）。未マージ：PR #67 `claude/polish-p01`（P01、v0.17.1）、作業中 `claude/master-mode`（P13、P01の上に積んでいる）
+- 今の作業：P13 MASTER MODE。P13-01 完了（`?master`、専用DB `monsterTerrarium.master`）
+- 次の作業：P13-02 フィールド拡張
+- マスターモードの試験：`/home/claude/tools/master-test.mjs`（ヘッドレスChrome、通常の保存が変わらないことを確認）
+- 注意：テストは `npm run test` で約40分。テスト中は `src` を編集しない

@@ -2,24 +2,29 @@ import { migrate, readable, valid, type Snapshot } from './snapshot';
 export type { Snapshot } from './snapshot';
 const prefix='monsterTerrarium.';
 const current=prefix+'current', previous=prefix+'previous', retired=prefix+'retired';
-let opened:Promise<IDBDatabase>|undefined;
-function db(){
-  opened??=new Promise<IDBDatabase>((resolve,reject)=>{
-    const req=indexedDB.open(prefix+'world',1);
+/**
+ * 保存領域。'world' は通常モード、'master' はマスターモード（P13）専用の別データベース。
+ * マスターモードは通常の世界を複製して始めるだけで、通常の保存には書き込まない。
+ */
+export type Space='world'|'master';
+const opened=new Map<Space,Promise<IDBDatabase>>();
+function db(space:Space='world'){
+  if(!opened.has(space))opened.set(space,new Promise<IDBDatabase>((resolve,reject)=>{
+    const req=indexedDB.open(prefix+space,1);
     req.onupgradeneeded=()=>req.result.createObjectStore('snapshots');
     req.onsuccess=()=>resolve(req.result);
     req.onerror=()=>reject(req.error);
     req.onblocked=()=>reject(new Error('IndexedDB blocked'));
-  });
-  return opened;
+  }));
+  return opened.get(space)!;
 }
 /**
  * 最新の保存を読み、壊れていれば直前の正常な保存を使う。
  * 版1（Phase 2）の保存は版2へ移行して返す。移行結果は次の自動保存で書き込まれ、
  * そのとき版1のデータは「直前の保存」として残る。
  */
-export async function load(){
-  const store=(await db()).transaction('snapshots').objectStore('snapshots');
+export async function load(space:Space='world'){
+  const store=(await db(space)).transaction('snapshots').objectStore('snapshots');
   return new Promise<Snapshot|undefined>((resolve,reject)=>{
     const latest=store.get(current), fallback=store.get(previous);
     fallback.onsuccess=()=>{
@@ -32,10 +37,10 @@ export async function load(){
     store.transaction.onabort=()=>reject(store.transaction.error);
   });
 }
-export async function save(snapshot:Snapshot, create=false){
+export async function save(snapshot:Snapshot, create=false, space:Space='world'){
   const copy:Snapshot=JSON.parse(JSON.stringify(snapshot));
   if(!valid(copy))throw new Error('Refusing to save an invalid snapshot');
-  const tx=(await db()).transaction('snapshots','readwrite');
+  const tx=(await db(space)).transaction('snapshots','readwrite');
   const store=tx.objectStore('snapshots');
   return new Promise<void>((resolve,reject)=>{
     const get=store.get(current);
@@ -59,10 +64,10 @@ export async function save(snapshot:Snapshot, create=false){
 }
 
 /** Retire the active world and clear its recovery slots in one transaction. */
-export async function retire(snapshot:Snapshot){
+export async function retire(snapshot:Snapshot, space:Space='world'){
   const copy:Snapshot=JSON.parse(JSON.stringify(snapshot));
   if(!valid(copy))throw new Error('Invalid world');
-  const tx=(await db()).transaction('snapshots','readwrite');
+  const tx=(await db(space)).transaction('snapshots','readwrite');
   const store=tx.objectStore('snapshots');
   return new Promise<void>((resolve,reject)=>{
     const latest=store.get(current), fallback=store.get(previous);
@@ -78,4 +83,18 @@ export async function retire(snapshot:Snapshot){
     tx.oncomplete=()=>resolve();
     tx.onabort=()=>reject(tx.error??new Error('World changed in another tab'));
   });
+}
+
+/**
+ * マスターモードを通常の世界の複製から始める（P13-01）。通常の保存は読むだけで、書き込まない。
+ * マスターモードにすでに世界があれば何もしない（上書きしない）。複製した世界を返す。
+ */
+export async function cloneToMaster(){
+  const existing=await load('master').catch(()=>undefined);
+  if(existing)return existing;
+  const source=await load('world');
+  if(!source)return undefined;
+  const copy:Snapshot=JSON.parse(JSON.stringify(source));
+  await save(copy,true,'master');
+  return copy;
 }

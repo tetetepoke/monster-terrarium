@@ -10,7 +10,9 @@ import { describeEvent } from './chronicle';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { customNames, ecosystem, orderNames } from './ecosystem';
 import { makeScene } from './scene';
-import { load, retire, save, type Snapshot } from './save';
+import { cloneToMaster, load, retire, save, type Snapshot, type Space } from './save';
+/** マスターモード（P13）：管理者用の入口 `?master` から起動し、専用の保存領域を使う。 */
+const master=new URLSearchParams(location.search).has('master'), space:Space=master?'master':'world';
 
 function get<T extends HTMLElement>(id:string){return document.getElementById(id) as T;}
 const homeView=get<HTMLButtonElement>('home-view'), followLabel=get('following');
@@ -144,7 +146,7 @@ async function persist(){
   if(!snapshot||saving||catching||ending)return;
   saving=true;
   snapshot.saved=Date.now();
-  try{await save(snapshot);}catch{notice('保存できませんでした。次の自動保存で再試行します。');}
+  try{await save(snapshot,false,space);}catch{notice('保存できませんでした。次の自動保存で再試行します。');}
   finally{saving=false;}
 }
 const dates=new Intl.DateTimeFormat('ja-JP',{month:'long',day:'numeric',weekday:'short'});
@@ -197,7 +199,16 @@ async function start(){
     // 観察の始めに、操作方法を数秒だけ表示する。
     hint.hidden=false;clearTimeout(gestureTimer);gestureTimer=window.setTimeout(()=>{hint.hidden=true;},7000);
   }
-  try{snapshot=await load();}catch{status.textContent='世界の保存データを読み込めません。ブラウザのストレージを確認してください。';return;}
+  if(master){
+    const badge=document.createElement('div');badge.id='master-badge';badge.textContent='MASTER MODE';
+    Object.assign(badge.style,{position:'fixed',left:'50%',top:'max(10px, env(safe-area-inset-top))',transform:'translateX(-50%)',zIndex:'30',padding:'3px 10px',borderRadius:'999px',background:'rgba(120,40,40,.82)',color:'#fff',font:'600 11px/1.4 system-ui',letterSpacing:'.12em',pointerEvents:'none'});
+    document.body.append(badge);
+  }
+  try{
+    // マスターモードは、まだ世界がなければ通常の世界を複製して始める（元の世界には書き込まない）。
+    if(master){const had=await load('master');snapshot=had??await cloneToMaster();if(!had&&snapshot)notice('通常の世界を複製してマスターモードを始めました（元の世界は変わりません）');}
+    else snapshot=await load();
+  }catch{status.textContent='世界の保存データを読み込めません。ブラウザのストレージを確認してください。';return;}
   status.textContent='';
   let previewRequest=0;
   function preview(){
@@ -253,7 +264,7 @@ async function start(){
       const world=ecosystem(randomSeed,land,settings);
       const now=Date.now();
       const data:Snapshot={version:4,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
-      try{await save(data,true);}catch{
+      try{await save(data,true,space);}catch{
         notice('世界を保存できませんでした。別のタブやストレージを確認してください。');create.disabled=false;inputs.forEach(input=>input.disabled=false);return;
       }
       snapshot=data;observe();notice('世界が誕生しました');
@@ -262,7 +273,7 @@ async function start(){
   const fallSeconds=2.6, impactSeconds=.9;
   let endingElapsed=0;
   async function finishWorld(active:Snapshot){
-    try{await retire(active);}catch{
+    try{await retire(active,space);}catch{
       ending=false;
       clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;
       scene.clearMeteor();

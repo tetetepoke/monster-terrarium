@@ -882,6 +882,38 @@ try {
       for(let i=0;i<60;i++)grow();
       assert.ok(land.edgeAt(0)-land.ring<=MAX_REACH+1e-6&&st.lobes.length<=MAX_LOBES,'Land stops growing at the limit');
     }
+    // P13-02：マスターモードの広いフィールド。元の島はそのまま、外側に新しい地形がなめらかに続く。
+    {
+      const {makeField,clampScale,performanceScale,CHUNK,CHUNK_RES,CHUNK_CACHE,SEAM,SURFACES}=await server.ssrLoadModule('/src/field.ts');
+      const fseed=13020, fsettings=currentPreset(6,fseed), island=terrain(fseed,fsettings,0,[],[{a:1,w:.4,h:5}]);
+      const field=makeField(fseed,fsettings,island,100), again=makeField(fseed,fsettings,island,100);
+      assert.ok(Math.abs(field.radius-island.half*10)<1e-9,'100x area means 10x radius');
+      assert.equal(clampScale(5000),1000);assert.equal(clampScale(-3),1);assert.equal(clampScale(NaN),1);
+      assert.ok([performanceScale(2,2),performanceScale(4,4),performanceScale(16,12)].every(n=>n>=50&&n<=1000));
+      for(let i=0;i<300;i++){
+        const a=i*.37, r=(i%30)/30*island.half, x=Math.cos(a)*r, z=Math.sin(a)*r;
+        if(field.inIsland(x,z))assert.equal(field.height(x,z),island.baseHeight(x,z),'The original island is kept');
+        assert.equal(field.height(x*8,z*8),again.height(x*8,z*8),'The field is reproducible');
+      }
+      // 継ぎ目：縁の内外で高さが連続し、つなぎの幅の中で段差がない。
+      for(let i=0;i<72;i++){
+        const a=i/72*Math.PI*2, e=island.edgeAt(a);
+        let last=field.height(Math.cos(a)*(e-.05),Math.sin(a)*(e-.05));
+        for(let d=0;d<=SEAM+4;d+=.25){const h=field.height(Math.cos(a)*(e+d),Math.sin(a)*(e+d));assert.ok(Math.abs(h-last)<.6,`No step at the seam (${a.toFixed(2)}, ${d})`);last=h;}
+      }
+      // チャンク：必要なものだけ作り、覚える数には上限がある。
+      const c=field.chunk(3,-2);assert.equal(c.heights.length,(CHUNK_RES+1)**2);assert.equal(c.surface.length,CHUNK_RES**2);
+      assert.equal(c.heights[0],Math.fround(field.height(3*CHUNK,-2*CHUNK)));assert.ok(c.surface.every(v=>v<SURFACES.length));
+      assert.equal(field.chunk(3,-2),c,'Chunks are cached');
+      for(let i=0;i<CHUNK_CACHE+40;i++)field.chunk(100+i,0);
+      assert.ok(field.cached()<=CHUNK_CACHE,'Chunk memory is bounded');
+      const near=field.chunksAround(0,0,100);assert.ok(near.length>0&&near.every(q=>Math.hypot((q.cx+.5)*CHUNK,(q.cz+.5)*CHUNK)<100+CHUNK*1.5));
+      assert.ok(field.chunkCount()>near.length);
+      // 地表：水・陸・島の種類がそろい、外縁は海で終わる。
+      const kinds=new Set();for(let i=0;i<4000;i++){const a=i*2.399, r=Math.sqrt(i/4000)*field.radius;kinds.add(field.surfaceAt(Math.cos(a)*r,Math.sin(a)*r));}
+      assert.ok(kinds.has('island')&&(kinds.has('lake')||kinds.has('sea'))&&kinds.size>=5,`Varied surfaces: ${[...kinds]}`);
+      assert.ok(field.height(field.radius-1,0)<-3,'The field ends in a cliff to the sea');
+    }
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {
       const cold={...preset(3,10200),disasters:0}, land=terrain(10200,cold), sim=ecosystem(10200,land,cold), st=sim.state;

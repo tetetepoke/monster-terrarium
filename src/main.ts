@@ -11,6 +11,8 @@ import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { customNames, ecosystem, orderNames } from './ecosystem';
 import { makeScene } from './scene';
 import { cloneToMaster, load, retire, save, type Snapshot, type Space } from './save';
+import { makeField } from './field';
+import { masterPanel } from './master-panel';
 /** マスターモード（P13）：管理者用の入口 `?master` から起動し、専用の保存領域を使う。 */
 const master=new URLSearchParams(location.search).has('master'), space:Space=master?'master':'world';
 
@@ -226,6 +228,14 @@ async function start(){
     const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,sim.state.lobes);
     if(expanded)sim=ecosystem(snapshot.seed,land,snapshot.settings,sim.state);
     scene.observe(sim.state);
+    if(expanded){shownLand=land;applyField(land);}
+  }
+  /** マスターモード：保存した倍率でフィールドを広げて表示する（P13-02）。島が広がったら作り直す。 */
+  let shownLand:Parameters<typeof makeField>[2]|undefined;
+  function applyField(land:Parameters<typeof makeField>[2]){
+    if(!master||!snapshot||!sim)return;
+    const scale=sim.state.master?.scale??1;
+    scene.setField(scale>1?makeField(snapshot.seed,snapshot.settings,land,scale):undefined);
   }
   function observe(){
     if(!snapshot)return;
@@ -233,6 +243,10 @@ async function start(){
     const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,snapshot.state.lobes);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
+    if(master){
+      shownLand=land;applyField(land);
+      masterPanel(()=>sim?.state.master?.scale??1,scale=>{if(!sim||!shownLand)return;sim.state.master={...sim.state.master,scale};applyField(shownLand);void persist();});
+    }
     startCatchUp(Date.now()-snapshot.saved);
     setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;
     showGestures();

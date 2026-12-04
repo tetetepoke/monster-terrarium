@@ -202,6 +202,8 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   lastClaim?:number; landGrowth?:number;
   /** 歩ける陸地の面積（m²）。住める数の上限に使う。 */
   landArea?:number;
+  /** マスターモード専用の設定（P13）。通常モードでは使わない。scale はフィールドの面積の倍率。 */
+  master?:{scale:number};
   /** 洞穴（段階10）。 */
   caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number;
   /** 家系の記録（PROJECT LIVING WORLD Phase 5）：個体ID→親・誕生・死亡・人生の出来事。亡くなったあとも残る。 */
@@ -328,6 +330,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   // 開拓した土地（段階10）：保存された広さに地形を合わせる（同じ地形オブジェクトを描画と共有するため、その場で書き換える）。
   if(!validLobes(state.lobes))state.lobes=undefined;
+  if(state.master!==undefined&&!(state.master&&Number.isFinite(state.master.scale)&&state.master.scale>=1&&state.master.scale<=1000))state.master=undefined;
   if((state.frontier??0)!==land.ring-land.base||lobeKey(state.lobes)!==lobeKey(land.lobes))
     Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes));
   state.landArea=land.landArea();

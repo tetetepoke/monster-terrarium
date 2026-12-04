@@ -45,6 +45,25 @@ export function fieldView(parent:T.Object3D){
       color.set(COLORS[surface]).multiplyScalar(.9+.1*Math.sin(x0*.7+z0*1.3));
       for(let k=0;k<6;k++)col.push(color.r,color.g,color.b);
     }
+    if(!coarse){
+      // 地形と同じメッシュに植生をまとめ、チャンクの破棄と一緒に解放する。
+      for(let j=0;j<CHUNK_RES;j++)for(let i=0;i<CHUNK_RES;i++){
+        const surface=SURFACES[chunk.surface[j*CHUNK_RES+i]];
+        if(surface!=='forest'&&surface!=='grass'&&surface!=='swamp')continue;
+        const ix=cx*CHUNK_RES+i, iz=cz*CHUNK_RES+j, u=hash(ix+field!.seed,iz), v=hash(iz-field!.seed,ix);
+        const tree=surface==='forest'&&u<.34;
+        if(!tree&&u>.62)continue;
+        const x=(ix+.2+v*.6)*step,z=(iz+.2+u*.6)*step,y=field!.height(x,z);
+        if(y<=WATER_LEVEL||field!.inIsland(x,z)||!field!.inField(x,z))continue;
+        const tall=tree?2.7+v*3:.24+v*.45, width=tree?tall*.3:.24;
+        color.set(tree?0x32663e:surface==='swamp'?0x809446:0x738c39).multiplyScalar(.85+v*.3);
+        for(let side=0;side<4;side++){
+          const a=side*Math.PI/2+v,b=a+Math.PI/2;
+          pos.push(x+Math.cos(a)*width,y,z+Math.sin(a)*width,x,y+tall,z,x+Math.cos(b)*width,y,z+Math.sin(b)*width);
+          for(let k=0;k<3;k++)col.push(color.r,color.g,color.b);
+        }
+      }
+    }
     const geo=new T.BufferGeometry();
     geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));
     geo.setAttribute('color',new T.Float32BufferAttribute(col,3));
@@ -62,7 +81,7 @@ export function fieldView(parent:T.Object3D){
         const u=hash(g.s*131+k,Math.round(g.x)*7+Math.round(g.z)), v=hash(k*17+g.s,Math.round(g.z)*5-Math.round(g.x));
         const cx=g.x+(u-.5)*REGION_SIZE*.85, cz=g.z+(v-.5)*REGION_SIZE*.85, water=g.genes.fins&&g.genes.aquatic>.5||false;
         const h=field.height(cx,cz);
-        if(water?h>WATER_LEVEL:h<=WATER_LEVEL||field.inIsland(cx,cz))continue;
+        if(!field.inField(cx,cz)||field.inIsland(cx,cz)||Math.hypot(cx-target.x,cz-target.z)>Math.min(range,260)||(water?h>WATER_LEVEL:h<=WATER_LEVEL))continue;
         walkers.push({cx,cz,r:1.5+u*4,speed:(.08+v*.12)*(g.genes.speed??1),phase:u*6.28,size:(.35+(g.genes.size??.7)*.55),water});
         color.setHSL(g.genes.hue??.3,.45,.5);crowdMesh.setColorAt(walkers.length-1,color);
       }
@@ -89,8 +108,8 @@ export function fieldView(parent:T.Object3D){
     /** 見ている点の近くのチャンクを用意し、遠くなったものを捨てる。 */
     update(target:T.Vector3,distance:number,now:number){
       if(field){
+        if(now>=crowdAt){crowdAt=now+500;refreshCrowd(target,Math.min(520,Math.max(110,distance*2.4)));}
         animateCrowd(now/1000);
-        if(now>=crowdAt){crowdAt=now+1500;refreshCrowd(target,Math.min(520,Math.max(110,distance*2.4)));}
       }
       if(!field||now<next)return;
       next=now+250;

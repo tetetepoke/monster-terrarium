@@ -452,6 +452,7 @@ export function makeScene(host:HTMLElement) {
     contactShadows.frustumCulled=false;contactShadows.renderOrder=1;island.add(contactShadows);
   }
   /** 生態系の個体一覧と描画中のモデルを突き合わせる。新しい個体は追加し、いなくなった個体は消えていく状態にする。 */
+  let drawnAnimals=0;
   function sync(){
     if(!state)return;
     const alive=new Set<number>();
@@ -823,8 +824,11 @@ export function makeScene(host:HTMLElement) {
     for(const m of swaying)m.userData.time.value=now*.001;
     sync();
     let shadows=0;
+    drawnAnimals=0;
     for(const a of [...animals.values()]){
       const c=a.creature;
+      a.root.visible=!fields.field||rig.following===c.id||a.root.position.distanceToSquared(camera.position)<260**2;
+      if(!a.root.visible&&!a.leaving){a.root.position.x=c.x;a.root.position.z=c.z;continue;}
       if(!a.leaving){
         // シミュレーションは約13回/秒で進むため、描画では位置を補間して段差のない動きにする。
         const tx=c.x, tz=c.z, p=a.root.position;
@@ -850,7 +854,8 @@ export function makeScene(host:HTMLElement) {
       const leader=state?.settlements?.some(t=>t.leader===c.id&&t.abandoned===undefined)??false;
       const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14&&!c.flying,holding,!!c.flying,armed,leader);
       if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
-      if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
+      if(a.root.visible&&!a.leaving)drawnAnimals++;
+      if(a.root.visible&&contactShadows&&shadows<contactShadows.instanceMatrix.count){
         const scale=humanStage(c.genes)?Math.min(a.root.scale.x,bodySize(c.genes)):a.root.scale.x;
         shadowMatrix.position.set(a.root.position.x,a.root.position.y-a.lift+.078,a.root.position.z);
         shadowMatrix.scale.set(scale*.80,scale*1.16,1);
@@ -859,6 +864,7 @@ export function makeScene(host:HTMLElement) {
     }
     if(contactShadows){contactShadows.count=shadows;contactShadows.instanceMatrix.needsUpdate=true;}
     renderer.render(scene,camera);
+    return true;
   }
   /** マスターモードの広いフィールドを表示する（undefined で通常の島だけに戻す）。 */
   function setField(field:Field|undefined){
@@ -867,7 +873,7 @@ export function makeScene(host:HTMLElement) {
     if(rimMesh)rimMesh.visible=!field;
     if(!field&&camera.far!==250){camera.far=250;camera.updateProjectionMatrix();}
   }
-  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,crowdCount:fields.crowd,setPreview(value:boolean){preview=value;},
+  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,drawnCount:()=>drawnAnimals+fields.crowd(),setPreview(value:boolean){preview=value;},
     resetView(){rig.reset();},follow(id:number){rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
     get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
     /** 追尾中の生き物の家族：住む家と、その家の家族の人数。 */

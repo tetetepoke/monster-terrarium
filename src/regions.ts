@@ -51,16 +51,16 @@ export function validRegions(r:unknown):r is RegionState{
 /** 島の生態系とのやりとり（ecosystem() の戻り値の一部）。 */
 export type IslandLink={
   state:{elapsed:number; creatures:{species:number; genes:Genome}[]; species:{id:number;name:string;born:number;ancestor:number|null;extinct?:number}[]};
-  emigrate(avoid?:number):{genes:Genome;species:number;x:number;z:number}|undefined;
+  emigrate(avoid?:number,accept?:(genes:Genome,x:number,z:number)=>boolean, exploring?:boolean):{genes:Genome;species:number;x:number;z:number}[];
   admit(genes:Genome,species:{id:number;name:string;born:number;ancestor:number|null},near:{x:number;z:number}):number|undefined;
   registerSpecies(sp:{id:number;name:string;born:number;ancestor:number|null},genes:Genome):void;
   nextSpeciesId():number;
 };
 
-type Info={rx:number; rz:number; x:number; z:number; land:number; water:number; island:number; border:boolean; cold:number; heat:number; wet:number};
+type Info={rx:number; rz:number; x:number; z:number; land:number; water:number; island:number; border:boolean; cold:number; heat:number; wet:number; fertility:number};
 
 /**
- * 地域個体群を用意する。saved があれば続きから、なければ島のまわりの地域に島の種族を少しずつ置いて始める。
+ * 地域個体群を用意する。保存がなければ、島からの移住まで外の個体群は空。
  */
 export function makeRegions(seed:number,settings:Settings,field:Field,saved?:RegionState,density=1){
   const rng=random(seed^0x2c1b3c6d^Math.floor(saved?.t??0));
@@ -70,7 +70,7 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
   for(let rz=-span;rz<span;rz++)for(let rx=-span;rx<span;rx++){
     const x=(rx+.5)*REGION, z=(rz+.5)*REGION;
     if(Math.hypot(x,z)>field.radius+REGION)continue;
-    let land=0, water=0, island=0, cold=0, heat=0, wet=0, n=0;
+    let land=0, water=0, island=0, cold=0, heat=0, wet=0, fertility=0, n=0;
     for(let j=0;j<8;j++)for(let i=0;i<8;i++){
       const px=rx*REGION+(i+.5)*REGION/8, pz=rz*REGION+(j+.5)*REGION/8;
       n++;
@@ -79,12 +79,13 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       if(s==='island'){island++;continue;}
       if(s==='lake'||s==='sea'||s==='river'){water++;continue;}
       land++;
+      fertility+=s==='forest'?1.4:s==='grass'?1:s==='swamp'?1.1:.35;
       if(s==='snow')cold++;
       if(s==='desert')heat++;
       if(s==='swamp'||s==='beach')wet++;
     }
     if(land+water+island===0)continue;
-    info.set(`${rx},${rz}`,{rx,rz,x,z,land:land/n,water:water/n,island:island/n,border:false,cold:land?cold/land:0,heat:land?heat/land:0,wet:land?wet/land:0});
+    info.set(`${rx},${rz}`,{rx,rz,x,z,land:land/n,water:water/n,island:island/n,border:false,cold:land?cold/land:0,heat:land?heat/land:0,wet:land?wet/land:0,fertility:land?fertility/land:0});
   }
   // 島に大きくかかる地域は島の生態系に任せ、その隣を「縁の地域」とする（島との出入り口）。
   for(const c of info.values())if(c.island<.5){
@@ -95,12 +96,18 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
   const state:RegionState=saved&&validRegions(saved)?saved:{v:1,t:0,density,cells:[],species:[],stats:{births:0,deaths:0,speciations:0,extinctions:0,emigrants:0,immigrants:0}};
   state.density=Math.min(DENSITY_MAX,Math.max(DENSITY_MIN,Number.isFinite(state.density)?state.density:density));
   const cells=new Map<string,Cell>();
-  for(const c of state.cells){const i=info.get(c.k);if(i&&live(i))cells.set(c.k,c);}
-  const cellOf=(k:string)=>{let c=cells.get(k);if(!c){c={k,plants:0,pops:[]};cells.set(k,c);}return c;};
+  const dormant:Cell[]=[];
+  for(const c of state.cells){const i=info.get(c.k);if(i&&live(i))cells.set(c.k,c);else dormant.push(c);}
+  const cellOf=(k:string)=>{let c=cells.get(k);if(!c){c={k,plants:plantCap(info.get(k)!)*.7,pops:[]};cells.set(k,c);}return c;};
   /** 地域の植物の上限（陸地の割合に比例）と、住める数の上限。 */
-  const plantCap=(i:Info)=>i.land*REGION*REGION/REGION_AREA_PER_CREATURE*1.2*(.5+settings.plants/100)*state.density;
-  const algaeCap=(i:Info)=>i.water*REGION*REGION/REGION_AREA_PER_CREATURE*.8*state.density;
-  const capOf=(i:Info,water:boolean)=>(water?i.water:i.land)*REGION*REGION/REGION_AREA_PER_CREATURE*state.density;
+  const habitat=(i:Info,water:boolean)=>(water?i.water:i.land)*REGION**2/REGION_AREA_PER_CREATURE;
+  const plantCap=(i:Info)=>habitat(i,false)*1.2*(.5+settings.plants/100)*Math.max(.1,state.density)*i.fertility*settings.food/72;
+  const algaeCap=(i:Info)=>habitat(i,true)*.8*Math.max(.1,state.density);
+  // 低い世界上限でも、空いた地域に繁殖可能な群れが定着できる。
+  const capOf=(i:Info,water:boolean)=>{
+    const area=habitat(i,water);
+    return Math.max(Math.min(area,8),area*state.density);
+  };
   // 種族の基準の遺伝子（島の種族は島の記録から）。
   const speciesById=new Map<number,RegionSpecies>();
   for(const s of state.species)speciesById.set(s.id,s);
@@ -119,22 +126,14 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
     if(same){const total=same.n+n;if(total>0)same.g=same.g.map((v,i)=>(v*same.n+g[i]*n)/total);same.n=total;}
     else cell.pops.push({s:species,n,g:[...g]});
   }
-  const neighbors=(i:Info)=>[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz])=>info.get(`${i.rx+dx},${i.rz+dz}`)).filter((o):o is Info=>!!o&&live(o));
-  /** 最初の個体群：島の縁の地域に、島の種族を少しずつ。 */
-  function seedFrom(island:IslandLink){
-    if(state.cells.length||cells.size)return;
-    const groups=new Map<number,Genome[]>();
-    for(const c of island.state.creatures){const list=groups.get(c.species)??[];list.push(c.genes);groups.set(c.species,list);}
-    for(const i of info.values()){
-      if(!live(i)||!i.border)continue;
-      const cell=cellOf(`${i.rx},${i.rz}`);cell.plants=plantCap(i)*.7;
-      for(const [id,list] of groups){
-        const genes=list[Math.floor(rng()*list.length)], water=waterOnly(genes);
-        if((water?i.water:i.land)<.1||!speciesFor(id,island,genes))continue;
-        add(cell,id,norm(genes),2+rng()*2);
-      }
-    }
-  }
+  const adjacent=new Map<Info,Info[]>();
+  for(const i of info.values())adjacent.set(i,[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz])=>info.get(`${i.rx+dx},${i.rz+dz}`)).filter((o):o is Info=>!!o&&live(o)));
+  const borders=[...info.values()].filter(i=>live(i)&&i.border);
+  const capacityBase=[...info.values()].filter(live).reduce((sum,i)=>sum+(i.land+i.water)*REGION**2/REGION_AREA_PER_CREATURE,0);
+  const foodBase=[...info.values()].filter(live).reduce((sum,i)=>sum+habitat(i,false)*Math.min(1,i.fertility*settings.food/72)+habitat(i,true)*Math.min(1,settings.food/72),0);
+  const rejected={mate:0,food:0,space:0};
+  let transfers:{target:Info;pop:Pop;moving:number}[]=[];
+  let globalRoom=0;
   const mutation=mutationChance(settings.mutation)*.04;
   const lastSplit=new Map<number,number>();
   /** 地域の環境に合う方向（寒さ・暑さ・水への強さ）。 */
@@ -144,17 +143,18 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
   function stepCell(i:Info,cell:Cell,dt:number,island:IslandLink){
     const pc=plantCap(i), ac=algaeCap(i);
     // 植物：ロジスティック成長の厳密解で進める（時間刻みが大きくても同じ結果に近づく）。
-    const K=Math.max(1,pc), p0=Math.max(.01,cell.plants);
+    const K=Math.max(.01,pc), p0=Math.max(.01,Math.min(K,cell.plants));
     cell.plants=K/(1+(K/p0-1)*Math.exp(-.02*dt))+.05*pc/600*dt;
     cell.plants=Math.min(pc,Math.max(0,cell.plants));
     // 1回の刻みで起きる割合は、時間刻みに応じて 1-e^(-dt/τ) で決める。
     const within=(tau:number)=>1-Math.exp(-dt/tau);
     // 藻は時間に比例して育つ分だけ食べられる。
-    let algae=ac*.8*dt/REGION_STEP;
+    let algae=ac*.8*dt/REGION_STEP*settings.food/72;
     const herb=cell.pops.filter(p=>speciesById.get(p.s)?.genes.diet!=='meat');
     const prey=herb.reduce((a,p)=>a+p.n,0);
-    const landN=cell.pops.filter(p=>!waterOnly(speciesById.get(p.s)!.genes)).reduce((a,p)=>a+p.n,0);
+    const landN=cell.pops.filter(p=>speciesById.has(p.s)&&!waterOnly(speciesById.get(p.s)!.genes)).reduce((a,p)=>a+p.n,0);
     const waterN=cell.pops.reduce((a,p)=>a+p.n,0)-landN;
+    let landRoom=Math.max(0,capOf(i,false)-landN), waterRoom=Math.max(0,capOf(i,true)-waterN);
     const want=optimum(i);
     for(const p of [...cell.pops]){
       const sp=speciesById.get(p.s);
@@ -169,16 +169,25 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
         fed=Math.min(1,(kills-left)/Math.max(1e-6,need*(genes.diet==='mixed'?.5:1)));
       }
       if(genes.diet!=='meat'){
-        const share=need*(genes.diet==='mixed'?.5:1), pool=water?algae:cell.plants, eaten=Math.min(pool*within(7),share);
+        const share=need*(genes.diet==='mixed'?.5:1), pool=water?algae:cell.plants, eaten=Math.min(pool,share);
         if(water)algae-=eaten;else cell.plants-=eaten;
         const part=eaten/Math.max(1e-6,share);
         fed=genes.diet==='mixed'?Math.min(1,(fed+part)/2):part;
       }
-      // 混み具合は同じ種族ほど強く効く（別の種族は3割）。違う暮らし方の種族が同じ地域で共存できる。
-      const cap=Math.max(.5,capOf(i,water)), crowd=(p.n+((water?waterN:landN)-p.n)*.3)/cap;
+      // 陸と水の領域で、それぞれ空いた縄張りの余地を計算する。
+      const cap=Math.max(.5,capOf(i,water)), crowd=(water?waterN:landN)/cap;
       // 環境への合い方：寒い地域で寒さに弱い、暑い地域で暑さに弱いと増えにくい（地域ごとに強い種族が変わる）。
       const fit=1-.6*Math.max(0,want.cold-p.g[iCold])-.6*Math.max(0,want.heat-p.g[iHeat]);
-      const births=p.n>=1.5?p.n*(2.2/life)*fed*fit*(.4+genes.fertility*.6)*Math.max(0,1-crowd)*dt:0;
+      const fertile=p.n*(3.8/life)*fit*(.55+genes.fertility*.45)*dt;
+      const room=water?waterRoom:landRoom;
+      const births=p.n>=1.5?Math.min(globalRoom,room,fertile*fed*Math.max(0,1-crowd)):0;
+      globalRoom-=births;
+      if(water)waterRoom-=births;else landRoom-=births;
+      if(p.n<1.5)rejected.mate+=fertile;
+      else{
+        rejected.food+=fertile*(1-fed);
+        rejected.space+=fertile*fed-births;
+      }
       const deaths=p.n*(1/life)*(1+2.5*(1-fed)+Math.max(0,crowd-1))*dt;
       p.n=Math.max(0,p.n+births-deaths);
       state.stats.births+=births;state.stats.deaths+=deaths;
@@ -194,28 +203,28 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
         for(let k=0;k<p.g.length;k++)p.g[k]=Math.min(1,Math.max(0,p.g[k]));
       }
       // 移住：お腹がすいている・混み合っているほど隣の地域へ移る。
-      const leave=p.n*(1-Math.exp(-(.006+.03*(1-fed)+.015*Math.max(0,crowd-.7))*dt/10));
-      // 1体未満の移住は確率で1体として扱う（期待値は同じで、小さな数が消えない）。
-      const moving=leave>=1?leave:rng()<leave?1:0;
-      if(moving>0&&p.n>moving+.5){
-        const options=neighbors(i).filter(o=>(water?o.water:o.land)>.08);
+      const leave=p.n*(1-Math.exp(-(.018+.035*(1-fed)+.04*Math.max(0,crowd-.45))*dt/10));
+      // 2体以上が同時に移動できる集団から、繁殖可能な小群を送り出す。
+      const moving=leave>=2?leave:rng()<leave/2?2:0;
+      if(moving>0&&p.n>=moving+2){
+        const options=adjacent.get(i)!.filter(o=>capOf(o,water)>=3);
         if(options.length){
-          const o=options[Math.floor(rng()*options.length)], target=cellOf(`${o.rx},${o.rz}`);
-          if(target.plants===0&&!target.pops.length)target.plants=plantCap(o)*.5;
-          add(target,p.s,p.g,moving);p.n-=moving;
+          const target=options[Math.floor(rng()*options.length)];
+          transfers.push({target,pop:{s:p.s,n:p.n,g:[...p.g]},moving});
+          p.n-=moving;
         }
       }
       // 種の分岐：基準から十分に離れた個体群は、新しい種族になる。
       // 同じ種族からの分岐は30分（シミュレーション秒）に1回まで。地域ごとに一斉に分かれて種族が細切れになるのを防ぐ。
-      if(p.n>=6&&island.state.elapsed-(lastSplit.get(sp.id)??-1e9)>=SPLIT_GAP&&geneticDistance(genesOf(sp.genes,p.g),sp.genes)>SPECIATION){
-        lastSplit.set(sp.id,island.state.elapsed);
+      if(p.n>=6&&state.t-(lastSplit.get(sp.id)??-1e9)>=SPLIT_GAP&&geneticDistance(genesOf(sp.genes,p.g),sp.genes)>SPECIATION){
+        lastSplit.set(sp.id,state.t);
         const id=Math.max(island.nextSpeciesId(),...state.species.map(s=>s.id+1));
-        const next:RegionSpecies={id,name:speciesName(id,seed),born:island.state.elapsed,ancestor:sp.id,genes:genesOf(sp.genes,p.g)};
+        const next:RegionSpecies={id,name:speciesName(id,seed),born:state.t,ancestor:sp.id,genes:genesOf(sp.genes,p.g)};
         state.species.push(next);speciesById.set(id,next);island.registerSpecies(next,next.genes);
         p.s=id;state.stats.speciations++;
       }
     }
-    cell.pops=cell.pops.filter(p=>p.n>=.3);
+    cell.pops=cell.pops.filter(p=>{if(p.n>=.3)return true;state.stats.deaths+=p.n;return false;});
   }
   /** 生きている種族の数を数え、どこにもいなくなった種族を絶滅として記録する。 */
   function census(island:IslandLink){
@@ -228,22 +237,34 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
     }
     return alive;
   }
+  // 旧セーブでも次回の分岐までの間隔を保つ。
+  for(const sp of state.species)if(sp.ancestor!==null)lastSplit.set(sp.ancestor,Math.max(lastSplit.get(sp.ancestor)??0,sp.born));
   let exchangeAt=state.t;
   /** 計算した地域の数（管理画面の計算量の表示用、保存しない）。 */
   let work=0;
   /** 島との出入り（30秒ごと）。島が混み合えば縁の個体が外へ出て、空いていれば外から1体入る。 */
   function exchange(island:IslandLink,islandLimit:number,follow?:number){
-    const borders=[...info.values()].filter(i=>live(i)&&i.border);
     if(!borders.length)return;
     const count=island.state.creatures.length;
-    if(count>=islandLimit*.92){
-      const out=island.emigrate(follow);
-      if(out){
-        const a=Math.atan2(out.z,out.x), best=borders.reduce((m,i)=>Math.abs(Math.atan2(Math.sin(Math.atan2(i.z,i.x)-a),Math.cos(Math.atan2(i.z,i.x)-a)))<Math.abs(Math.atan2(Math.sin(Math.atan2(m.z,m.x)-a),Math.cos(Math.atan2(m.z,m.x)-a)))?i:m);
-        if(speciesFor(out.species,island,out.genes)){add(cellOf(`${best.rx},${best.rz}`),out.species,norm(out.genes),1);state.stats.emigrants++;}
+    const crowded=count>=islandLimit*.92;
+    const outerOccupied=borders.some(i=>cells.get(`${i.rx},${i.rz}`)?.pops.some(p=>p.n>=1.5));
+    if(crowded||(!outerOccupied&&count>=8)){
+      const destination=(genes:Genome,x:number,z:number)=>{
+        const water=waterOnly(genes);
+        return borders.filter(i=>capOf(i,water)>=3).sort((a,b)=>Math.hypot(a.x-x,a.z-z)-Math.hypot(b.x-x,b.z-z))[0];
+      };
+      const group=island.emigrate(follow,(g,x,z)=>Boolean(destination(g,x,z)),!outerOccupied);
+      const first=group[0];
+      const best=first&&destination(first.genes,first.x,first.z);
+      for(const out of group){
+        const sp=speciesFor(out.species,island,out.genes);
+        if(best&&sp){add(cellOf(`${best.rx},${best.rz}`),out.species,norm(out.genes),1);state.stats.emigrants++;}
       }
     }else if(count<islandLimit*.6){
-      const options=borders.flatMap(i=>(cells.get(`${i.rx},${i.rz}`)?.pops??[]).filter(p=>p.n>=3).map(p=>({i,p})));
+      const options=borders.flatMap(i=>(cells.get(`${i.rx},${i.rz}`)?.pops??[]).filter(p=>{
+        const sp=speciesById.get(p.s);
+        return sp&&p.n>=Math.max(6,capOf(i,waterOnly(sp.genes))*.45);
+      }).map(p=>({i,p})));
       if(options.length){
         const {i,p}=options[Math.floor(rng()*options.length)], sp=speciesById.get(p.s)!;
         if(island.admit(genesOf(sp.genes,p.g),sp,{x:i.x,z:i.z})!==undefined){p.n-=1;state.stats.immigrants++;}
@@ -254,16 +275,20 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
     state,
     /** 島の時刻 until まで進める。budget（ミリ秒）を超えたら途中でやめ、次の呼び出しで続ける。 */
     advance(island:IslandLink,until:number,islandLimit:number,budget=8,follow?:number,step=REGION_STEP){
-      seedFrom(island);
       const start=performance.now();
       while(state.t<until){
         const dt=Math.min(Math.max(REGION_STEP,Math.min(REGION_STEP_MAX,step)),until-state.t);
+        transfers=[];
+        let population=0;
+        for(const cell of cells.values())for(const pop of cell.pops)population+=pop.n;
+        globalRoom=Math.max(0,capacityBase*state.density-population);
         for(const [k,cell] of cells){const i=info.get(k)!;stepCell(i,cell,dt,island);work++;if(!cell.pops.length&&cell.plants<=0)cells.delete(k);}
+        for(const {target,pop,moving} of transfers)add(cellOf(`${target.rx},${target.rz}`),pop.s,pop.g,moving);
         state.t+=dt;
         if(state.t-exchangeAt>=30){exchangeAt=state.t;exchange(island,islandLimit,follow);census(island);}
         if(performance.now()-start>budget)break;
       }
-      state.cells=[...cells.values()];
+      state.cells=[...cells.values(),...dormant];
       return state.t>=until;
     },
     /** 統計：外の個体数・地域数・植物量・種族ごとの数。 */
@@ -271,17 +296,19 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       let creatures=0, plants=0;
       const bySpecies=new Map<number,number>();
       for(const c of cells.values()){plants+=c.plants;for(const p of c.pops){creatures+=p.n;bySpecies.set(p.s,(bySpecies.get(p.s)??0)+p.n);}}
-      return {creatures:Math.round(creatures),plants:Math.round(plants),regions:cells.size,bySpecies};
+      return {creatures:Math.round(creatures),plants:Math.round(plants),regions:[...cells.values()].filter(c=>c.pops.length).length,bySpecies};
     },
     /** 地域ごとの密度（管理画面のヒートマップ用）。 */
     density(){return [...cells.values()].map(c=>{const i=info.get(c.k)!;return {x:i.x,z:i.z,n:c.pops.reduce((a,p)=>a+p.n,0)};});},
     /** 描画用（LOD 1）：点 (x,z) から range 内の地域の個体群。 */
     near(x:number,z:number,range:number){
       const out:{x:number;z:number;s:number;n:number;genes:Genome}[]=[];
-      for(const c of cells.values()){
-        const i=info.get(c.k)!;
-        if(Math.hypot(i.x-x,i.z-z)>range+REGION)continue;
-        for(const p of c.pops){const sp=speciesById.get(p.s);if(sp)out.push({x:i.x,z:i.z,s:p.s,n:p.n,genes:genesOf(sp.genes,p.g)});}
+      for(let rz=Math.max(-span,Math.floor((z-range)/REGION));rz<=Math.min(span-1,Math.floor((z+range)/REGION));rz++){
+        for(let rx=Math.max(-span,Math.floor((x-range)/REGION));rx<=Math.min(span-1,Math.floor((x+range)/REGION));rx++){
+          const k=`${rx},${rz}`, c=cells.get(k), i=info.get(k);
+          if(!c||!i||Math.hypot(i.x-x,i.z-z)>range+REGION)continue;
+          for(const p of c.pops){const sp=speciesById.get(p.s);if(sp)out.push({x:i.x,z:i.z,s:p.s,n:p.n,genes:genesOf(sp.genes,p.g)});}
+        }
       }
       return out;
     },
@@ -289,7 +316,9 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
     /** これまでに計算した地域の回数を返して0に戻す。 */
     takeWork(){const w=work;work=0;return w;},
     /** 外のフィールド全体の住める数の上限（今の密度で）。実際の数は食料・捕食・環境で変わる。 */
-    capacity:()=>Math.round([...info.values()].filter(live).reduce((sum,i)=>sum+capOf(i,false)+capOf(i,true),0)),
+    capacity:()=>Math.round(capacityBase*state.density),
+    carryingCapacity:()=>Math.round(foodBase*state.density),
+    rejected,
     speciesOf:(id:number)=>speciesById.get(id),
     setDensity(value:number){state.density=Math.min(DENSITY_MAX,Math.max(DENSITY_MIN,value));}
   };

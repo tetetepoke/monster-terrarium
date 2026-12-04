@@ -368,9 +368,11 @@ function proceduralView(c:RenderCreature){
   const baked=bakeTree(distant);
   let sleeping=0, presence=0, motion=0, lowered=0, swim=0, fly=0, party=0;
   // 生命らしい細かな動き（PROJECT LIVING WORLD Phase 1）：歩調は速さに合わせ、呼吸・瞬き・見渡すなどは個体ごとに周期をずらす。
-  const torsoBase=P.torso.scale.clone(), seedPhase=(c.id*0.61803)%1;
+  const torsoBase=P.torso.scale.clone(), headBase=P.head.position.clone(), seedPhase=(c.id*0.61803)%1;
   const breathRate=1.1+((c.id*37)%10)*.06, blinkEvery=3.1+(c.id%9)*.37, idleEvery=8+(c.id%7)*1.3;
-  let alertness=0, phase=c.id, lastT=-1, lastYaw=0, lead=0, idleLook=0, idleSniff=0, idleTilt=0, idleShake=0, idleStretch=0, idleYawn=0, idleScratch=0;
+  // 歩幅のリズムの個体差（±8%）と、耳をぴくっと動かす間隔（個体ごとに違う）。全個体が同じ拍子で動かないようにする。
+  const stride=.92+((c.id*53)%17)/17*.16, flickEvery=2.6+((c.id*29)%11)*.45;
+  let alertness=0, fear=0, phase=c.id, lastT=-1, lastYaw=0, lead=0, idleLook=0, idleSniff=0, idleTilt=0, idleShake=0, idleStretch=0, idleYawn=0, idleScratch=0;
   /** 個体ごと・時間帯ごとに決まる0〜1の値（乱数を使わず、同じ個体なら毎回同じ動きの並び）。 */
   const hash=(k:number)=>{const v=Math.sin(k*127.1+c.id*311.7)*43758.5453;return v-Math.floor(v);};
   const healthy=coat.color.clone(), pale=new T.Color(0x9a9a8e);
@@ -398,7 +400,7 @@ function proceduralView(c:RenderCreature){
     const lounging=c.action==='rest'&&!c.moving&&(c.leisure==='bask'||c.leisure==='shade');
     sleeping+=((sleep?1:lounging?.55:0)-sleeping)*.12;
     const fighting=c.action==='contest';
-    const cadence=(fighting?11:6.2*(.55+.45*Math.min(2.4,ratio)))*(mode==='insect'||mode==='spider'?1.6:1);
+    const cadence=(fighting?11:6.2*(.55+.45*Math.min(2.4,ratio))*stride)*(mode==='insect'||mode==='spider'?1.6:1);
     phase+=dt*(c.moving?cadence:fighting?11:0);
     const gait=phase;
     // 向きを変えるとき、頭は胴より先にそちらを向く。
@@ -407,6 +409,8 @@ function proceduralView(c:RenderCreature){
     // 止まっているあいだの仕草：見渡す・匂いを嗅ぐ・首をかしげる・身震い・伸び・あくび・体を掻く。
     // 警戒（Phase 4）：頭を上げて耳を立て、じっと様子をうかがう。
     alertness+=((c.action==='watch'?1:0)-alertness)*.15;
+    // 怯え：逃げる・隠れるときは耳を伏せ、尾を下げる。
+    fear+=((c.action==='flee'||c.action==='hide'?1:Math.min(.6,(c.stress??0)*.8))-fear)*.12;
     const idle=!c.moving&&!sleep&&!fighting&&c.action!=='eat'&&c.action!=='drink'&&c.action!=='celebrate'&&c.action!=='watch'&&!crawl;
     const slot=Math.floor((t+seedPhase*idleEvery)/idleEvery), into=(t+seedPhase*idleEvery)%idleEvery, pick=hash(slot);
     const on=(lo:number,hi:number,len:number)=>idle&&pick>=lo&&pick<hi&&into<len?Math.sin(Math.PI*into/len):0;
@@ -440,13 +444,23 @@ function proceduralView(c:RenderCreature){
     lowered+=(Number(!c.moving&&(c.action==='eat'||c.action==='drink'||c.action==='gather'||c.action==='pantry'||c.action==='scavenge'))-lowered)*.08;
     P.head.rotation.x=(P.upright?P.upright*.85:0)+(fighting?.22+.18*Math.sin(t*12):0)+lowered*.48+(.04+lowered*.09)*Math.sin(t*5+c.id)
       +idleSniff*(.55+Math.sin(t*9)*.06)-idleYawn*.45+idleStretch*.15-alertness*.35;
+    // 鳥は歩くたびに首を前後に振る。
+    if(mode==='bird'&&!flying)P.head.position.z=headBase.z+Math.max(0,Math.sin(gait*2))*.05*motion;
     P.head.rotation.y=lead+idleLook;
     P.head.rotation.z=idleTilt+idleShake*Math.sin(t*38+1)*.25;
-    P.tail.rotation.y=Math.sin(t*(mode==='fish'?7:c.action==='play'||c.action==='court'?9:2.4+seedPhase*1.6)+c.id)*(mode==='fish'?.53:.31)*(1-sleeping*.8);
+    // 尾：遊び・求愛では大きく振り、怯えると下げて小さく、疲れているとゆっくり。
+    const wag=c.action==='play'||c.action==='court';
+    P.tail.rotation.y=Math.sin(t*(mode==='fish'?7:wag?9:(2.4+seedPhase*1.6)*(1-(c.fatigue??0)*.4))+c.id)*(mode==='fish'?.53:.31*(wag?1.4:1)*(1-fear*.6))*(1-sleeping*.8);
+    if(mode!=='fish'&&mode!=='bird')P.tail.rotation.x=fear*.45-(wag?.15:0)+sleeping*.2;
     // ヘビのくねり、触手のゆらぎ。
     P.segments.forEach((seg,i)=>seg.rotation.y=Math.sin(gait*.9-i*.9)*(.18+.25*motion)*(1-sleeping*.7));
     P.tentacles.forEach((tt,i)=>{tt.rotation.x=Math.sin(t*2.6+i*1.3+c.id)*.35;tt.rotation.z=Math.cos(t*2.1+i)*.25;});
-    P.ears.forEach((ear,i)=>ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09*(1-alertness)+sleeping*.41-alertness*.2));
+    // 耳：ときどき片方だけぴくっと動き、警戒で立ち、怯えると後ろへ伏せる。
+    P.ears.forEach((ear,i)=>{
+      const k=(t+c.id*.37+i*1.7)%flickEvery, flick=!sleep&&k<.16?Math.sin(k/.16*Math.PI)*.35:0;
+      ear.rotation.z=(i?1:-1)*(.26+Math.sin(t*3+c.id+i)*.09*(1-alertness)+sleeping*.41-alertness*.2+fear*.5+flick);
+      ear.rotation.x=-fear*.6;
+    });
     // 瞬き：個体ごとに間隔が違う。あくびのときは目を細める。
     P.eyes.forEach(eye=>eye.visible=!sleep&&(t+c.id*.71)%blinkEvery>.12&&idleYawn<.6);
     P.legs.forEach(({hip,knee},i)=>{

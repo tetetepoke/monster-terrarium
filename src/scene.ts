@@ -16,6 +16,8 @@ import { makeRig } from './camera-rig';
 
 import { markInfluence, type TerrainMark } from './weathering';
 import { islandFogDensity, overviewWeight } from './weather-visibility';
+import { fieldView } from './field-view';
+import type { Field } from './field';
 import { MAX_FRUIT, SNAG_TIME } from './nature';
 import { formOf } from './species';
 /** 家の大きさの基準：背丈1mの住人で、戸口がちょうど背丈くらいになる大きさ。 */
@@ -43,6 +45,9 @@ export function makeScene(host:HTMLElement) {
   const backdrop=new T.Mesh(new T.PlaneGeometry(450,450),new T.MeshStandardMaterial({color:0x35594e,roughness:1}));
   backdrop.position.y=-4.25;backdrop.rotation.x=-Math.PI/2;scene.add(backdrop);
   const island=new T.Group();scene.add(island);
+  // マスターモードの広いフィールド（P13-02）。通常モードでは使わない。
+  const fields=fieldView(scene);
+  let fieldGround:{half:number;height(x:number,z:number):number;obstacles:typeof land.obstacles}|undefined, rimMesh:T.Mesh|undefined;
   let land=terrain(1,preset(0,1));
   let seed:number|undefined, config:Settings|undefined;
   type View=ReturnType<typeof creatureView>&{creature:Creature;leaving:boolean;lift:number;form:number|undefined};
@@ -99,7 +104,7 @@ export function makeScene(host:HTMLElement) {
   const projected=new T.Vector3();
   let followListener:((name:number|undefined)=>void)|undefined;
   const rig=makeRig(canvas,camera,{
-    ground:()=>land,
+    ground:()=>fieldGround??land,
     pickCreature(x,y){
       const rect=canvas.getBoundingClientRect();
       let best:number|undefined, range=Infinity;
@@ -215,7 +220,8 @@ export function makeScene(host:HTMLElement) {
       rimColors.push(shade.r,shade.g,shade.b);
     }
     rim.setAttribute('color',new T.Float32BufferAttribute(rimColors,3));
-    island.add(new T.Mesh(rim,new T.MeshStandardMaterial({vertexColors:true,roughness:1,side:T.DoubleSide})));
+    rimMesh=new T.Mesh(rim,new T.MeshStandardMaterial({vertexColors:true,roughness:1,side:T.DoubleSide}));rimMesh.visible=!fields.field;
+    island.add(rimMesh);
     water=new T.ShaderMaterial({
       transparent:true,depthWrite:false,side:T.DoubleSide,
       uniforms:{time:{value:0},light:{value:1},level:{value:0},shore:{value:r}},
@@ -499,6 +505,12 @@ export function makeScene(host:HTMLElement) {
     const r=land.half;
     previewShift+=((preview?1:0)-previewShift)*Math.min(1,dt*4);
     const look=rig.update(dt,previewShift);
+    if(fields.field){
+      const away=camera.position.distanceTo(look);
+      fields.update(look,away,now);
+      const far=Math.max(250,Math.min(4000,away*4+300));
+      if(Math.abs(camera.far-far)>20){camera.far=far;camera.updateProjectionMatrix();}
+    }
     occluder.eye.value.copy(camera.position);occluder.focus.value.copy(look);
     if(meteor){
       camera.position.set(r*.8,r*1.18,r*(camera.aspect<1?3.9:2.95));
@@ -520,7 +532,7 @@ export function makeScene(host:HTMLElement) {
     sky.copy(night).lerp(dusk,Math.min(lit*2.8,1)).lerp(noon,lit).lerp(storm,cloud*.45).lerp(lightning,flash*.6)
       .lerp(ember,heat*(disaster?.kind==='eruption'?.55:.22));
     const fog=scene.fog as T.FogExp2;
-    fog.color.copy(sky);fog.density=islandFogDensity(distanceFromIsland,r,env);
+    fog.color.copy(sky);fog.density=islandFogDensity(distanceFromIsland,r,env)*(fields.field?.35:1);
     // 夜の深さ（0〜1）。月明かりは雲で弱まる。
     const dark=Math.max(0,1-light*1.6);
     moon.intensity=dark*1.25*(1-shadeCloud*.5);
@@ -848,7 +860,14 @@ export function makeScene(host:HTMLElement) {
     if(contactShadows){contactShadows.count=shadows;contactShadows.instanceMatrix.needsUpdate=true;}
     renderer.render(scene,camera);
   }
-  return {build,observe,draw,startMeteor,clearMeteor,setPreview(value:boolean){preview=value;},
+  /** マスターモードの広いフィールドを表示する（undefined で通常の島だけに戻す）。 */
+  function setField(field:Field|undefined){
+    fields.set(field);
+    fieldGround=field?{half:field.radius,height:(x:number,z:number)=>field.inIsland(x,z)?land.height(x,z):field.height(x,z),obstacles:land.obstacles}:undefined;
+    if(rimMesh)rimMesh.visible=!field;
+    if(!field&&camera.far!==250){camera.far=250;camera.updateProjectionMatrix();}
+  }
+  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,crowdCount:fields.crowd,setPreview(value:boolean){preview=value;},
     resetView(){rig.reset();},follow(id:number){rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
     get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
     /** 追尾中の生き物の家族：住む家と、その家の家族の人数。 */

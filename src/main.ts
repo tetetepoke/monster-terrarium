@@ -8,9 +8,21 @@ import { speciesGuide } from './species-guide';
 import { inspector } from './inspector';
 import { describeEvent } from './chronicle';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
-import { customNames, ecosystem, orderNames } from './ecosystem';
+import { customNames, ecosystem, orderNames, populationLimit } from './ecosystem';
 import { makeScene } from './scene';
-import { load, retire, save, type Snapshot } from './save';
+import { cloneToMaster, load, retire, save, type Snapshot, type Space } from './save';
+import { makeField } from './field';
+import { masterPanel, speedControl } from './master-panel';
+import { frameBudget, islandStep, regionStep, speedMeter } from './master-speed';
+import { masterDashboard } from './master-dashboard';
+import { masterWorlds } from './master-worlds';
+import { buildExport } from './export';
+import { makeZip } from './zip';
+import { addHistory, validHistory, worldStats } from './master-stats';
+import { yearLength } from './environment';
+import { makeRegions, type Regions } from './regions';
+/** マスターモード（P13）：管理者用の入口 `?master` から起動し、専用の保存領域を使う。 */
+const master=new URLSearchParams(location.search).has('master'), space:Space=master?'master':'world';
 
 function get<T extends HTMLElement>(id:string){return document.getElementById(id) as T;}
 const homeView=get<HTMLButtonElement>('home-view'), followLabel=get('following');
@@ -46,6 +58,16 @@ let settings=preset(0,randomSeed), snapshot:Snapshot|undefined, sim:ReturnType<t
 let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
 /** 閉じていた間の早送りの進み具合。 */
+let regions:Regions|undefined;
+/** 分岐した世界へ切り替え中（P13-08）。古い世界を書き込まないよう自動保存を止める。 */
+let switching=false;
+/** マスターモードの速度（P13-05）。開くたびに1倍から始める（保存しない）。 */
+let speed=1, speedUi:ReturnType<typeof speedControl>|undefined, lastDraw=0;
+const meter=speedMeter();
+/** 管理画面の計測（P13-07）：FPS、島の計算の歩数、地域の計算回数（直近1秒）。 */
+const perf={frames:0,steps:0,fps:0,stepsPerSecond:0,regionWork:0,at:0};
+/** 負荷の見張り（P13-10）：重いフレームが続いた回数。 */
+let heavy=0;
 let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
 function startCatchUp(gapMs:number){
   const plan=catchUpPlan(gapMs);
@@ -141,10 +163,10 @@ async function keepAwake(){
 }
 async function persist(){
   // 早送りの途中では保存しない（閉じても次回、元の時刻から早送りをやり直せるように）。
-  if(!snapshot||saving||catching||ending)return;
+  if(!snapshot||saving||catching||ending||switching)return;
   saving=true;
   snapshot.saved=Date.now();
-  try{await save(snapshot);}catch{notice('保存できませんでした。次の自動保存で再試行します。');}
+  try{await save(snapshot,false,space);}catch{notice('保存できませんでした。次の自動保存で再試行します。');}
   finally{saving=false;}
 }
 const dates=new Intl.DateTimeFormat('ja-JP',{month:'long',day:'numeric',weekday:'short'});
@@ -197,7 +219,16 @@ async function start(){
     // 観察の始めに、操作方法を数秒だけ表示する。
     hint.hidden=false;clearTimeout(gestureTimer);gestureTimer=window.setTimeout(()=>{hint.hidden=true;},7000);
   }
-  try{snapshot=await load();}catch{status.textContent='世界の保存データを読み込めません。ブラウザのストレージを確認してください。';return;}
+  if(master){
+    const badge=document.createElement('div');badge.id='master-badge';badge.textContent='MASTER MODE';
+    Object.assign(badge.style,{position:'fixed',left:'50%',top:'max(10px, env(safe-area-inset-top))',transform:'translateX(-50%)',zIndex:'30',padding:'3px 10px',borderRadius:'999px',background:'rgba(120,40,40,.82)',color:'#fff',font:'600 11px/1.4 system-ui',letterSpacing:'.12em',pointerEvents:'none'});
+    document.body.append(badge);
+  }
+  try{
+    // マスターモードは、まだ世界がなければ通常の世界を複製して始める（元の世界には書き込まない）。
+    if(master){const had=await load('master');snapshot=had??await cloneToMaster();if(!had&&snapshot)notice('通常の世界を複製してマスターモードを始めました（元の世界は変わりません）');}
+    else snapshot=await load();
+  }catch{status.textContent='世界の保存データを読み込めません。ブラウザのストレージを確認してください。';return;}
   status.textContent='';
   let previewRequest=0;
   function preview(){
@@ -215,6 +246,19 @@ async function start(){
     const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,sim.state.lobes);
     if(expanded)sim=ecosystem(snapshot.seed,land,snapshot.settings,sim.state);
     scene.observe(sim.state);
+    if(expanded){shownLand=land;applyField(land);}
+  }
+  /** マスターモード：保存した倍率でフィールドを広げて表示する（P13-02）。島が広がったら作り直す。 */
+  let shownLand:Parameters<typeof makeField>[2]|undefined;
+  function applyField(land:Parameters<typeof makeField>[2]){
+    if(!master||!snapshot||!sim)return;
+    const scale=sim.state.master?.scale??1;
+    const field=scale>1?makeField(snapshot.seed,snapshot.settings,land,scale):undefined;
+    scene.setField(field);
+    // 島の外の地域個体群（P13-03）。保存は state.master.regions（マスターの保存領域だけ）。
+    regions=field?makeRegions(snapshot.seed,snapshot.settings,field,sim.state.master?.regions):undefined;
+    if(regions&&sim.state.master)sim.state.master.regions=regions.state;
+    scene.setCrowd(regions?(x,z,range)=>regions!.near(x,z,range):undefined);
   }
   function observe(){
     if(!snapshot)return;
@@ -222,6 +266,33 @@ async function start(){
     const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,snapshot.state.lobes);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
+    if(master){
+      sim.state.master??={scale:1};
+      shownLand=land;applyField(land);
+      masterPanel(()=>sim?.state.master?.scale??1,scale=>{if(!sim||!shownLand)return;sim.state.master={...sim.state.master,scale};applyField(shownLand);void persist();},
+        {get:()=>regions?.state.density??1,set:v=>{regions?.setDensity(v);void persist();},capacity:()=>regions?.capacity(),outer:()=>regions?.totals().creatures});
+      speedUi=speedControl(value=>{speed=value;accumulator=0;});
+      if(sim.state.master&&!validHistory(sim.state.master.history))sim.state.master.history=[];
+      // 世界の保存と分岐（P13-08）。保存の前に今の状態を書き込む。
+      masterWorlds(()=>snapshot,async()=>{await persist();},notice,()=>{switching=true;},async()=>{
+        // Roblox用の書き出し（P13-09）：JSON をまとめた ZIP をダウンロードする。
+        if(!snapshot||!shownLand)return;
+        const stamp=new Date().toISOString().replace(/[-:]/g,'').slice(0,13), id=`${sim?.state.master?.branch?.from??'WORLD'}_${stamp}`;
+        const zip=makeZip(buildExport(snapshot,shownLand,id,regions));
+        const url=URL.createObjectURL(new Blob([zip.buffer as ArrayBuffer],{type:'application/zip'})), a=document.createElement('a');
+        a.href=url;a.download=`monster-terrarium-${id}.zip`;document.body.append(a);a.click();a.remove();
+        window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+        notice(`書き出しました（${(zip.length/1048576).toFixed(1)}MB）`);
+      });
+      masterDashboard({
+        stats:()=>sim&&snapshot?worldStats(sim.state,snapshot.settings,regions):undefined,
+        history:()=>sim?.state.master?.history??[],
+        density:()=>regions?.density()??[],
+        radius:()=>regions?Math.sqrt(sim?.state.master?.scale??1)*(shownLand?.half??36):(shownLand?.half??36),
+        yearSeconds:()=>snapshot?yearLength(snapshot.settings):1,
+        performance:()=>({fps:perf.fps,memory:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize,stepsPerSecond:perf.stepsPerSecond,regionWork:perf.regionWork,speed:meter.get(),target:speed})
+      });
+    }
     startCatchUp(Date.now()-snapshot.saved);
     setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;
     showGestures();
@@ -253,7 +324,7 @@ async function start(){
       const world=ecosystem(randomSeed,land,settings);
       const now=Date.now();
       const data:Snapshot={version:4,seed:randomSeed,settings:{...settings},born:now,saved:now,state:world.state};
-      try{await save(data,true);}catch{
+      try{await save(data,true,space);}catch{
         notice('世界を保存できませんでした。別のタブやストレージを確認してください。');create.disabled=false;inputs.forEach(input=>input.disabled=false);return;
       }
       snapshot=data;observe();notice('世界が誕生しました');
@@ -262,7 +333,7 @@ async function start(){
   const fallSeconds=2.6, impactSeconds=.9;
   let endingElapsed=0;
   async function finishWorld(active:Snapshot){
-    try{await retire(active);}catch{
+    try{await retire(active,space);}catch{
       ending=false;
       clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;
       scene.clearMeteor();
@@ -310,6 +381,37 @@ async function start(){
         quietUntil=Date.now()+8000;catching=undefined;accumulator=0;void persist();
       }
       scene.draw(now,daylight);
+      return;
+    }
+    if(master&&sim){
+      // 高速シミュレーション（P13-05）：固定の時間刻みで、1フレームに計算できる分だけ進める。追いつけない分は捨て、実測の倍率を表示する。
+      const step=islandStep(speed);
+      if(speed>0){
+        accumulator+=dt*speed;
+        const until=performance.now()+frameBudget(speed);
+        while(accumulator>=step&&performance.now()<until){sim.step(step,daylight);accumulator-=step;perf.steps++;}
+        accumulator=Math.min(accumulator,step*2);
+      }
+      meter.add(now,sim.state.elapsed);
+      // 安全装置（P13-10）：高速中に重いフレーム（0.25秒以上）が続く、またはメモリが上限に近づいたら、1倍に戻す。
+      const memory=(performance as Performance&{memory?:{usedJSHeapSize:number;jsHeapSizeLimit:number}}).memory;
+      heavy=speed>1&&dt>=.25?heavy+1:0;
+      if(speed>1&&(heavy>=8||memory&&memory.usedJSHeapSize>memory.jsHeapSizeLimit*.85)){
+        speed=1;accumulator=0;heavy=0;speedUi?.set(1);notice('負荷が高いため、速度を1倍に戻しました');
+      }
+      if(regions)regions.advance(sim,sim.state.elapsed,populationLimit(sim.state),speed>5?6:4,scene.following,regionStep(speed));
+      speedUi?.update(meter.get());
+      // 管理画面の計測と、グラフの履歴（シミュレーションの2分ごと）。
+      perf.frames++;
+      if(now-perf.at>=1000){const s=(now-perf.at)/1000;perf.fps=perf.frames/s;perf.stepsPerSecond=perf.steps/s;perf.regionWork=(regions?.takeWork()??0)/s;perf.frames=0;perf.steps=0;perf.at=now;}
+      const history=sim.state.master?.history;
+      if(history&&snapshot&&sim.state.elapsed-(history.at(-1)?.t??-1e9)>=120){
+        const st=worldStats(sim.state,snapshot.settings,regions);
+        addHistory(history,{t:sim.state.elapsed,total:st.total,species:st.species,civ:st.civilizations});
+      }
+      regrow();
+      // 描画なしの最大速度では、1秒に1回だけ描く。
+      if(speed!==Infinity||now-lastDraw>1000){lastDraw=now;scene.draw(now,daylight);}
       return;
     }
     accumulator+=dt;

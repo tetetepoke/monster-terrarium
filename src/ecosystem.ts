@@ -13,6 +13,8 @@ import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster,
 import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, archetypeByName, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
 import { MAX_LOBES, MAX_REACH, lobeKey, terrain, validLobes, type Lobe } from './world';
+import type { RegionState } from './regions';
+import type { HistoryPoint } from './master-stats';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
 import { bodyRadius, bodySize, foodDemand, waterOnly } from './animal-shape';
@@ -202,6 +204,8 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   lastClaim?:number; landGrowth?:number;
   /** 歩ける陸地の面積（m²）。住める数の上限に使う。 */
   landArea?:number;
+  /** マスターモード専用の設定（P13）。通常モードでは使わない。scale はフィールドの面積の倍率。 */
+  master?:{scale:number; regions?:RegionState; history?:HistoryPoint[]; branch?:{from:string; at:number}};
   /** 洞穴（段階10）。 */
   caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number;
   /** 家系の記録（PROJECT LIVING WORLD Phase 5）：個体ID→親・誕生・死亡・人生の出来事。亡くなったあとも残る。 */
@@ -328,6 +332,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   // 開拓した土地（段階10）：保存された広さに地形を合わせる（同じ地形オブジェクトを描画と共有するため、その場で書き換える）。
   if(!validLobes(state.lobes))state.lobes=undefined;
+  if(state.master!==undefined&&!(state.master&&Number.isFinite(state.master.scale)&&state.master.scale>=1&&state.master.scale<=1000))state.master=undefined;
   if((state.frontier??0)!==land.ring-land.base||lobeKey(state.lobes)!==lobeKey(land.lobes))
     Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes));
   state.landArea=land.landArea();
@@ -2349,5 +2354,43 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }
     }
   }
-  return {state,step};
+  /**
+   * マスターモード（P13-03）：島の縁にいる成体を1体、島の外のフィールドへ送り出す（島から取り除く）。
+   * お気に入り・子・集落の住人・追尾の対象（avoid）は送り出さない。送り出した個体の情報を返す。
+   */
+  function emigrate(avoid?:number):{genes:Genome;species:number;x:number;z:number}|undefined{
+    const kept=new Set((state.favorites??[]).map(f=>f.id));
+    const near=state.creatures.filter(c=>!kept.has(c.id)&&c.id!==avoid&&isAdult(c)&&c.home===undefined&&c.pen===undefined&&!c.hidden&&
+      Math.hypot(c.x,c.z)>land.edgeAt(Math.atan2(c.z,c.x))-6);
+    if(!near.length)return undefined;
+    const c=near[Math.floor(rng()*near.length)];
+    state.creatures.splice(state.creatures.indexOf(c),1);
+    return {genes:{...c.genes},species:c.species,x:c.x,z:c.z};
+  }
+  /**
+   * マスターモード（P13-03）：島の外の個体群から1体を島の縁へ迎え入れる。島にいない種族なら島の種族の一覧に加える。
+   */
+  function admit(genes:Genome,species:{id:number;name:string;born:number;ancestor:number|null},near:Point):number|undefined{
+    const radius=bodyRadius(genes), water=waterOnly(genes);
+    const fits=(x:number,z:number)=>water?land.swimmable(x,z):land.walkable(x,z,radius);
+    let spot:Point|undefined;
+    const angle=Math.atan2(near.z,near.x);
+    for(let i=0;i<40&&!spot;i++){const a=angle+(rng()-.5)*.6, r=land.edgeAt(a)-1-rng()*5, x=Math.cos(a)*r, z=Math.sin(a)*r;if(fits(x,z))spot={x,z};}
+    if(!spot)return undefined;
+    if(!state.species.some(sp=>sp.id===species.id&&sp.extinct===undefined)){
+      const old=state.species.find(sp=>sp.id===species.id);
+      if(old)old.extinct=undefined;
+      else addSpecies({id:species.id,key:speciesKey(genes),name:species.name,born:species.born,ancestor:species.ancestor,peak:1,arrived:state.elapsed},genes);
+    }
+    const id=state.nextId++;
+    state.creatures.push({...spot,id,genes:{...genes},hunger:.4,thirst:.3,fatigue:.3,age:lifeOf(genes)*.3,health:1,stress:0,alert:0,loneliness:0,
+      temperature:settings.temperature,fertility:0,action:'explore',angle:angle+Math.PI,moving:false,memory:{},nocturnal:rng()<.2,target:place(),rethink:0,
+      generation:state.history.generation,parents:[],offspring:0,cooldown:20,species:species.id});
+    return id;
+  }
+  /** マスターモード（P13-03）：島の外で生まれた種族の番号を、島の種族と重ならないよう記録する。 */
+  function registerSpecies(sp:{id:number;name:string;born:number;ancestor:number|null},genes:Genome){
+    rememberSpecies(archive,{...sp,key:speciesKey(genes),peak:1},genes);
+  }
+  return {state,step,emigrate,admit,registerSpecies,nextSpeciesId:()=>nextSpeciesId(archive),edgeAt:(a:number)=>land.edgeAt(a)};
 }

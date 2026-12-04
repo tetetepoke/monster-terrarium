@@ -7,7 +7,7 @@ import { yearLength } from './environment';
 const INK='#191919', MUTED='#666666';
 const age=(snapshot:{settings:Snapshot['settings']},elapsed:number)=>{const y=elapsed/yearLength(snapshot.settings), d=y*16;return y>=1?`${y.toFixed(y<10?1:0)}年`:`${d.toFixed(1)}日`;};
 
-export function masterWorlds(current:()=>Snapshot|undefined,flush:()=>Promise<void>,notice:(text:string)=>void,halt:()=>void){
+export function masterWorlds(current:()=>Snapshot|undefined,flush:()=>Promise<void>,notice:(text:string)=>void,halt:()=>void,exportWorld?:()=>Promise<void>){
   const button=document.createElement('button');
   button.type='button';button.id='master-worlds-button';button.textContent='世界';button.setAttribute('aria-label','世界の保存と分岐');
   Object.assign(button.style,{position:'fixed',left:'calc(max(12px, env(safe-area-inset-left)) + 148px)',top:'calc(max(12px, env(safe-area-inset-top)) + 48px)',right:'auto',bottom:'auto',width:'auto',height:'auto',margin:'0',zIndex:'30',
@@ -52,8 +52,14 @@ export function masterWorlds(current:()=>Snapshot|undefined,flush:()=>Promise<vo
       });
       row.append(text,branch,remove);list.append(row);
     }
+    // Roblox用の書き出し（P13-09）：今の世界をエンジンに依存しない JSON（ZIP）で保存する。
+    const out=document.createElement('div');out.style.cssText='margin-top:12px;display:flex;align-items:center;gap:8px';
+    const exp=btn('Roblox用に書き出す（ZIP）');const expNote=document.createElement('span');expNote.style.cssText=`font-size:11px;color:${MUTED}`;
+    expNote.textContent='地形チャンク・生物・遺伝・家系・建物・歴史';
+    exp.addEventListener('click',async()=>{if(!exportWorld)return;exp.disabled=true;exp.textContent='書き出し中…';try{await exportWorld();}catch{notice('書き出せませんでした');}exp.disabled=false;exp.textContent='Roblox用に書き出す（ZIP）';});
+    if(exportWorld){out.append(exp,expNote);}
     const close=btn('閉じる');close.style.cssText+=';margin-top:12px;width:100%';close.addEventListener('click',()=>dialog.close());
-    dialog.append(title,note,form,list,close);
+    dialog.append(title,note,form,list,out,close);
     title.focus();
   }
   /** 分岐の設定：環境の条件を変えて、保存した世界から新しい歴史を始める。 */

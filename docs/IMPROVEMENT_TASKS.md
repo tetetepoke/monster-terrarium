@@ -30,5 +30,5 @@
 | P13-06 | 時間指定実行 | ⬜ | |
 | P13-07 | 管理画面 | ✅ | 「管理」ボタン。`master-stats.ts`（純粋な集計・履歴）、`master-dashboard.ts`（経過・総数・種類・誕生・死亡・絶滅・新種・世代・植物・文明・地域・FPS・メモリ・計算量・倍率、生物数／多様性／文明のグラフ、密度の地図）。履歴は `state.master.history`（最大400点、間引いて全期間） |
 | P13-08 | 世界保存と分岐 | ✅ | 「世界」ボタン。`save.ts` の `saveWorld/listWorlds/loadWorld/deleteWorld/replaceMaster`（マスターのDBに `monsterTerrarium.saved.WORLD_001` …）。`master-branch.ts`：環境の条件（気温・湿度・食料・突然変異・進化速度・災害・季節）だけ変えて分岐。分岐前に今の世界を自動保存。削除は確認つき |
-| P13-09 | Roblox用エクスポート | ⬜ | |
+| P13-09 | Roblox用エクスポート | ✅ | 「世界」→「Roblox用に書き出す（ZIP）」。`src/export.ts`（純粋）、`src/zip.ts`（圧縮なし）。仕様は `docs/ROBLOX_EXPORT.md`。1000倍で7,660チャンク・17.7MB・約8秒（ヘッドレスChrome） |
 | P13-10 | 限界性能試験 | ⬜ | 実測値のみ報告する |

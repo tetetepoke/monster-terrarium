@@ -982,6 +982,21 @@ try {
       assert.ok(!BRANCH_FIELDS.includes('water')&&!BRANCH_FIELDS.includes('size'));
       assert.equal(branch.born,5000);assert.deepEqual(branch.state.master.branch,{from:'WORLD_001',at:rsim.state.elapsed});
       assert.equal(branch.state.creatures.length,rsim.state.creatures.length);
+      // Roblox用の書き出し（P13-09）：仕様どおりのファイルがそろい、地形はチャンクに分かれ、ZIP として読める。
+      const {buildExport,EXPORT_FORMAT}=await server.ssrLoadModule('/src/export.ts');
+      const {makeZip,crc32}=await server.ssrLoadModule('/src/zip.ts');
+      const exported={...source,state:{...JSON.parse(JSON.stringify(rsim.state)),master:{scale:100,regions:regions.state}}};
+      const files=buildExport(exported,rland,'WORLD_TEST',regions,0), manifest=JSON.parse(files.get('manifest.json'));
+      assert.equal(manifest.format,EXPORT_FORMAT);assert.equal(manifest.worldId,'WORLD_TEST');assert.equal(manifest.seed,rseed);
+      for(const f of ['species.json','creatures.json','populations.json','lineage.json','settlements.json','buildings.json','civilization.json','vegetation.json','history.json'])assert.ok(files.has(f),f);
+      assert.equal(manifest.chunk.count,manifest.chunk.index.length);assert.ok(manifest.chunk.count>50);
+      const first=JSON.parse(files.get(manifest.chunk.index[0].file));assert.equal(first.heights.length,manifest.chunk.heightSamples);assert.equal(first.surface.length,manifest.chunk.surfaceCells);
+      assert.equal(JSON.parse(files.get('creatures.json')).length,rsim.state.creatures.length);
+      const sp=JSON.parse(files.get('species.json'));assert.ok(sp.length>0&&sp.every(s=>typeof s.id==='number'&&(s.model===null||s.model.startsWith('mt.creature.'))));
+      assert.ok(JSON.parse(files.get('populations.json')).length>0);
+      const zip=makeZip(files), view=new DataView(zip.buffer,zip.byteOffset,zip.byteLength), end=zip.length-22;
+      assert.equal(view.getUint32(end,true),0x06054b50);assert.equal(view.getUint16(end+10,true),files.size,'ZIP lists every file');
+      assert.equal(crc32(new TextEncoder().encode('123456789')),0xcbf43926,'CRC-32 matches the standard check value');
     }
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {

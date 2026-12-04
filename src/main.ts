@@ -16,6 +16,8 @@ import { masterPanel, speedControl } from './master-panel';
 import { frameBudget, islandStep, regionStep, speedMeter } from './master-speed';
 import { masterDashboard } from './master-dashboard';
 import { masterWorlds } from './master-worlds';
+import { buildExport } from './export';
+import { makeZip } from './zip';
 import { addHistory, validHistory, worldStats } from './master-stats';
 import { yearLength } from './environment';
 import { makeRegions, type Regions } from './regions';
@@ -270,7 +272,16 @@ async function start(){
       speedUi=speedControl(value=>{speed=value;accumulator=0;});
       if(sim.state.master&&!validHistory(sim.state.master.history))sim.state.master.history=[];
       // 世界の保存と分岐（P13-08）。保存の前に今の状態を書き込む。
-      masterWorlds(()=>snapshot,async()=>{await persist();},notice,()=>{switching=true;});
+      masterWorlds(()=>snapshot,async()=>{await persist();},notice,()=>{switching=true;},async()=>{
+        // Roblox用の書き出し（P13-09）：JSON をまとめた ZIP をダウンロードする。
+        if(!snapshot||!shownLand)return;
+        const stamp=new Date().toISOString().replace(/[-:]/g,'').slice(0,13), id=`${sim?.state.master?.branch?.from??'WORLD'}_${stamp}`;
+        const zip=makeZip(buildExport(snapshot,shownLand,id,regions));
+        const url=URL.createObjectURL(new Blob([zip.buffer as ArrayBuffer],{type:'application/zip'})), a=document.createElement('a');
+        a.href=url;a.download=`monster-terrarium-${id}.zip`;document.body.append(a);a.click();a.remove();
+        window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+        notice(`書き出しました（${(zip.length/1048576).toFixed(1)}MB）`);
+      });
       masterDashboard({
         stats:()=>sim&&snapshot?worldStats(sim.state,snapshot.settings,regions):undefined,
         history:()=>sim?.state.master?.history??[],

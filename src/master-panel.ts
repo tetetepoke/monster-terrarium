@@ -1,6 +1,7 @@
 // マスターモードの管理パネル（P13）。今はフィールドの広さの設定だけ。管理画面（P13-07）でここに項目を足す。
 import { FIELD_SCALES, MAX_FIELD_SCALE, clampScale, performanceScale } from './field';
 import { DENSITY_MAX, DENSITY_MIN } from './regions';
+import { SPEEDS, speedLabel } from './master-speed';
 
 /** 個体数の目標（P13-04）。収容上限として密度に換算する。 */
 export const POPULATION_TARGETS=[1000,10000,50000,100000,500000,1000000] as const;
@@ -58,4 +59,18 @@ export function masterPanel(current:()=>number,choose:(scale:number)=>void,densi
   button.addEventListener('click',()=>{render();dialog.showModal();});
   document.body.append(button,dialog);
   return {button,dialog};
+}
+
+/** 速度の切り替え（P13-05）。目標の倍率と、実際に出ている倍率を並べて表示する。 */
+export function speedControl(choose:(speed:number)=>void){
+  const box=document.createElement('div');box.id='master-speed';
+  Object.assign(box.style,{position:'fixed',left:'max(12px, env(safe-area-inset-left))',top:'calc(max(12px, env(safe-area-inset-top)) + 84px)',zIndex:'30',
+    display:'flex',alignItems:'center',gap:'6px',padding:'4px 8px',borderRadius:'999px',background:'rgba(20,30,26,.72)',color:'#fff',font:'600 11px/1.3 system-ui'});
+  const select=document.createElement('select');select.setAttribute('aria-label','シミュレーションの速度');
+  Object.assign(select.style,{background:'transparent',color:'#fff',border:'0',font:'inherit',padding:'2px 0'});
+  SPEEDS.forEach((speed,i)=>{const o=new Option(speedLabel(speed),String(i));o.style.color='#000';if(speed===1)o.selected=true;select.add(o);});
+  const actual=document.createElement('span');actual.style.opacity='.8';
+  select.addEventListener('change',()=>choose(SPEEDS[Number(select.value)]));
+  box.append(select,actual);document.body.append(box);
+  return {update(real:number){actual.textContent=`実測 ${real>=100?Math.round(real).toLocaleString():real.toFixed(1)}倍`;}};
 }

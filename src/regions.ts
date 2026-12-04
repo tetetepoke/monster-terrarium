@@ -16,6 +16,8 @@ export const REGION=64;
 export const REGION_AREA_PER_CREATURE=40;
 /** 1回の計算で進める最大の時間（秒）。大きな時間は分けて進め、倍速でも結果が変わりにくいようにする。 */
 export const REGION_STEP=5;
+/** 高速シミュレーション（P13-05）で使う最大の時間刻み（秒）。1体あたりの変化率は小さいため、この刻みでも結果はほぼ変わらない。 */
+export const REGION_STEP_MAX=30;
 /** 収容上限の倍率の範囲（P13-04）。1で島と同じ密度。広いフィールドで少ない数も選べるよう下限は小さい。 */
 export const DENSITY_MIN=.005, DENSITY_MAX=100;
 
@@ -138,9 +140,14 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
   /** 1つの地域を dt 秒進める。 */
   function stepCell(i:Info,cell:Cell,dt:number,island:IslandLink){
     const pc=plantCap(i), ac=algaeCap(i);
-    cell.plants+=(.02*cell.plants*(1-cell.plants/Math.max(1,pc))+.05*pc/600)*dt;
+    // 植物：ロジスティック成長の厳密解で進める（時間刻みが大きくても同じ結果に近づく）。
+    const K=Math.max(1,pc), p0=Math.max(.01,cell.plants);
+    cell.plants=K/(1+(K/p0-1)*Math.exp(-.02*dt))+.05*pc/600*dt;
     cell.plants=Math.min(pc,Math.max(0,cell.plants));
-    let algae=ac*.8;
+    // 1回の刻みで起きる割合は、時間刻みに応じて 1-e^(-dt/τ) で決める。
+    const within=(tau:number)=>1-Math.exp(-dt/tau);
+    // 藻は時間に比例して育つ分だけ食べられる。
+    let algae=ac*.8*dt/REGION_STEP;
     const herb=cell.pops.filter(p=>speciesById.get(p.s)?.genes.diet!=='meat');
     const prey=herb.reduce((a,p)=>a+p.n,0);
     const landN=cell.pops.filter(p=>!waterOnly(speciesById.get(p.s)!.genes)).reduce((a,p)=>a+p.n,0);
@@ -153,19 +160,22 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       let fed=1;
       if(genes.diet==='meat'||genes.diet==='mixed'){
         // 捕食：獲物が多いほど狩りやすく、多すぎると飽和する。
-        const rate=.6*p.n*prey/(prey+20+p.n*4)*dt/120*(genes.diet==='mixed'?.5:1), kills=Math.min(rate,prey*.2);
+        const rate=.6*p.n*prey/(prey+20+p.n*4)*dt/120*(genes.diet==='mixed'?.5:1), kills=Math.min(rate,prey*within(25));
         let left=kills;
-        for(const h of herb){if(left<=0||h===p)continue;const take=Math.min(h.n*.2,left*h.n/Math.max(1e-6,prey));h.n-=take;left-=take;state.stats.deaths+=take;}
+        for(const h of herb){if(left<=0||h===p)continue;const take=Math.min(h.n*within(25),left*h.n/Math.max(1e-6,prey));h.n-=take;left-=take;state.stats.deaths+=take;}
         fed=Math.min(1,(kills-left)/Math.max(1e-6,need*(genes.diet==='mixed'?.5:1)));
       }
       if(genes.diet!=='meat'){
-        const share=need*(genes.diet==='mixed'?.5:1), pool=water?algae:cell.plants, eaten=Math.min(pool*.5,share);
+        const share=need*(genes.diet==='mixed'?.5:1), pool=water?algae:cell.plants, eaten=Math.min(pool*within(7),share);
         if(water)algae-=eaten;else cell.plants-=eaten;
         const part=eaten/Math.max(1e-6,share);
         fed=genes.diet==='mixed'?Math.min(1,(fed+part)/2):part;
       }
-      const cap=Math.max(.5,capOf(i,water)), crowd=(water?waterN:landN)/cap;
-      const births=p.n>=1.5?p.n*(2.2/life)*fed*(.4+genes.fertility*.6)*Math.max(0,1-crowd)*dt:0;
+      // 混み具合は同じ種族ほど強く効く（別の種族は3割）。違う暮らし方の種族が同じ地域で共存できる。
+      const cap=Math.max(.5,capOf(i,water)), crowd=(p.n+((water?waterN:landN)-p.n)*.3)/cap;
+      // 環境への合い方：寒い地域で寒さに弱い、暑い地域で暑さに弱いと増えにくい（地域ごとに強い種族が変わる）。
+      const fit=1-.6*Math.max(0,want.cold-p.g[iCold])-.6*Math.max(0,want.heat-p.g[iHeat]);
+      const births=p.n>=1.5?p.n*(2.2/life)*fed*fit*(.4+genes.fertility*.6)*Math.max(0,1-crowd)*dt:0;
       const deaths=p.n*(1/life)*(1+2.5*(1-fed)+Math.max(0,crowd-1))*dt;
       p.n=Math.max(0,p.n+births-deaths);
       state.stats.births+=births;state.stats.deaths+=deaths;
@@ -181,13 +191,15 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
         for(let k=0;k<p.g.length;k++)p.g[k]=Math.min(1,Math.max(0,p.g[k]));
       }
       // 移住：お腹がすいている・混み合っているほど隣の地域へ移る。
-      const leave=p.n*(.006+.03*(1-fed)+.015*Math.max(0,crowd-.7))*dt/10;
-      if(leave>.02&&p.n>1){
+      const leave=p.n*(1-Math.exp(-(.006+.03*(1-fed)+.015*Math.max(0,crowd-.7))*dt/10));
+      // 1体未満の移住は確率で1体として扱う（期待値は同じで、小さな数が消えない）。
+      const moving=leave>=1?leave:rng()<leave?1:0;
+      if(moving>0&&p.n>moving+.5){
         const options=neighbors(i).filter(o=>(water?o.water:o.land)>.08);
         if(options.length){
           const o=options[Math.floor(rng()*options.length)], target=cellOf(`${o.rx},${o.rz}`);
           if(target.plants===0&&!target.pops.length)target.plants=plantCap(o)*.5;
-          add(target,p.s,p.g,leave);p.n-=leave;
+          add(target,p.s,p.g,moving);p.n-=moving;
         }
       }
       // 種の分岐：基準から十分に離れた個体群は、新しい種族になる。
@@ -234,11 +246,11 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
   return {
     state,
     /** 島の時刻 until まで進める。budget（ミリ秒）を超えたら途中でやめ、次の呼び出しで続ける。 */
-    advance(island:IslandLink,until:number,islandLimit:number,budget=8,follow?:number){
+    advance(island:IslandLink,until:number,islandLimit:number,budget=8,follow?:number,step=REGION_STEP){
       seedFrom(island);
       const start=performance.now();
       while(state.t<until){
-        const dt=Math.min(REGION_STEP,until-state.t);
+        const dt=Math.min(Math.max(REGION_STEP,Math.min(REGION_STEP_MAX,step)),until-state.t);
         for(const [k,cell] of cells){const i=info.get(k)!;stepCell(i,cell,dt,island);if(!cell.pops.length&&cell.plants<=0)cells.delete(k);}
         state.t+=dt;
         if(state.t-exchangeAt>=30){exchangeAt=state.t;exchange(island,islandLimit,follow);census(island);}

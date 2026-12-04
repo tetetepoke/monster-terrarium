@@ -952,6 +952,18 @@ try {
       run(dense,360,999);run(sparse,360,999);
       assert.ok(dense.totals().creatures>sparse.totals().creatures*1.5,`Density raises the carrying capacity (${dense.totals().creatures} vs ${sparse.totals().creatures})`);
       assert.equal(genesOf(rsim.state.creatures[0].genes,new Array(27).fill(.5)).diet,rsim.state.creatures[0].genes.diet);
+      // 高速シミュレーション（P13-05）：地域を30秒刻みで進めても、5秒刻みと結果がほぼ同じ。
+      {
+        const base=JSON.stringify(regions.state), fine=makeRegions(rseed,rsettings,rfield,JSON.parse(base)), coarse=makeRegions(rseed,rsettings,rfield,JSON.parse(base));
+        const to=fine.state.t+3*3600, lim=limitOf(rsim.state);
+        while(!fine.advance(rsim,to,lim,1e9,undefined,5));while(!coarse.advance(rsim,to,lim,1e9,undefined,30));
+        const a=fine.totals().creatures, b=coarse.totals().creatures;
+        assert.ok(Math.abs(a-b)<=Math.max(10,a*.25),`Coarse steps keep the outcome (${a} vs ${b})`);
+      }
+      const {islandStep,regionStep,frameBudget,speedMeter,SPEEDS}=await server.ssrLoadModule('/src/master-speed.ts');
+      assert.equal(islandStep(1),.075);assert.equal(islandStep(1000),.35);assert.equal(regionStep(1000),30);assert.ok(frameBudget(Infinity)>frameBudget(1));
+      assert.ok(SPEEDS.includes(0)&&SPEEDS.includes(1000)&&SPEEDS.includes(Infinity));
+      const m=speedMeter();m.add(0,0);m.add(1000,50);assert.equal(m.get(),50);
     }
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {

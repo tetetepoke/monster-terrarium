@@ -12,7 +12,8 @@ import { customNames, ecosystem, orderNames, populationLimit } from './ecosystem
 import { makeScene } from './scene';
 import { cloneToMaster, load, retire, save, type Snapshot, type Space } from './save';
 import { makeField } from './field';
-import { masterPanel } from './master-panel';
+import { masterPanel, speedControl } from './master-panel';
+import { frameBudget, islandStep, regionStep, speedMeter } from './master-speed';
 import { makeRegions, type Regions } from './regions';
 /** マスターモード（P13）：管理者用の入口 `?master` から起動し、専用の保存領域を使う。 */
 const master=new URLSearchParams(location.search).has('master'), space:Space=master?'master':'world';
@@ -52,6 +53,9 @@ let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
 /** 閉じていた間の早送りの進み具合。 */
 let regions:Regions|undefined;
+/** マスターモードの速度（P13-05）。開くたびに1倍から始める（保存しない）。 */
+let speed=1, speedUi:ReturnType<typeof speedControl>|undefined, lastDraw=0;
+const meter=speedMeter();
 let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
 function startCatchUp(gapMs:number){
   const plan=catchUpPlan(gapMs);
@@ -254,6 +258,7 @@ async function start(){
       shownLand=land;applyField(land);
       masterPanel(()=>sim?.state.master?.scale??1,scale=>{if(!sim||!shownLand)return;sim.state.master={...sim.state.master,scale};applyField(shownLand);void persist();},
         {get:()=>regions?.state.density??1,set:v=>{regions?.setDensity(v);void persist();},capacity:()=>regions?.capacity(),outer:()=>regions?.totals().creatures});
+      speedUi=speedControl(value=>{speed=value;accumulator=0;});
     }
     startCatchUp(Date.now()-snapshot.saved);
     setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;
@@ -345,11 +350,27 @@ async function start(){
       scene.draw(now,daylight);
       return;
     }
+    if(master&&sim){
+      // 高速シミュレーション（P13-05）：固定の時間刻みで、1フレームに計算できる分だけ進める。追いつけない分は捨て、実測の倍率を表示する。
+      const step=islandStep(speed);
+      if(speed>0){
+        accumulator+=dt*speed;
+        const until=performance.now()+frameBudget(speed);
+        while(accumulator>=step&&performance.now()<until){sim.step(step,daylight);accumulator-=step;}
+        accumulator=Math.min(accumulator,step*2);
+      }
+      meter.add(now,sim.state.elapsed);
+      if(regions)regions.advance(sim,sim.state.elapsed,populationLimit(sim.state),speed>5?6:4,scene.following,regionStep(speed));
+      speedUi?.update(meter.get());
+      regrow();
+      // 描画なしの最大速度では、1秒に1回だけ描く。
+      if(speed!==Infinity||now-lastDraw>1000){lastDraw=now;scene.draw(now,daylight);}
+      return;
+    }
     accumulator+=dt;
     while(accumulator>=.075){
       sim?.step(.075,daylight);accumulator-=.075;
     }
-    if(regions&&sim)regions.advance(sim,sim.state.elapsed,populationLimit(sim.state),4,scene.following);
     regrow();
     scene.draw(now,snapshot?daylight:.94);
   }

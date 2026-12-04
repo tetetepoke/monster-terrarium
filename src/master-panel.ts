@@ -72,5 +72,7 @@ export function speedControl(choose:(speed:number)=>void){
   const actual=document.createElement('span');actual.style.opacity='.8';
   select.addEventListener('change',()=>choose(SPEEDS[Number(select.value)]));
   box.append(select,actual);document.body.append(box);
-  return {update(real:number){actual.textContent=`実測 ${real>=100?Math.round(real).toLocaleString():real.toFixed(1)}倍`;}};
+  return {update(real:number){actual.textContent=`実測 ${real>=100?Math.round(real).toLocaleString():real.toFixed(1)}倍`;},
+    /** 画面の選択を外から変える（負荷が高いときの自動の減速）。 */
+    set(speed:number){const i=SPEEDS.indexOf(speed as typeof SPEEDS[number]);if(i>=0)select.value=String(i);}};
 }

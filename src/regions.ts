@@ -18,6 +18,8 @@ export const REGION_AREA_PER_CREATURE=40;
 export const REGION_STEP=5;
 /** 高速シミュレーション（P13-05）で使う最大の時間刻み（秒）。1体あたりの変化率は小さいため、この刻みでも結果はほぼ変わらない。 */
 export const REGION_STEP_MAX=30;
+/** 同じ種族から新しい種族が分かれる最短の間隔（秒）。 */
+export const SPLIT_GAP=1800;
 /** 収容上限の倍率の範囲（P13-04）。1で島と同じ密度。広いフィールドで少ない数も選べるよう下限は小さい。 */
 export const DENSITY_MIN=.005, DENSITY_MAX=100;
 
@@ -134,6 +136,7 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
     }
   }
   const mutation=mutationChance(settings.mutation)*.04;
+  const lastSplit=new Map<number,number>();
   /** 地域の環境に合う方向（寒さ・暑さ・水への強さ）。 */
   const optimum=(i:Info)=>({cold:Math.min(1,i.cold*1.2+(settings.temperature<5?.5:0)),heat:Math.min(1,i.heat*1.2+(settings.temperature>30?.5:0)),aquatic:Math.min(1,i.wet+i.water*.5)});
   const iCold=KEYS.indexOf('cold'), iHeat=KEYS.indexOf('heat'), iAqua=KEYS.indexOf('aquatic');
@@ -203,7 +206,9 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
         }
       }
       // 種の分岐：基準から十分に離れた個体群は、新しい種族になる。
-      if(p.n>=6&&geneticDistance(genesOf(sp.genes,p.g),sp.genes)>SPECIATION){
+      // 同じ種族からの分岐は30分（シミュレーション秒）に1回まで。地域ごとに一斉に分かれて種族が細切れになるのを防ぐ。
+      if(p.n>=6&&island.state.elapsed-(lastSplit.get(sp.id)??-1e9)>=SPLIT_GAP&&geneticDistance(genesOf(sp.genes,p.g),sp.genes)>SPECIATION){
+        lastSplit.set(sp.id,island.state.elapsed);
         const id=Math.max(island.nextSpeciesId(),...state.species.map(s=>s.id+1));
         const next:RegionSpecies={id,name:speciesName(id,seed),born:island.state.elapsed,ancestor:sp.id,genes:genesOf(sp.genes,p.g)};
         state.species.push(next);speciesById.set(id,next);island.registerSpecies(next,next.genes);

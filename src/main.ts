@@ -66,6 +66,8 @@ let speed=1, speedUi:ReturnType<typeof speedControl>|undefined, lastDraw=0;
 const meter=speedMeter();
 /** 管理画面の計測（P13-07）：FPS、島の計算の歩数、地域の計算回数（直近1秒）。 */
 const perf={frames:0,steps:0,fps:0,stepsPerSecond:0,regionWork:0,at:0};
+/** 負荷の見張り（P13-10）：重いフレームが続いた回数。 */
+let heavy=0;
 let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
 function startCatchUp(gapMs:number){
   const plan=catchUpPlan(gapMs);
@@ -391,6 +393,12 @@ async function start(){
         accumulator=Math.min(accumulator,step*2);
       }
       meter.add(now,sim.state.elapsed);
+      // 安全装置（P13-10）：高速中に重いフレーム（0.25秒以上）が続く、またはメモリが上限に近づいたら、1倍に戻す。
+      const memory=(performance as Performance&{memory?:{usedJSHeapSize:number;jsHeapSizeLimit:number}}).memory;
+      heavy=speed>1&&dt>=.25?heavy+1:0;
+      if(speed>1&&(heavy>=8||memory&&memory.usedJSHeapSize>memory.jsHeapSizeLimit*.85)){
+        speed=1;accumulator=0;heavy=0;speedUi?.set(1);notice('負荷が高いため、速度を1倍に戻しました');
+      }
       if(regions)regions.advance(sim,sim.state.elapsed,populationLimit(sim.state),speed>5?6:4,scene.following,regionStep(speed));
       speedUi?.update(meter.get());
       // 管理画面の計測と、グラフの履歴（シミュレーションの2分ごと）。

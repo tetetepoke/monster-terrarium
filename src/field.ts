@@ -74,22 +74,24 @@ export function makeField(seed:number,settings:Settings,island:IslandLand,scale:
   const wild=(x:number,z:number)=>{
     const continent=fbm(s,x/180,z/180,4), hills=fbm(s+7,x/34,z/34,4), basin=fbm(s+13,x/90,z/90,3);
     let h=(continent-.42-wet*.2)*9*(.5+relief)+(hills-.5)*3.2*relief;
-    if(basin<.32+wet*.12)h-=(.32+wet*.12-basin)*14;
+    const ridge=Math.max(0,fbm(s+19,x/74,z/74,3)-.53);
+    h+=ridge*34*(.45+relief);
+    if(basin<.38+wet*.12)h-=(.38+wet*.12-basin)*18;
     // 川：ノイズの尾根に沿って細い谷を刻む。
     // 谷の深さは中心から離れるほどなめらかに浅くなる（段差を作らない）。
-    const r=Math.abs(fbm(s+29,x/120,z/120,3)-.5), k=smooth(1-r/.03);
+    const r=Math.abs(fbm(s+29,x/92,z/92,3)-.5), k=smooth(1-r/.045);
     if(k>0&&h>-.5)h-=(h+.5)*k;
     return h;
   };
-  const isRiver=(x:number,z:number)=>Math.abs(fbm(s+29,x/120,z/120,3)-.5)<.02;
+  const isRiver=(x:number,z:number)=>Math.abs(fbm(s+29,x/92,z/92,3)-.5)<.02;
   /** 地点の高さ。元の島の上は島の地形そのもの、縁から SEAM の幅でなめらかに新しい地形へ移る。 */
   const height=(x:number,z:number)=>{
     const d=Math.hypot(x,z), edge=island.edgeAt(Math.atan2(z,x)), out=d-edge;
-    const near=island.baseHeight(x,z);
-    if(out<=0)return near;
+    if(out<=0)return island.baseHeight(x,z);
     // 島のまわり（80m）は陸地が続きやすいよう少し持ち上げ、生き物が外へ渡っていける。
     const lift=(1-smooth(out/80))*1.4;
-    let h=out>=SEAM?wild(x,z)+lift:near+(wild(x,z)+lift-near)*smooth(out/SEAM);
+    let h=wild(x,z)+lift;
+    if(out<SEAM){const near=island.baseHeight(x,z);h=near+(h-near)*smooth(out/SEAM);}
     // 外縁の崖：最後の24mで海へ落ちる。
     const rim=radius-d;
     if(rim<24)h=h*smooth(rim/24)+(-4)*(1-smooth(rim/24));
@@ -100,14 +102,14 @@ export function makeField(seed:number,settings:Settings,island:IslandLand,scale:
   /** 地表の種類。 */
   const surfaceAt=(x:number,z:number,h=height(x,z)):Surface=>{
     if(inIsland(x,z))return 'island';
-    if(h<=WATER_LEVEL)return radius-Math.hypot(x,z)<60||h<-3?'sea':isRiver(x,z)?'river':'lake';
+    if(h<=WATER_LEVEL)return radius-Math.hypot(x,z)<24?'sea':isRiver(x,z)?'river':'lake';
     if(h<.15)return 'beach';
-    const temp=warm-h*.04+(fbm(s+41,x/260,z/260,2)-.5)*.5, moist=damp+(fbm(s+53,x/200,z/200,2)-.5)*.6;
+    const temp=warm-h*.04+(fbm(s+41,x/260,z/260,2)-.5)*.5, moist=damp+(fbm(s+53,x/55,z/55,3)-.5)*.85;
     if(h>5.5)return temp<.35?'snow':'rock';
     if(temp<.25)return 'snow';
     if(moist<.3&&temp>.55)return 'desert';
     if(moist>.8&&h<1.2)return 'swamp';
-    return moist>.55?'forest':'grass';
+    return moist>.46?'forest':'grass';
   };
   const cache=new Map<string,Chunk>();
   /** チャンクを作る（または覚えているものを返す）。古いものから捨て、上限を超えない。 */

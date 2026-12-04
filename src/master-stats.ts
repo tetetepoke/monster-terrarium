@@ -1,5 +1,5 @@
 // マスターモードの管理画面の数値（P13-07）。描画に依存しない純粋な集計。
-import type { State } from './ecosystem';
+import { capacity, populationLimit, type State } from './ecosystem';
 import type { Regions } from './regions';
 import { worldAge, yearLength } from './environment';
 import type { Settings } from './world';
@@ -7,6 +7,7 @@ import type { Settings } from './world';
 export type WorldStats={
   years:number; days:number; island:number; outer:number; total:number; species:number;
   births:number; deaths:number; extinct:number; newSpecies:number; generation:number;
+  limit:number; carryingCapacity:number;
   plants:number; trees:number; civilizations:number; regions:number;
 };
 /** グラフ用の履歴の1点（シミュレーション秒 t の時点）。 */
@@ -32,6 +33,7 @@ export function worldStats(state:State,settings:Settings,regions?:Regions):World
   return {
     years:state.elapsed/yearLength(settings), days:age.days,
     island:state.creatures.length, outer:outer?.creatures??0, total:state.creatures.length+(outer?.creatures??0),
+    limit:populationLimit(state)+(regions?.capacity()??0), carryingCapacity:capacity(state,settings)+(regions?.carryingCapacity()??0),
     species:alive.size, births:Math.round(state.history.births+(regions?.state.stats.births??0)),
     deaths:Math.round(state.history.deaths+(regions?.state.stats.deaths??0)), extinct, newSpecies:fresh,
     generation:state.history.generation, plants:state.food.length+(outer?.plants??0), trees:state.trees?.length??0,

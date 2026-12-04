@@ -93,7 +93,7 @@ function announce(){
       civic.type==='friendship'?`「${townOf(civic.id)}」と「${townOf(civic.other)}」が親しくなりました`:
       civic.type==='raid'?`「${townOf(civic.id)}」の者が「${townOf(civic.other)}」の蓄えを奪いました`:
       civic.type==='custom'?`「${townOf(civic.other)}」の${customNames[civic.custom!]}が「${townOf(civic.id)}」に伝わりました`:
-      civic.type==='frontier'?(civic.species!==undefined?`種族「${nameOf(civic.species)}」が新しい土地を切り開きました（島が広がりました）`:'海辺に新しい土地が現れました（島が広がりました）'):
+      civic.type==='frontier'?(civic.species!==undefined?`種族「${nameOf(civic.species)}」が新しい土地を切り開きました（島が広がりました）`:'エサを求めた生き物たちが、新しい土地へ踏み出しました（島が広がりました）'):
       civic.type==='cave'?`種族「${nameOf(civic.species)}」が丘に洞穴を掘りました`:
       civic.type==='weapons'?`種族「${nameOf(civic.species)}」が木と石で武器を作りました`:
       civic.type==='cooking'?`種族「${nameOf(civic.species)}」が獲物を火で焼いて食べるようになりました`:
@@ -204,22 +204,22 @@ async function start(){
     cancelAnimationFrame(previewRequest);
     previewRequest=requestAnimationFrame(()=>scene.build(randomSeed,settings));
   }
-  let builtFrontier=0;
+  let builtFrontier=0, builtGrowth=0;
   let builtMarks:Snapshot['state']['landMarks'];
   /** 開拓で島が広がったら、地形の描画を作り直す（段階10）。 */
   function regrow(){
     if(!sim||!snapshot)return;
-    const expanded=(sim.state.frontier??0)!==builtFrontier;
+    const expanded=(sim.state.frontier??0)!==builtFrontier||(sim.state.landGrowth??0)!==builtGrowth;
     if(!expanded&&sim.state.landMarks===builtMarks)return;
-    builtFrontier=sim.state.frontier??0;builtMarks=sim.state.landMarks;
-    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks);
+    builtFrontier=sim.state.frontier??0;builtMarks=sim.state.landMarks;builtGrowth=sim.state.landGrowth??0;
+    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,sim.state.lobes);
     if(expanded)sim=ecosystem(snapshot.seed,land,snapshot.settings,sim.state);
     scene.observe(sim.state);
   }
   function observe(){
     if(!snapshot)return;
-    builtFrontier=snapshot.state.frontier??0;builtMarks=snapshot.state.landMarks;
-    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks);
+    builtFrontier=snapshot.state.frontier??0;builtMarks=snapshot.state.landMarks;builtGrowth=snapshot.state.landGrowth??0;
+    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,snapshot.state.lobes);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     startCatchUp(Date.now()-snapshot.saved);

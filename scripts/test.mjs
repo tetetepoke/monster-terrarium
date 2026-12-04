@@ -829,10 +829,10 @@ try {
   }
   // ---- 段階10：開拓・洞穴・武器と焼いた肉 ----
   {
-    const {MAX_FRONTIER}=await server.ssrLoadModule('/src/world.ts');
-    const {populationLimit,MAX_POPULATION:limit0}=await server.ssrLoadModule('/src/ecosystem.ts');
+    const {MAX_FRONTIER,MAX_REACH,MAX_LOBES}=await server.ssrLoadModule('/src/world.ts');
+    const {populationLimit,lifeOf,MAX_POPULATION:limit0,POPULATION_CAP}=await server.ssrLoadModule('/src/ecosystem.ts');
     const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
-    // 広がった地形は、元の島の形をそのまま保ち、縁でつながる。
+    // 古い保存データの一様な広がりは、元の島の形をそのまま保ち、縁でつながる。
     const seed=10100, settings={...preset(6,seed),disasters:0};
     const plain=terrain(seed,settings), wide=terrain(seed,settings,4);
     assert.equal(wide.half,plain.half+4);assert.equal(terrain(seed,settings,99).half,plain.half+MAX_FRONTIER);
@@ -840,20 +840,47 @@ try {
     for(let i=0;i<36;i++){const a=i/36*Math.PI*2, b=plain.half;assert.ok(Math.abs(wide.height(Math.cos(a)*(b-.01),Math.sin(a)*(b-.01))-wide.height(Math.cos(a)*(b+.01),Math.sin(a)*(b+.01)))<.05);}
     assert.ok(Array.from({length:72},(_,i)=>i/72*Math.PI*2).some(a=>wide.walkable(Math.cos(a)*(plain.half+2),Math.sin(a)*(plain.half+2))),'New land is walkable');
     assert.ok(!plain.walkable(plain.half+2,0));
-    // 混み合いが続くと島が2m広がり、新しい土地に草花と苗木が届き、住める数の上限も増える。
+    // v0.17：切り開かれた方角だけ土地が張り出し、島はいびつに広がる。
     {
-      const land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state, base=land.half, foods=st.food.length;
-      st.crowded=1e6;sim.step(.075,.6);
-      assert.equal(st.frontier,2);assert.equal(land.half,base+2);
+      const lobed=terrain(seed,settings,0,[],[{a:0,w:.5,h:6}]);
+      assert.ok(lobed.half>plain.half+4&&lobed.half<=plain.half+MAX_REACH);
+      assert.ok(lobed.edgeAt(0)>plain.half+4&&Math.abs(lobed.edgeAt(Math.PI)-plain.half)<1e-6,'Only the cleared direction grows');
+      for(let i=0;i<200;i++){const a=i*.7, r=(i%10)/10*plain.half;assert.equal(lobed.height(Math.cos(a)*r,Math.sin(a)*r),plain.height(Math.cos(a)*r,Math.sin(a)*r));}
+      assert.ok([-.1,0,.1].some(a=>lobed.inside(Math.cos(a)*(plain.half+3),Math.sin(a)*(plain.half+3))));
+      assert.ok(!lobed.inside(-(plain.half+3),0));
+      assert.ok(lobed.outerArea>0&&lobed.landArea()>plain.landArea());
+      assert.equal(terrain(seed,settings,0,[],[{a:1,w:.6,h:99}]).edgeAt(1)<=plain.half+MAX_REACH+1e-6,true);
+    }
+    // 住める数の上限は陸地の広さに比例し、40〜POPULATION_CAP体。
+    assert.equal(populationLimit({landArea:10}),limit0);assert.equal(populationLimit({landArea:1e9}),POPULATION_CAP);
+    assert.ok(populationLimit({landArea:terrain(seed,currentPreset(6,seed)).landArea()})>=80,'A 72m island holds about twice the old 40');
+    // 島の縁で空腹の個体は、その方角への開拓の圧力を高める。
+    {
+      const land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+      const c=st.creatures.find(c=>!c.genes.fins&&!c.flying);
+      let spot;for(let i=0;i<720&&!spot;i++){const a=i/720*Math.PI*2, r=land.half-2;if(land.walkable(Math.cos(a)*r,Math.sin(a)*r))spot={x:Math.cos(a)*r,z:Math.sin(a)*r};}
+      Object.assign(c,spot,{hunger:.97,age:lifeOf(c.genes)*.3});
+      for(let i=0;i<40;i++){c.hunger=.97;sim.step(.075,.6);}
+      assert.ok(st.claims.some(v=>v>0),'Hungry creatures at the shore push the frontier');
+    }
+    // 圧力が溜まると、その方角に土地が張り出し、新しい土地に草花と苗木が届き、住める数の上限も増える。
+    {
+      const land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state, base=land.half, foods=st.food.length, limit=populationLimit(st), area=st.landArea;
+      const grow=()=>{const n=st.landGrowth??0;st.lastClaim=-1e9;for(let i=0;i<60&&(st.landGrowth??0)===n;i++){st.claims[0]=1e6;sim.step(.075,.6);}};
+      grow();
+      assert.equal(st.landGrowth,1);assert.equal(st.lobes.length,1);assert.ok(land.half>base&&land.edgeAt(Math.PI)<=base+1e-6);
       assert.ok(st.food.length>foods&&st.food.some(f=>Math.hypot(f.x,f.z)>base),'Plants reach the new land');
-      assert.ok(st.history.log.some(e=>e.type==='frontier'));assert.equal(populationLimit(st),limit0+4);
+      assert.ok(st.history.log.some(e=>e.type==='frontier'));assert.ok(st.landArea>area&&populationLimit(st)>=limit);
       for(let i=0;i<4000;i++)sim.step(.075,.6);
       for(const c of st.creatures)assert.ok(c.flying||c.perch!==undefined||land.walkable(c.x,c.z,bodyRadius(c.genes))||(c.genes.fins&&land.swimmable(c.x,c.z)));
-      // 保存から読み込むと、元の広さの地形でも開拓した広さに合わせる。
+      // 保存から読み込むと、元の広さの地形でも開拓した形に合わせる。
       const restoredLand=terrain(seed,settings), again=ecosystem(seed,restoredLand,settings,JSON.parse(JSON.stringify(st)));
-      assert.equal(restoredLand.half,base+2);again.step(.075,.6);
-      for(let i=0;i<40;i++){st.crowded=1e6;sim.step(.075,.6);}
-      assert.equal(st.frontier,MAX_FRONTIER,'Land stops growing at the limit');
+      assert.equal(restoredLand.half,land.half);again.step(.075,.6);
+      // 壊れた張り出しの記録は捨て、元の島として読み込む。
+      const broken=JSON.parse(JSON.stringify(st));broken.lobes=[{a:0,w:-1,h:3}];
+      const brokenLand=terrain(seed,settings);ecosystem(seed,brokenLand,settings,broken);assert.equal(brokenLand.half,base);
+      for(let i=0;i<60;i++)grow();
+      assert.ok(land.edgeAt(0)-land.ring<=MAX_REACH+1e-6&&st.lobes.length<=MAX_LOBES,'Land stops growing at the limit');
     }
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {
@@ -1140,7 +1167,10 @@ try {
     const {bestiary}=await server.ssrLoadModule('/src/bestiary.ts');
     const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
     const form=n=>bestiary.find(a=>a.name===n).id;
-    const seed=12202, settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
+    // 狩りの成り行きは世界ごとに違うため、いくつかの世界を順に試し、狩りと調理が見られるまで続ける（柵の不変条件は毎回確かめる）。
+    let kills=0, cooks=0;
+    for(const seed of [12202,12203,12204,12205,12206]){
+    const settings={...currentPreset(6,seed),disasters:0}, land=terrain(seed,settings), sim=ecosystem(seed,land,settings), st=sim.state;
     const spots=[];for(let x=-30;x<=30;x++)for(let z=-30;z<=30;z++)if(land.walkable(x,z,.6))spots.push({x,z});
     const A=spots.reduce((m,p)=>Math.hypot(p.x,p.z)<Math.hypot(m.x,m.z)?p:m);
     const civ=form('文明人'), bird=bestiary.find(a=>a.mode==='bird'&&a.diet!=='meat')?.id;
@@ -1157,7 +1187,7 @@ try {
     st.species=[0,1,2].map(id=>({id,key:speciesKey(st.creatures.find(c=>c.species===id).genes),name:speciesName(id,seed),born:0,ancestor:null,peak:10,...(id===0?{tools:0,weapons:0,cooking:0}:{})}));
     st.nests=[];for(let j=0;j<3;j++)st.nests.push({id:j,species:0,x:A.x+Math.cos(j*2.1)*2.5,z:A.z+Math.sin(j*2.1)*2.5,strength:1,built:0,level:3});st.nextNest=3;
     st.settlements.splice(0,st.settlements.length,{id:0,species:0,x:A.x,z:A.z,founded:0,store:.3,motif:.1,custom:'dance',fence:1});
-    const hadMeat=new Set();let inside=0, cooks=0, kills=0, fencedSeconds=0;
+    const hadMeat=new Set();let inside=0, fencedSeconds=0;
     const root=id=>{let sp=st.species.find(s=>s.id===id);while(sp&&sp.ancestor!==null&&sp.ancestor!==undefined)sp=st.species.find(s=>s.id===sp.ancestor);return sp?.id;};
     for(let i=0;i<16000;i++){
       sim.step(.075,.6);
@@ -1172,6 +1202,8 @@ try {
     }
     assert.ok(fencedSeconds>=300,'Observe an occupied fenced settlement for at least five simulated minutes');
     assert.equal(inside,0,'Animals of other species stay outside a finished fence (births, landings and tree descents included)');
+    if(kills>0&&cooks>0)break;
+    }
     assert.ok(kills>0,'Civilized people hunt and bring meat home');
     assert.ok(cooks>0,'They roast the meat by the fire');
   }

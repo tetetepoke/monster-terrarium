@@ -98,3 +98,51 @@ export async function cloneToMaster(){
   await save(copy,true,'master');
   return copy;
 }
+
+/** 保存した世界（P13-08）。マスターの保存領域にだけ置く。 */
+export type SavedWorld={id:string; label:string; created:number; elapsed:number; snapshot:Snapshot};
+const worldKey=(id:string)=>`${prefix}saved.${id}`;
+async function masterStore(mode:IDBTransactionMode){return (await db('master')).transaction('snapshots',mode).objectStore('snapshots');}
+const request=<T>(r:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+
+/** 保存した世界の一覧（新しい順）。中身（snapshot）は含めない。 */
+export async function listWorlds(){
+  const store=await masterStore('readonly');
+  const keys=(await request(store.getAllKeys())).filter((k):k is string=>typeof k==='string'&&k.startsWith(`${prefix}saved.`));
+  const list:Omit<SavedWorld,'snapshot'>[]=[];
+  for(const key of keys){
+    const w=await request((await masterStore('readonly')).get(key)) as SavedWorld|undefined;
+    if(w&&readable(w.snapshot))list.push({id:w.id,label:w.label,created:w.created,elapsed:w.elapsed});
+  }
+  return list.sort((a,b)=>b.created-a.created);
+}
+/** 世界を名前をつけて保存する。番号は WORLD_001 から順に振る。 */
+export async function saveWorld(snapshot:Snapshot,label:string){
+  const copy:Snapshot=JSON.parse(JSON.stringify(snapshot));
+  if(!valid(copy))throw new Error('Invalid world');
+  const used=(await listWorlds()).map(w=>Number(w.id.replace('WORLD_',''))).filter(Number.isFinite);
+  const id=`WORLD_${String(Math.max(0,...used)+1).padStart(3,'0')}`;
+  const store=await masterStore('readwrite');
+  await request(store.put({id,label:label.slice(0,60)||id,created:Date.now(),elapsed:copy.state.elapsed,snapshot:copy},worldKey(id)));
+  return id;
+}
+export async function loadWorld(id:string){
+  const w=await request((await masterStore('readonly')).get(worldKey(id))) as SavedWorld|undefined;
+  return w&&readable(w.snapshot)?migrate(w.snapshot):undefined;
+}
+/** 保存した世界を消す（呼び出し側で確認を取る）。 */
+export async function deleteWorld(id:string){await request((await masterStore('readwrite')).delete(worldKey(id)));}
+/**
+ * マスターモードの今の世界を差し替える（分岐の開始）。今の世界は「直前の保存」に残る。通常の保存には触れない。
+ */
+export async function replaceMaster(snapshot:Snapshot){
+  const copy:Snapshot=JSON.parse(JSON.stringify(snapshot));
+  if(!valid(copy))throw new Error('Invalid world');
+  const tx=(await db('master')).transaction('snapshots','readwrite'), store=tx.objectStore('snapshots');
+  return new Promise<void>((resolve,reject)=>{
+    const get=store.get(current);
+    get.onsuccess=()=>{if(readable(get.result))store.put(get.result,previous);store.put(copy,current);};
+    tx.oncomplete=()=>resolve();
+    tx.onabort=()=>reject(tx.error??new Error('Could not replace the master world'));
+  });
+}

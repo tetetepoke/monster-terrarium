@@ -973,6 +973,15 @@ try {
       assert.ok(hist.length<=HISTORY_MAX&&hist[0].t===0&&hist[hist.length-1].t===(HISTORY_MAX*3-1)*120,'History keeps the whole span within its limit');
       assert.ok(validHistory(hist));assert.ok(!validHistory([{t:'x'}]));
       addHistory(hist,{t:0,total:1,species:1,civ:0});assert.equal(hist[hist.length-1].t,(HISTORY_MAX*3-1)*120,'Older points are ignored');
+      // 世界の分岐（P13-08）：環境の条件だけを範囲内で変え、元の世界は変えない。
+      const {branchSnapshot,BRANCH_FIELDS}=await server.ssrLoadModule('/src/master-branch.ts');
+      const source={version:4,seed:rseed,settings:{...rsettings},born:1,saved:2,state:JSON.parse(JSON.stringify(rsim.state))}, keep=JSON.stringify(source);
+      const branch=branchSnapshot(source,'WORLD_001',{temperature:999,food:10,water:5},5000);
+      assert.equal(JSON.stringify(source),keep,'The source world is unchanged');
+      assert.equal(branch.settings.temperature,50);assert.equal(branch.settings.food,10);assert.equal(branch.settings.water,rsettings.water,'Terrain fields cannot change');
+      assert.ok(!BRANCH_FIELDS.includes('water')&&!BRANCH_FIELDS.includes('size'));
+      assert.equal(branch.born,5000);assert.deepEqual(branch.state.master.branch,{from:'WORLD_001',at:rsim.state.elapsed});
+      assert.equal(branch.state.creatures.length,rsim.state.creatures.length);
     }
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {

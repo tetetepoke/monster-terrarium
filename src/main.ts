@@ -15,6 +15,7 @@ import { makeField } from './field';
 import { masterPanel, speedControl } from './master-panel';
 import { frameBudget, islandStep, regionStep, speedMeter } from './master-speed';
 import { masterDashboard } from './master-dashboard';
+import { masterWorlds } from './master-worlds';
 import { addHistory, validHistory, worldStats } from './master-stats';
 import { yearLength } from './environment';
 import { makeRegions, type Regions } from './regions';
@@ -56,6 +57,8 @@ let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
 /** 閉じていた間の早送りの進み具合。 */
 let regions:Regions|undefined;
+/** 分岐した世界へ切り替え中（P13-08）。古い世界を書き込まないよう自動保存を止める。 */
+let switching=false;
 /** マスターモードの速度（P13-05）。開くたびに1倍から始める（保存しない）。 */
 let speed=1, speedUi:ReturnType<typeof speedControl>|undefined, lastDraw=0;
 const meter=speedMeter();
@@ -156,7 +159,7 @@ async function keepAwake(){
 }
 async function persist(){
   // 早送りの途中では保存しない（閉じても次回、元の時刻から早送りをやり直せるように）。
-  if(!snapshot||saving||catching||ending)return;
+  if(!snapshot||saving||catching||ending||switching)return;
   saving=true;
   snapshot.saved=Date.now();
   try{await save(snapshot,false,space);}catch{notice('保存できませんでした。次の自動保存で再試行します。');}
@@ -266,6 +269,8 @@ async function start(){
         {get:()=>regions?.state.density??1,set:v=>{regions?.setDensity(v);void persist();},capacity:()=>regions?.capacity(),outer:()=>regions?.totals().creatures});
       speedUi=speedControl(value=>{speed=value;accumulator=0;});
       if(sim.state.master&&!validHistory(sim.state.master.history))sim.state.master.history=[];
+      // 世界の保存と分岐（P13-08）。保存の前に今の状態を書き込む。
+      masterWorlds(()=>snapshot,async()=>{await persist();},notice,()=>{switching=true;});
       masterDashboard({
         stats:()=>sim&&snapshot?worldStats(sim.state,snapshot.settings,regions):undefined,
         history:()=>sim?.state.master?.history??[],

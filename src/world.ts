@@ -32,14 +32,52 @@ export function preset(biome: number, seed: number): Settings {
 }
 export type Point = {x:number; z:number};
 export type Feature = Point & {height:number; radius:number; type:'tree'|'rock'|'grass'|'flower'|'reed'; yaw:number; tint:number};
-/** 開拓で広がる土地の上限（m、島の半径に足す）。 */
+/** 開拓で広がる土地の上限（m、島の半径に足す）。v0.16以前の保存データの、島全体が一様に広がった分。 */
 export const MAX_FRONTIER = 8;
 /**
- * 地形。extra は開拓で広がった分（段階10）。元の島（半径 base）の形はそのままに、外側に土地が続く。
+ * 開拓地の張り出し（v0.17）。エサを求めた生き物や人が切り開いた方角に、島がいびつに広がる。
+ * a は方角（ラジアン）、w は張り出しの幅（ラジアン）、h は張り出した長さ（m）。
  */
-export function terrain(seed:number, settings:Settings, extra=0, startingMarks:readonly TerrainMark[]=[]) {
+export type Lobe = {a:number; w:number; h:number};
+/** 張り出しが元の島の縁から伸びられる最大の長さ（m）。 */
+export const MAX_REACH = 24;
+/** 張り出しの数の上限。 */
+export const MAX_LOBES = 40;
+const EDGE_STEPS = 720;
+/** 張り出しの並びを、地形を作り直す必要があるかの比較に使う文字列にする。 */
+export const lobeKey=(lobes:readonly Lobe[]|undefined)=>(lobes??[]).map(l=>`${l.a.toFixed(3)},${l.w.toFixed(3)},${l.h.toFixed(2)}`).join(';');
+export const validLobes=(lobes:unknown):lobes is Lobe[]=>Array.isArray(lobes)&&lobes.length<=MAX_LOBES&&
+  lobes.every(l=>l&&Number.isFinite(l.a)&&Number.isFinite(l.w)&&Number.isFinite(l.h)&&l.w>0&&l.w<=Math.PI&&l.h>=0&&l.h<=MAX_REACH);
+/** 方角 angle で張り出しが伸ばす長さ（m）。縁は少し波打たせ、切り開いた土地らしいいびつな形にする。 */
+export function lobeReach(lobes:readonly Lobe[], angle:number){
+  let reach=0;
+  for(const l of lobes){
+    let d=Math.abs(angle-l.a)%(Math.PI*2);if(d>Math.PI)d=Math.PI*2-d;
+    if(d>=l.w)continue;
+    const t=1-(d/l.w)**2;
+    reach+=l.h*t*t*(1+.12*Math.sin(angle*9+l.a*5)+.07*Math.sin(angle*23-l.a*3));
+  }
+  return Math.min(MAX_REACH,Math.max(0,reach));
+}
+/**
+ * 地形。extra は開拓で一様に広がった分（段階10、古い保存データ）、lobes は方角ごとの張り出し（v0.17）。
+ * 元の島（半径 base）の形はそのままに、外側に土地が続く。
+ */
+export function terrain(seed:number, settings:Settings, extra=0, startingMarks:readonly TerrainMark[]=[], lobes:readonly Lobe[]=[]) {
   const rng = random(seed);
-  const base = settings.size * .5, half = base + Math.max(0, Math.min(MAX_FRONTIER, extra));
+  const base = settings.size * .5, ring = base + Math.max(0, Math.min(MAX_FRONTIER, extra));
+  // 方角ごとの土地の縁（半径）。張り出しのある方角だけ遠くまで続く。
+  const edges=new Float32Array(EDGE_STEPS+1);
+  let half=ring;
+  for(let i=0;i<=EDGE_STEPS;i++){const r=ring+lobeReach(lobes,i/EDGE_STEPS*Math.PI*2);edges[i]=r;if(r>half)half=r;}
+  /** 方角 angle の土地の縁までの距離。 */
+  const edgeAt=(angle:number)=>{
+    let u=angle/(Math.PI*2);u-=Math.floor(u);
+    const f=u*EDGE_STEPS, i=Math.floor(f), t=f-i;
+    return edges[i]*(1-t)+edges[Math.min(EDGE_STEPS,i+1)]*t;
+  };
+  /** 土地の上か（縁から margin 内側まで）。 */
+  const inside=(x:number,z:number,margin=.35)=>{const d=Math.hypot(x,z);return d<ring-margin||(d<half-margin&&d<edgeAt(Math.atan2(z,x))-margin);};
   const phase = rng()*6;
   const lakeX = base*.21, lakeZ = base*.09;
   const hillsAt=(x:number,z:number)=>{
@@ -58,7 +96,9 @@ export function terrain(seed:number, settings:Settings, extra=0, startingMarks:r
     if(d<=base)return inner(x,z);
     // 開拓した土地：元の島の縁の高さから、起伏を保ちつつゆるやかに下がっていく。
     const ex=x/d*base, ez=z/d*base;
-    return inner(ex,ez)+(hillsAt(x,z)-hillsAt(ex,ez))*settings.relief*.025-(d-base)*.05;
+    // 遠くまで切り開いても海に沈みきらないよう、下がり方は途中でゆるやかになる。
+    const out=d-base;
+    return inner(ex,ez)+(hillsAt(x,z)-hillsAt(ex,ez))*settings.relief*.025-(out<8?out*.05:.4+(out-8)*.012);
   }
   let marks=startingMarks;
   const height=(x:number,z:number)=>marks.length?weatheredHeight(baseHeight(x,z),marks,x,z):baseHeight(x,z);
@@ -80,10 +120,16 @@ export function terrain(seed:number, settings:Settings, extra=0, startingMarks:r
     features.push({x,z,type,tint,yaw,height:type==='tree'?2.5+size*3.8:type==='rock'?.26+size*.8:.23+size*.55,radius:type==='tree'?.45:type==='rock'?.32+size*.62:0});
   }
   const obstacles=features.filter(f=>f.radius>0);
-  const walkable=(x:number,z:number,r=.38)=>Math.hypot(x,z)<half-.35 && height(x,z)>-.14 &&
+  const walkable=(x:number,z:number,r=.38)=>inside(x,z) && height(x,z)>-.14 &&
     obstacles.every(o=>(x-o.x)**2+(z-o.z)**2>(r+o.radius)**2);
   /** 泳げる水域（ヒレを持つ個体だけが入れる）。 */
-  const swimmable=(x:number,z:number)=>Math.hypot(x,z)<half-.35 && height(x,z)<=-.14;
-  return {half,base,baseHeight,height,setMarks,features,obstacles,walkable,swimmable};
+  const swimmable=(x:number,z:number)=>inside(x,z) && height(x,z)<=-.14;
+  /** 元の島の外に広がった土地の面積（m²）。 */
+  let outer=0;
+  for(let i=0;i<EDGE_STEPS;i++)outer+=(edges[i]**2-base**2)/2*(Math.PI*2/EDGE_STEPS);
+  let dry:number|undefined;
+  /** 歩ける陸地のおおよその面積（m²、1m格子で数える）。住める数の上限に使う。 */
+  const landArea=()=>dry??=(()=>{let n=0;const n0=Math.floor(-half);for(let x=n0+.5;x<half;x+=1)for(let z=n0+.5;z<half;z+=1)if(inside(x,z,0)&&baseHeight(x,z)>-.14)n++;return n;})();
+  return {half,base,ring,lobes:lobes.map(l=>({...l})),edgeAt,inside,outerArea:outer,landArea,baseHeight,height,setMarks,features,obstacles,walkable,swimmable};
 }
 export type Terrain=ReturnType<typeof terrain>;

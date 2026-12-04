@@ -12,7 +12,7 @@ import { drives as feel, leisureKind, leisureScore, learnTemper, reasonFor, temp
 import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, archetypeByName, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
-import { MAX_FRONTIER, terrain } from './world';
+import { MAX_LOBES, MAX_REACH, lobeKey, terrain, validLobes, type Lobe } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
 import { bodyRadius, bodySize, foodDemand, waterOnly } from './animal-shape';
@@ -194,6 +194,14 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   eggs?:Egg[];
   /** 開拓で広がった土地（m、段階10）と、混み合いが続いた時間。 */
   frontier?:number; crowded?:number;
+  /** 開拓地の張り出し（v0.17）。エサを求めて切り開かれた方角に、島がいびつに広がる。 */
+  lobes?:Lobe[];
+  /** 方角ごとの開拓の圧力（24方位）。島の縁で空腹の個体が多い方角ほど高まる。 */
+  claims?:number[];
+  /** 土地が最後に広がった時刻と、広がった回数（描画の作り直しの合図）。 */
+  lastClaim?:number; landGrowth?:number;
+  /** 歩ける陸地の面積（m²）。住める数の上限に使う。 */
+  landArea?:number;
   /** 洞穴（段階10）。 */
   caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number;
   /** 家系の記録（PROJECT LIVING WORLD Phase 5）：個体ID→親・誕生・死亡・人生の出来事。亡くなったあとも残る。 */
@@ -207,11 +215,19 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
 export const limit=(n:number)=>Math.max(0,Math.min(1,n));
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 
-/** 端末負荷のための絶対上限。通常は食料から求める収容力がこれより先に効く。 */
+/** 小さな島でも住める数の下限。通常は食料から求める収容力がこれより先に効く。 */
 export const MAX_POPULATION=40;
-/** 開拓で土地が広がると、住める数の上限も増える（2mごとに4体）。 */
-export const populationLimit=(state:State)=>MAX_POPULATION+Math.round((state.frontier??0)*2);
+/** 端末負荷のための絶対上限（v0.17）。 */
+export const POPULATION_CAP=120;
+/** 陸地1体あたりの面積（m²）。72mの島で約90体、開拓で広がるほど増える。 */
+export const AREA_PER_CREATURE=40;
+/** 住める数の上限。陸地の広さに比例し（40〜120体）、古い開拓（一様に広がった分）は2mごとに4体。 */
+export const populationLimit=(state:State)=>Math.min(POPULATION_CAP,Math.max(MAX_POPULATION+Math.round((state.frontier??0)*2),Math.round((state.landArea??0)/AREA_PER_CREATURE)));
 const LOG_LIMIT=40;
+/** 開拓の圧力を数える方位の数。 */
+const CLAIM_BINS=24;
+/** 土地が広がるのに必要な圧力（空腹の個体が縁にいた秒数の重みつき合計）と、広がる間隔（秒）。 */
+const CLAIM_NEED=150, CLAIM_GAP=180;
 /** 寿命遺伝子からシミュレーション秒の寿命を求める。進化速度100%で約5〜22分（初期個体は7.5〜17.5分）。 */
 // 寿命（秒）。大人になるまでの時間（寿命の11%）は、以前（寿命×5秒の22%）と同じ長さのまま、大人として暮らす時間を延ばした。
 export const lifeOf=(g:Genome)=>g.lifespan*10;
@@ -311,10 +327,14 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   // 開拓した土地（段階10）：保存された広さに地形を合わせる（同じ地形オブジェクトを描画と共有するため、その場で書き換える）。
-  if((state.frontier??0)!==land.half-land.base)Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks));
+  if(!validLobes(state.lobes))state.lobes=undefined;
+  if((state.frontier??0)!==land.ring-land.base||lobeKey(state.lobes)!==lobeKey(land.lobes))
+    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes));
+  state.landArea=land.landArea();
+  if(!Array.isArray(state.claims)||state.claims.length!==CLAIM_BINS||!state.claims.every(Number.isFinite))state.claims=new Array(CLAIM_BINS).fill(0);
   const grassland=land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z)).length;
   /** 開拓した土地の分だけ、植物の上限を増やす（元の島の草花の密度で）。 */
-  const newGround=()=>Math.round(grassland/(Math.PI*land.base**2)*Math.PI*(land.half**2-land.base**2)*settings.food/100*1.4);
+  const newGround=()=>Math.round(grassland/(Math.PI*land.base**2)*land.outerArea*settings.food/100*1.4);
   // 広い島ほど植物の上限も大きい（半径17mの島で320本、面積に比例して最大640本）。
   const roomy=()=>Math.round(320*Math.min(3,Math.max(1,(land.base/17)**2)));
   let plantCap=Math.min(roomy(),Math.round(grassland*settings.food/100*1.4)+10)+Math.min(Math.max(0,MAX_PLANTS-roomy()),newGround());
@@ -874,35 +894,73 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     if(seedlings.length||state.food.length!==before)state.food=state.food.concat(seedlings);
   }
   /**
-   * 新しい土地の発見と開拓（段階10）。生き物が収容力いっぱいの状態が続くと、島の外側に土地が現れる（約30分）。
-   * 集落のある種族は、その半分の時間で土地を切り開く。広がるのは2mずつ、最大 MAX_FRONTIER m。
+   * 開拓（v0.17）。エサを求めて島の縁に集まった空腹の個体が、その方角の土地を少しずつ切り開く。
+   * 道具を使う種族（人）は3倍の力で切り開く。混み合っているほど進みやすい。
+   * 圧力が溜まった方角に土地が張り出し（2〜3.5m）、何度も切り開かれた方角ほど遠くまで伸びるため、島はいびつに広がる。
    */
   function frontier(dt:number,crowd:number){
-    if((state.frontier??0)>=MAX_FRONTIER)return;
-    const settlers=towns.filter(t=>t.abandoned===undefined);
-    state.crowded=crowd>=.9?(state.crowded??0)+dt*(settlers.length?2:1):Math.max(0,(state.crowded??0)-dt*.5);
-    if(state.crowded<1800)return;
-    state.crowded=0;
-    const before=land.half;
-    state.frontier=Math.min(MAX_FRONTIER,(state.frontier??0)+2);
-    Object.assign(land,terrain(seed,settings,state.frontier,state.landMarks));guardLand();
+    const claims=state.claims!;
+    for(let i=0;i<CLAIM_BINS;i++)claims[i]*=Math.exp(-dt/1800);
+    const tick=Math.floor(state.elapsed/2)!==Math.floor((state.elapsed-dt)/2);
+    if(!tick)return;
+    const lobes=state.lobes??[];
+    const pushers=new Map<string,number>();
+    for(const c of state.creatures){
+      if(c.flying||c.health<=0||c.genes.fins&&land.swimmable(c.x,c.z))continue;
+      const angle=Math.atan2(c.z,c.x), d=Math.hypot(c.x,c.z), edge=land.edgeAt(angle);
+      // 縁の近く（8m以内）の個体は強く、内側でひどく空腹の個体も、向かう先の方角を少し押す。
+      const near=d>=edge-8?1:c.hunger>.6?.25:0;
+      if(!near)continue;
+      const hungry=Math.max(0,c.hunger-.35)/.65, packed=crowd>=.8?.5:0;
+      if(hungry<=0&&!packed)continue;
+      const tools=usesTools(c)?3:1;
+      const push=2*near*(hungry+packed)*tools*(isAdult(c)?1:.3);
+      const bin=Math.floor(((angle/(Math.PI*2))%1+1)%1*CLAIM_BINS)%CLAIM_BINS;
+      claims[bin]+=push;
+      {const key=`${bin}:${c.species}`;pushers.set(key,(pushers.get(key)??0)+push*(tools>1?1:0));}
+    }
+    if(state.elapsed-(state.lastClaim??-1e9)<CLAIM_GAP)return;
+    let best=-1;
+    for(let i=0;i<CLAIM_BINS;i++)if(claims[i]>=CLAIM_NEED&&(best<0||claims[i]>claims[best]))best=i;
+    if(best<0)return;
+    const center=(best+.3+rng()*.4)/CLAIM_BINS*Math.PI*2;
+    claims[best]=0;
+    if(land.edgeAt(center)-land.ring>=MAX_REACH-1)return;
+    state.lastClaim=state.elapsed;
+    // 近くに張り出しがあれば、その先をさらに伸ばす。なければ新しく張り出す。
+    const near=lobes.find(l=>{let d=Math.abs(center-l.a)%(Math.PI*2);if(d>Math.PI)d=Math.PI*2-d;return d<l.w*.45;});
+    const grow=2+rng()*1.5;
+    if(near){near.h=Math.min(MAX_REACH,near.h+grow);near.w=Math.min(1.2,near.w+.03);}
+    else if(lobes.length<MAX_LOBES)lobes.push({a:center,w:.16+rng()*.3,h:grow});
+    else{const l=lobes.reduce((m,o)=>o.h<m.h?o:m);l.h=Math.min(MAX_REACH,l.h+grow);}
+    state.lobes=lobes;
+    const before=(a:number)=>land.edgeAt(a);
+    const span=near?near.w:lobes[lobes.length-1].w;
+    const oldEdges=Array.from({length:33},(_,i)=>before(center+(i/32*2-1)*span));
+    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes));guardLand();
+    state.landGrowth=(state.landGrowth??0)+1;
+    state.landArea=land.landArea();
     nature.resync();survey();
     plantCap=Math.min(roomy(),Math.round(grassland*settings.food/100*1.4)+10)+Math.min(Math.max(0,MAX_PLANTS-roomy()),newGround());
     state.traces=fitTraces(state.traces,land.half);
-    // 新しい土地には草花の種が届き、苗木も少し根づく。
-    const ring=(r0:number,r1:number):Point=>{const a=rng()*Math.PI*2, r=Math.sqrt(r0*r0+rng()*(r1*r1-r0*r0));return {x:Math.cos(a)*r,z:Math.sin(a)*r};};
-    for(let i=0;i<40&&state.food.length<plantCap;i++){
-      const p=ring(before-.4,land.half-.6);
+    // 切り開いた土地には草花の種が届き、苗木も少し根づく。
+    const fresh=(margin:number):Point=>{
+      const k=Math.floor(rng()*33), a=center+(k/32*2-1)*span, r0=oldEdges[k]-.4, r1=land.edgeAt(a)-margin, r=r0+rng()*Math.max(0,r1-r0);
+      return {x:Math.cos(a)*r,z:Math.sin(a)*r};
+    };
+    for(let i=0;i<30&&state.food.length<plantCap;i++){
+      const p=fresh(.6);
       if(land.walkable(p.x,p.z)&&state.food.every(f=>Math.hypot(f.x-p.x,f.z-p.z)>.9))state.food.push({...p,amount:.3+rng()*.4,age:0,bare:0});
     }
     if(state.trees){
-      for(let i=0;i<6;i++){
-        const p=ring(before,land.half-.8);
+      for(let i=0;i<3;i++){
+        const p=fresh(.8);
         if(land.walkable(p.x,p.z,.6)&&land.height(p.x,p.z)>.4)state.trees.push({...p,id:state.nextTree!++,height:2.5+rng()*3.8,growth:.05,age:0,life:TREE_LIFE*(.8+rng()*.5),yaw:rng()*6.28,tint:rng()});
       }
     }
-    const pioneer=settlers.length?settlers[Math.floor(rng()*settlers.length)].species:undefined;
-    record({t:state.elapsed,type:'frontier',id:state.frontier,generation:state.history.generation,species:pioneer});
+    let pioneer:number|undefined, most=0;
+    for(const [k,v] of pushers){const [bin,sp]=k.split(':').map(Number);if(bin===best&&v>most){most=v;pioneer=sp;}}
+    record({t:state.elapsed,type:'frontier',id:state.landGrowth,generation:state.history.generation,species:pioneer});
   }
   /** 洞穴を掘れるか：力が強く脚が4本以上、または道具を使う種族。ヒレのある体は掘らない。 */
   /** 武器を持っているか：道具を使い、種族が武器の作り方を知っている。 */
@@ -1091,7 +1149,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     }
   }
   /** 家を建てられる地面か（木は切り倒せるので数えない。岩・水・崖は不可）。 */
-  const clearGround=(x:number,z:number,r:number,rocks=true)=>Math.hypot(x,z)<land.half-.35-r&&land.height(x,z)>.2&&
+  const clearGround=(x:number,z:number,r:number,rocks=true)=>land.inside(x,z,.35+r)&&land.height(x,z)>.2&&
     [[1,0],[-1,0],[0,1],[0,-1]].every(([dx,dz])=>land.height(x+dx*r,z+dz*r)>.12)&&
     (!rocks||land.features.every(f=>f.type!=='rock'||Math.hypot(f.x-x,f.z-z)>f.radius+r))&&
     (state.caves??[]).every(v=>Math.hypot(v.x-x,v.z-z)>r+1.5);
@@ -1809,7 +1867,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
         const aim=waypoint??c.target;
         const direction=Math.atan2(aim.x-c.x,aim.z-c.z);
         // 飛んでいる個体は、島の上ならどこでも通れる（水・木・ほかの個体を越える）。
-        const free=c.flying?(x:number,z:number)=>Math.hypot(x,z)<land.half-.35:
+        const free=c.flying?(x:number,z:number)=>land.inside(x,z):
           (x:number,z:number)=>passable(g,x,z)&&!fenceStops(c,x,z)&&state.creatures.every(p=>p===c||p.health<=0||p.flying||p.perch!==undefined||Math.hypot(p.x-x,p.z-z)>(bodyRadius(g)+bodyRadius(p.genes)));
         const stride=waypoint?Math.min(dt*speed,distance(c,waypoint)):Math.min(dt*speed,gap-reach);
         // 目的地の目前で正面がふさがっている場合は、その場を目的地とみなす。

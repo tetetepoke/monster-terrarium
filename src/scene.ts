@@ -1,6 +1,6 @@
 import * as T from 'three';
-import { terrain, random, preset, type Point, type Settings } from './world';
-import { CASTLE_RADIUS, FENCE_RADIUS, FIELD_HALF, TOWN_RADIUS, MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, MAX_POPULATION, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
+import { terrain, random, preset, lobeKey, type Lobe, type Point, type Settings } from './world';
+import { CASTLE_RADIUS, FENCE_RADIUS, FIELD_HALF, TOWN_RADIUS, MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, POPULATION_CAP, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
 /** 柵1周の杭の数。 */
 const FENCE_POSTS=72;
 /** 畑の畝の数と、1本の畝に植える作物の数。 */
@@ -146,13 +146,13 @@ export function makeScene(host:HTMLElement) {
     geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());island.clear();swaying=[];
   }
   let treePine=(tint:number)=>tint<.53;
-  let builtExtra=0, builtMarks:readonly TerrainMark[]|undefined;
-  function build(worldSeed:number,settings:Settings,extra=0,marks?:readonly TerrainMark[]){
-    const sameWorld=seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra;
+  let builtExtra=0, builtMarks:readonly TerrainMark[]|undefined, builtLobes='';
+  function build(worldSeed:number,settings:Settings,extra=0,marks?:readonly TerrainMark[],lobes:readonly Lobe[]=[]){
+    const sameWorld=seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra&&builtLobes===lobeKey(lobes);
     if(sameWorld&&builtMarks===marks)return land;
-    seed=worldSeed;config={...settings};builtExtra=extra;builtMarks=marks;reset();
+    seed=worldSeed;config={...settings};builtExtra=extra;builtMarks=marks;builtLobes=lobeKey(lobes);reset();
     if(sameWorld)land.setMarks(marks??[]);
-    else land=terrain(worldSeed,settings,extra,marks);
+    else land=terrain(worldSeed,settings,extra,marks,lobes);
     const rng=random(worldSeed^8129), r=land.half;
     const colors = [
       [0x53743d,0x9eac65,0x284e35], [0x84a46f,0xb8bf85,0x3a7767],
@@ -173,6 +173,8 @@ export function makeScene(host:HTMLElement) {
       let x=pos.getX(i),z=pos.getZ(i);
       const u=x/r,v=z/r;
       x*=Math.sqrt(1-v*v/2);z*=Math.sqrt(1-u*u/2);
+      // 開拓でいびつに広がった島：方角ごとの縁まで、円盤を引き伸ばす。
+      const stretch=land.edgeAt(Math.atan2(z,x))/r;x*=stretch;z*=stretch;
       const h=land.height(x,z);
       pos.setXYZ(i,x,h,z);
       const ripple=Math.sin(x*.71+z*.48)*Math.cos(z*.86)+rng()*.28;
@@ -198,10 +200,11 @@ export function makeScene(host:HTMLElement) {
       `);
     };
     island.add(new T.Mesh(geo,groundMaterial));
-    const sides=[], count=160;
+    const sides=[], count=360;
     for(let i=0;i<count;i++){
       const a=i/count*Math.PI*2,b=(i+1)/count*Math.PI*2;
-      const x=Math.cos(a)*r,z=Math.sin(a)*r,X=Math.cos(b)*r,Z=Math.sin(b)*r;
+      const ra=land.edgeAt(a), rb=land.edgeAt(b);
+      const x=Math.cos(a)*ra,z=Math.sin(a)*ra,X=Math.cos(b)*rb,Z=Math.sin(b)*rb;
       const h=land.height(x,z),H=land.height(X,Z);
       sides.push(x,h,z,X,H,Z,x*.96,-4,z*.96,X,H,Z,X*.96,-4,Z*.96,x*.96,-4,z*.96);
     }
@@ -234,7 +237,9 @@ export function makeScene(host:HTMLElement) {
           gl_FragColor=vec4(col,(.57+fres*.37)*fade);
         }`
     });
-    const lakeMesh=new T.Mesh(new T.CircleGeometry(r,96),water);
+    const lakeShape=new T.CircleGeometry(r,240);
+    {const p=lakeShape.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),d=Math.hypot(x,y);if(d<1e-6)continue;const s=land.edgeAt(Math.atan2(-y,x))/r;p.setXY(i,x*s,y*s);}}
+    const lakeMesh=new T.Mesh(lakeShape,water);
     lakeMesh.rotation.x=-Math.PI/2;lakeMesh.position.y=0;lakeMesh.renderOrder=2;island.add(lakeMesh);
 
     type Instance={x:number;y:number;z:number;sx:number;sy:number;sz:number;yaw:number;color:T.Color};
@@ -436,7 +441,7 @@ export function makeScene(host:HTMLElement) {
     state=next;sync();
     // 出生と死亡で個体数が変わるため、影は上限ぶん確保して表示数だけを切り替える。
     contactShadows=new T.InstancedMesh(new T.PlaneGeometry(2,2),
-      new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),MAX_POPULATION+32);
+      new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}),POPULATION_CAP+32);
     contactShadows.count=0;
     contactShadows.frustumCulled=false;contactShadows.renderOrder=1;island.add(contactShadows);
   }
@@ -754,7 +759,7 @@ export function makeScene(host:HTMLElement) {
             const a=i/spots*Math.PI*2+(disaster.kind==='wildfire'?now*.0002:0);
             const rr=disaster.kind==='eruption'?(i===0?0:1.3):disaster.radius*.92;
             const x=disaster.x+Math.cos(a)*rr, z=disaster.z+Math.sin(a)*rr;
-            if(Math.hypot(x,z)>land.half-.3)continue;
+            if(!land.inside(x,z,.3))continue;
             const big=disaster.kind==='eruption'?(i===0?6:2.2):1.5, flicker=1+Math.sin(now*.017+i*1.7)*.18;
             flame.position.set(x,land.height(x,z)+.2*big*flicker,z);flame.scale.set(.16*big,.45*big*flicker*heat,.16*big);flame.updateMatrix();
             blaze.setMatrixAt(n++,flame.matrix);

@@ -29,13 +29,7 @@
 | 人の見た目と動き | `src/human-view.ts`, `human-motion.ts`, `human-appearance.ts` | `humanView`, `motionFrame` | three, GLB |
 | カメラ | `src/camera-rig.ts`, `main.ts` | `homeView`, `eyeOf` | — |
 | 画面・操作・図鑑・個体情報・歴史 | `src/main.ts`, `inspector.ts`, `species-guide.ts`, `index.html` | `inspector`, `speciesGuide` | DOM |
-| 保存・読み込み・移行 | `src/save.ts`, `snapshot.ts` | `load/save/retire(…, space)`, `cloneToMaster`, `valid`, `migrate` | IndexedDB（`world`/`master`） |
-| マスターモード（P13） | `src/main.ts`（`master`, `space`, `applyField`）, `save.ts`, `master-panel.ts` | `?master` で起動 | save |
-| 速度・管理画面（P13-05/07） | `src/master-speed.ts`, `master-stats.ts`（純粋）, `master-dashboard.ts`, `master-panel.ts` | `islandStep`, `regionStep`, `speedMeter`, `worldStats`, `addHistory` | regions, environment |
-| 世界の保存・分岐・書き出し（P13-08/09） | `src/save.ts`（`saveWorld` ほか）, `master-branch.ts`, `master-worlds.ts`, `export.ts`, `zip.ts` | `branchSnapshot`, `buildExport`, `makeZip` | 仕様 `docs/ROBLOX_EXPORT.md` |
-| 生態系タイル（大規模世界 Phase 2） | `src/tile-land.ts`, `src/world-tiles.ts`, `outer-life.ts`（`livingView`）, `save.ts`（`saveTiles`） | `tileLand`, `makeWorldTiles().advance/near/census/adoptRegions/view/snapshot` | ecosystem, field |
-| 地域個体群（P13-03） | `src/regions.ts`（純粋） | `makeRegions().advance/totals/density/near`, `validRegions`, `genesOf` | ecosystem（`emigrate`, `admit`, `registerSpecies`）, field, genetics |
-| 広いフィールド（P13-02） | `src/field.ts`（純粋）, `src/field-view.ts`（three） | `makeField().height/surfaceAt/chunk/chunksAround`, `fieldView().update` | world |
+| 保存・読み込み・移行 | `src/save.ts`, `snapshot.ts` | `load/save/retire`, `valid`, `migrate` | IndexedDB（`monsterTerrarium.world`） |
 | オフライン経過 | `src/catchup.ts` | `catchUpPlan` | ecosystem |
 | 試験 | `scripts/test.mjs` | 段階ごとのブロック（約40分） | vite SSR |
 

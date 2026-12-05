@@ -1,4 +1,3 @@
-import type { PlanetSave } from './planet';
 import { random, type Point, type Terrain, type Settings } from './world';
 import { averageGenes, geneticDistance, inherit, mutationChance } from './genetics';
 import { environment } from './environment';
@@ -13,9 +12,7 @@ import { drives as feel, leisureKind, leisureScore, learnTemper, reasonFor, temp
 import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, archetypeByName, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
-import { MASTER_REACH, MAX_LOBES, MAX_REACH, lobeKey, terrain, validLobes, type Lobe } from './world';
-import type { RegionState } from './regions';
-import type { HistoryPoint } from './master-stats';
+import { MAX_LOBES, MAX_REACH, lobeKey, terrain, validLobes, type Lobe } from './world';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
 import { claimNest, contestDamage, foodRegrowth, NEST_EMPTY_SECONDS, NEST_HUNGER_SECONDS, vacateNest } from './territory';
 import { bodyRadius, bodySize, foodDemand, waterOnly } from './animal-shape';
@@ -205,12 +202,6 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   lastClaim?:number; landGrowth?:number;
   /** 歩ける陸地の面積（m²）。住める数の上限に使う。 */
   landArea?:number;
-  /** マスターモード専用の設定（P13）。通常モードでは使わない。scale はフィールドの面積の倍率。 */
-  /** 生態系タイル（大規模世界育成計画 Phase 2）：マスターモードのフィールドの一区画。島の生態系では省略。 */
-  tile?:{ix:number; iz:number};
-  master?:{scale:number; regions?:RegionState; history?:HistoryPoint[]; branch?:{from:string; at:number};
-    /** フィールドを自動で広げるか（生き物が縁まで広がると広がる）。省略時は自動。 */
-    auto?:boolean; planet?:PlanetSave};
   /** 洞穴（段階10）。 */
   caves?:Cave[]; nextCave?:number; speciesArchive?:SpeciesRecord[]; landMarks?:TerrainMark[]; packedSnow?:number; rainRunoff?:number;
   /** 家系の記録（PROJECT LIVING WORLD Phase 5）：個体ID→親・誕生・死亡・人生の出来事。亡くなったあとも残る。 */
@@ -336,13 +327,9 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   // 開拓した土地（段階10）：保存された広さに地形を合わせる（同じ地形オブジェクトを描画と共有するため、その場で書き換える）。
-  // マスターモードは開拓が速く、遠くまで広がる（通常モードの設定は変えない）。
-  const masterWorld=state.master!==undefined, reachCap=masterWorld?MASTER_REACH:MAX_REACH;
-  const claimNeed=masterWorld?40:CLAIM_NEED, claimGap=masterWorld?30:CLAIM_GAP;
-  if(!validLobes(state.lobes,reachCap))state.lobes=undefined;
-  if(state.master!==undefined&&!(state.master&&Number.isFinite(state.master.scale)&&state.master.scale>=1&&state.master.scale<=1000))state.master=undefined;
+  if(!validLobes(state.lobes))state.lobes=undefined;
   if((state.frontier??0)!==land.ring-land.base||lobeKey(state.lobes)!==lobeKey(land.lobes))
-    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes,reachCap));
+    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes));
   state.landArea=land.landArea();
   if(!Array.isArray(state.claims)||state.claims.length!==CLAIM_BINS||!state.claims.every(Number.isFinite))state.claims=new Array(CLAIM_BINS).fill(0);
   const grassland=land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z)).length;
@@ -620,7 +607,6 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     state.nests.push(nest);
     return nest;
   }
-  const breedingFailures={limit:0,food:0,prey:0,chance:0,nest:0};
   function birth(a:Creature,b:Creature,born:Creature[]){
     let spotsLeft=Infinity;
     if(a.pen!==undefined){
@@ -628,20 +614,19 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const live=[...state.creatures,...born].filter(c=>c.pen===a.pen&&livestockKind(c)===kind).length;
       const incubating=state.eggs!.filter(e=>e.pen===a.pen&&livestockKind(e)===kind).length;
       spotsLeft=HERD_LIMIT-live-incubating;
-      if(spotsLeft<=0){if(state.master)breedingFailures.nest++;return;}
+      if(spotsLeft<=0)return;
     }
     const eggs=state.eggs!;
     const population=state.creatures.length+born.length+eggs.length;
-    if(population>=populationLimit(state)){if(state.master)breedingFailures.limit++;a.cooldown=b.cooldown=30;a.fertility*=.4;return;}
+    if(population>=populationLimit(state)){a.cooldown=b.cooldown=30;a.fertility*=.4;return;}
     const demand=[...state.creatures,...born,...eggs].reduce((sum,member)=>sum+foodDemand(member.genes),0);
     const support=capacity(state,settings);
-    let room=Math.min(1,1.15-demand/support), preyLimited=false;
+    let room=Math.min(1,1.15-demand/support);
     // 肉食は獲物の数が支えられる範囲でしか増えない（捕食者が増えすぎて共倒れになるのを防ぐ）。
     if(a.genes.diet==='meat'){
       const all=[...state.creatures,...born];
       const prey=all.filter(p=>p.genes.diet!=='meat').length, hunters=all.filter(p=>p.genes.diet==='meat').length;
-      const preyRoom=1-hunters/(prey*.25+1);
-      preyLimited=preyRoom<room;room=Math.min(room,preyRoom);
+      room=Math.min(room,1-hunters/(prey*.25+1));
     }
     // 収容力に近いほど成功しにくい。失敗しても短い待ち時間のあと再び相手を探す。
     // 個体数がごく少ないときは繁殖が成功しやすい（小集団が偶然で絶滅しにくくする）。
@@ -652,7 +637,6 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 少ない種族の優遇も、島全体の食べる量が収容力を大きく超えているときは使わない（長生きの個体が残る分、増えすぎないように）。
     if(kinds>=3){room-=Math.max(0,share-.3)*1.6;if(own<=4&&demand<support*1.15)room=Math.max(room,.45);}
     if(room<=0||rng()>room*scarce*(.55+(a.genes.fertility+b.genes.fertility)*.22)){
-      if(state.master)breedingFailures[room>0?'chance':preyLimited?'prey':'food']++;
       a.cooldown=b.cooldown=25+rng()*20;a.fertility*=.4;return;
     }
     const litter=rng()<(a.genes.fertility+b.genes.fertility)*.18&&room>.35?2:1;
@@ -664,7 +648,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const stockForm=a.pen===undefined?undefined:archetype(a.genes.form);
       if(stockForm)applyForm(genes,stockForm,0);
       if(laying){
-        if(eggs.length>=MAX_EGGS){if(state.master)breedingFailures.nest++;break;}
+        if(eggs.length>=MAX_EGGS)break;
         const nest=nestFor(a), base:Point=nest??a;
         let spot:Point={x:base.x,z:base.z};
         for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if((waterOnly(genes)?land.swimmable(x,z):land.walkable(x,z,.1))&&!foreignFence(a,x,z)){spot={x,z};break;}}
@@ -792,8 +776,6 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   /** 魚が暮らせる水の広さ（1m四方のマスの数のめやす）。 */
   const waterSpots=()=>waterCount??=(()=>{let n=0;for(let x=-land.half;x<=land.half;x+=1)for(let z=-land.half;z<=land.half;z+=1)if(land.swimmable(x,z))n++;return n;})();
   function arrive(dt:number){
-    // 生態系タイルには外から新しい種族は来ない（生命は島や隣のタイルから広がる）。
-    if(state.tile)return;
     const alive=state.species.filter(s=>s.extinct===undefined).length;
     const lacksFish=!state.creatures.some(c=>waterOnly(c.genes))&&waterSpots()>20;
     if(rng()>=dt/(lacksFish?600:alive<6?1200:5400))return;
@@ -917,8 +899,6 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
    * 圧力が溜まった方角に土地が張り出し（2〜3.5m）、何度も切り開かれた方角ほど遠くまで伸びるため、島はいびつに広がる。
    */
   function frontier(dt:number,crowd:number){
-    // 生態系タイル（大規模世界）では開拓しない。土地はフィールドとして最初からある。
-    if(state.tile)return;
     const claims=state.claims!;
     for(let i=0;i<CLAIM_BINS;i++)claims[i]*=Math.exp(-dt/1800);
     const tick=Math.floor(state.elapsed/2)!==Math.floor((state.elapsed-dt)/2);
@@ -939,25 +919,25 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       claims[bin]+=push;
       {const key=`${bin}:${c.species}`;pushers.set(key,(pushers.get(key)??0)+push*(tools>1?1:0));}
     }
-    if(state.elapsed-(state.lastClaim??-1e9)<claimGap)return;
+    if(state.elapsed-(state.lastClaim??-1e9)<CLAIM_GAP)return;
     let best=-1;
-    for(let i=0;i<CLAIM_BINS;i++)if(claims[i]>=claimNeed&&(best<0||claims[i]>claims[best]))best=i;
+    for(let i=0;i<CLAIM_BINS;i++)if(claims[i]>=CLAIM_NEED&&(best<0||claims[i]>claims[best]))best=i;
     if(best<0)return;
     const center=(best+.3+rng()*.4)/CLAIM_BINS*Math.PI*2;
     claims[best]=0;
-    if(land.edgeAt(center)-land.ring>=reachCap-1)return;
+    if(land.edgeAt(center)-land.ring>=MAX_REACH-1)return;
     state.lastClaim=state.elapsed;
     // 近くに張り出しがあれば、その先をさらに伸ばす。なければ新しく張り出す。
     const near=lobes.find(l=>{let d=Math.abs(center-l.a)%(Math.PI*2);if(d>Math.PI)d=Math.PI*2-d;return d<l.w*.45;});
-    const grow=masterWorld?3+rng()*3:2+rng()*1.5;
-    if(near){near.h=Math.min(reachCap,near.h+grow);near.w=Math.min(1.2,near.w+.03);}
+    const grow=2+rng()*1.5;
+    if(near){near.h=Math.min(MAX_REACH,near.h+grow);near.w=Math.min(1.2,near.w+.03);}
     else if(lobes.length<MAX_LOBES)lobes.push({a:center,w:.16+rng()*.3,h:grow});
-    else{const l=lobes.reduce((m,o)=>o.h<m.h?o:m);l.h=Math.min(reachCap,l.h+grow);}
+    else{const l=lobes.reduce((m,o)=>o.h<m.h?o:m);l.h=Math.min(MAX_REACH,l.h+grow);}
     state.lobes=lobes;
     const before=(a:number)=>land.edgeAt(a);
     const span=near?near.w:lobes[lobes.length-1].w;
     const oldEdges=Array.from({length:33},(_,i)=>before(center+(i/32*2-1)*span));
-    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes,reachCap));guardLand();
+    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes));guardLand();
     state.landGrowth=(state.landGrowth??0)+1;
     state.landArea=land.landArea();
     nature.resync();survey();
@@ -2369,52 +2349,5 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       }
     }
   }
-  /**
-   * マスターモード（P13-03）：島の成体を外へ移す。開拓時は同種の小群、通常の交換では縁の1体を送る。
-   * お気に入り・子・集落の住人・追尾の対象（avoid）は送り出さない。送り出した個体の情報を返す。
-   */
-  function emigrate(avoid?:number,accept?:(genes:Genome,x:number,z:number)=>boolean,exploring=false){
-    const kept=new Set((state.favorites??[]).map(f=>f.id));
-    const eligible=state.creatures.filter(c=>!kept.has(c.id)&&c.id!==avoid&&isAdult(c)&&c.home===undefined&&c.pen===undefined&&!c.hidden&&
-      (exploring||Math.hypot(c.x,c.z)>land.edgeAt(Math.atan2(c.z,c.x))-6)&&(!accept||accept(c.genes,c.x,c.z)));
-    if(!eligible.length)return [];
-    let group:Creature[];
-    if(exploring){
-      const bySpecies=new Map<number,Creature[]>();
-      for(const c of eligible){
-        const members=bySpecies.get(c.species)??[];
-        members.push(c);bySpecies.set(c.species,members);
-      }
-      group=[...bySpecies.values()].filter(g=>g.length>=2&&g[0].genes.diet!=='meat')
-        .sort((a,b)=>b.length-a.length)[0]?.slice(0,3)??[];
-    }else group=[eligible[Math.floor(rng()*eligible.length)]];
-    for(const c of group)state.creatures.splice(state.creatures.indexOf(c),1);
-    return group.map(c=>({genes:{...c.genes},species:c.species,x:c.x,z:c.z}));
-  }
-  /**
-   * マスターモード（P13-03）：島の外の個体群から1体を島の縁へ迎え入れる。島にいない種族なら島の種族の一覧に加える。
-   */
-  function admit(genes:Genome,species:{id:number;name:string;born:number;ancestor:number|null},near:Point):number|undefined{
-    const radius=bodyRadius(genes), water=waterOnly(genes);
-    const fits=(x:number,z:number)=>water?land.swimmable(x,z):land.walkable(x,z,radius);
-    let spot:Point|undefined;
-    const angle=Math.atan2(near.z,near.x);
-    for(let i=0;i<40&&!spot;i++){const a=angle+(rng()-.5)*.6, r=land.edgeAt(a)-1-rng()*5, x=Math.cos(a)*r, z=Math.sin(a)*r;if(fits(x,z))spot={x,z};}
-    if(!spot)return undefined;
-    if(!state.species.some(sp=>sp.id===species.id&&sp.extinct===undefined)){
-      const old=state.species.find(sp=>sp.id===species.id);
-      if(old)old.extinct=undefined;
-      else addSpecies({id:species.id,key:speciesKey(genes),name:species.name,born:species.born,ancestor:species.ancestor,peak:1,arrived:state.elapsed},genes);
-    }
-    const id=state.nextId++;
-    state.creatures.push({...spot,id,genes:{...genes},hunger:.4,thirst:.3,fatigue:.3,age:lifeOf(genes)*.3,health:1,stress:0,alert:0,loneliness:0,
-      temperature:settings.temperature,fertility:0,action:'explore',angle:angle+Math.PI,moving:false,memory:{},nocturnal:rng()<.2,target:place(),rethink:0,
-      generation:state.history.generation,parents:[],offspring:0,cooldown:20,species:species.id});
-    return id;
-  }
-  /** マスターモード（P13-03）：島の外で生まれた種族の番号を、島の種族と重ならないよう記録する。 */
-  function registerSpecies(sp:{id:number;name:string;born:number;ancestor:number|null},genes:Genome){
-    rememberSpecies(archive,{...sp,key:speciesKey(genes),peak:1},genes);
-  }
-  return {state,step,breedingFailures,emigrate,admit,registerSpecies,nextSpeciesId:()=>nextSpeciesId(archive),edgeAt:(a:number)=>land.edgeAt(a)};
+  return {state,step};
 }

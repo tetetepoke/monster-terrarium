@@ -104,7 +104,7 @@ function announce(){
   if(!snapshot)return;
   const {history,creatures,species}=snapshot.state;
   const alive=new Set(species.filter(s=>s.extinct===undefined).map(s=>s.id));
-  const now={generation:history.generation,births:history.births,empty:creatures.length===0,species:alive};
+  const now={generation:history.generation,births:history.births,empty:creatures.length===0&&(!master||!regions?.totals().creatures),species:alive};
   if(!heard){heard=now;lastCivic=history.log.reduce((m,e)=>Math.max(m,e.t),0);return;}
   if(Date.now()<quietUntil)return;
   const born=species.find(s=>alive.has(s.id)&&!heard!.species.has(s.id));
@@ -303,7 +303,10 @@ async function start(){
     scene.setField(field);
     // 島の外の地域個体群（P13-03）。保存は state.master.regions（マスターの保存領域だけ）。
     regions=field?makeRegions(snapshot.seed,snapshot.settings,field,sim.state.master?.regions):undefined;
-    if(regions&&sim.state.master)sim.state.master.regions=regions.state;
+    if(regions&&sim.state.master){
+      if(!sim.state.master.regions)regions.state.t=sim.state.elapsed;
+      sim.state.master.regions=regions.state;
+    }
     scene.setCrowd(regions?(x,z,range)=>regions!.near(x,z,range):undefined);
   }
   function observe(){
@@ -344,6 +347,16 @@ async function start(){
       });
       masterDashboard({
         stats:()=>sim&&snapshot?worldStats(sim.state,snapshot.settings,regions):undefined,
+        drawn:()=>speed===Infinity?0:scene.drawnCount(),
+        breeding:()=>{
+          const failures=sim?.breedingFailures, outer=regions?.rejected;
+          return [
+            {label:'上限',value:failures?.limit??0},{label:'食料',value:failures?.food??0},
+            {label:'獲物',value:failures?.prey??0},{label:'確率',value:failures?.chance??0},
+            {label:'飼育枠',value:failures?.nest??0},{label:'相手',value:outer?.mate??0},
+            {label:'食料',value:outer?.food??0},{label:'縄張り',value:outer?.space??0}
+          ];
+        },
         history:()=>sim?.state.master?.history??[],
         density:()=>regions?.density()??[],
         radius:()=>regions?Math.sqrt(sim?.state.master?.scale??1)*(shownLand?.half??36):(shownLand?.half??36),
@@ -410,7 +423,9 @@ async function start(){
     scene.startMeteor();
   });
   function frame(now:number){
-    requestAnimationFrame(frame);
+    // 高速時は描画フレームを待たず、予算内の計算をイベントループに戻しながら続ける。
+    if(master&&sim&&speed>5&&!ending&&!catching&&!document.hidden)window.setTimeout(()=>frame(performance.now()),0);
+    else requestAnimationFrame(frame);
     const dt=Math.min(.3,(now-(last||now))/1000);last=now;
     if(ending){
       if(document.hidden)return;
@@ -428,6 +443,7 @@ async function start(){
       // 早送り：1フレームあたり約25ミリ秒ぶん計算し、残りの時間で描画する。
       const until=performance.now()+25;
       while(catching.left>0&&performance.now()<until){sim.step(CATCHUP_DT,daylight);catching.left--;}
+      if(master&&regions&&snapshot)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot.settings),6,scene.following,30);
       regrow();
       status.textContent=`留守のあいだの時間を進めています… ${Math.floor((1-catching.left/catching.total)*100)}%`;
       if(catching.left<=0){
@@ -445,23 +461,23 @@ async function start(){
       // 高速シミュレーション（P13-05）：固定の時間刻みで、1フレームに計算できる分だけ進める。追いつけない分は捨て、実測の倍率を表示する。
       const step=islandStep(speed);
       if(speed>0){
-        accumulator+=dt*speed;
+        if(speed!==Infinity)accumulator+=dt*speed;
         const until=performance.now()+frameBudget(speed);
-        while(accumulator>=step&&performance.now()<until){sim.step(step,daylight);accumulator-=step;perf.steps++;}
+        while((speed===Infinity||accumulator>=step)&&performance.now()<until){sim.step(step,daylight);accumulator-=speed===Infinity?0:step;perf.steps++;}
         accumulator=Math.min(accumulator,step*2);
       }
-      meter.add(now,sim.state.elapsed);
+
       // 安全装置（P13-10）：高速中に重いフレーム（0.25秒以上）が続く、またはメモリが上限に近づいたら、1倍に戻す。
       const memory=(performance as Performance&{memory?:{usedJSHeapSize:number;jsHeapSizeLimit:number}}).memory;
-      heavy=speed>1&&dt>=.25?heavy+1:0;
+      heavy=speed>1&&speed!==Infinity&&dt>=.25?heavy+1:0;
       if(speed>1&&(heavy>=8||memory&&memory.usedJSHeapSize>memory.jsHeapSizeLimit*.85)){
         speed=1;accumulator=0;heavy=0;speedUi?.set(1);notice('負荷が高いため、速度を1倍に戻しました');
       }
       // 島との出入りは、島の本当の収容力（食料も含む）を基準にする。島が食料で頭打ちになると、外へ出ていく。
-      if(regions&&snapshot)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot.settings),speed>5?6:4,scene.following,regionStep(speed));
+      if(regions&&speed>0)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot!.settings),speed>5?6:4,scene.following,regionStep(speed));
+      meter.add(now,regions?Math.min(sim.state.elapsed,regions.state.t):sim.state.elapsed);
       speedUi?.update(meter.get());
       // 管理画面の計測と、グラフの履歴（シミュレーションの2分ごと）。
-      perf.frames++;
       if(now-perf.at>=1000){const s=(now-perf.at)/1000;perf.fps=perf.frames/s;perf.stepsPerSecond=perf.steps/s;perf.regionWork=(regions?.takeWork()??0)/s;perf.frames=0;perf.steps=0;perf.at=now;}
       // 自動のフィールド：生き物が縁まで広がったら、1.5倍に広げる（性能に応じた最大まで）。1分（シミュレーション）ごとに確かめる。
       const m=sim.state.master;
@@ -476,8 +492,8 @@ async function start(){
         addHistory(history,{t:sim.state.elapsed,total:st.total,species:st.species,civ:st.civilizations});
       }
       regrow();
-      // 描画なしの最大速度では、1秒に1回だけ描く。
-      if(speed!==Infinity||now-lastDraw>1000){lastDraw=now;scene.draw(now,daylight);}
+      // 高速時は描画頻度を抑え、最大速度では描画を止める。
+      if(speed!==Infinity&&(speed<=5||now-lastDraw>=100)){lastDraw=now;if(scene.draw(now,daylight))perf.frames++;}
       return;
     }
     accumulator+=dt;

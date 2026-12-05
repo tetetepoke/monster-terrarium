@@ -614,6 +614,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     state.nests.push(nest);
     return nest;
   }
+  const breedingFailures={limit:0,food:0,prey:0,chance:0,nest:0};
   function birth(a:Creature,b:Creature,born:Creature[]){
     let spotsLeft=Infinity;
     if(a.pen!==undefined){
@@ -621,19 +622,20 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const live=[...state.creatures,...born].filter(c=>c.pen===a.pen&&livestockKind(c)===kind).length;
       const incubating=state.eggs!.filter(e=>e.pen===a.pen&&livestockKind(e)===kind).length;
       spotsLeft=HERD_LIMIT-live-incubating;
-      if(spotsLeft<=0)return;
+      if(spotsLeft<=0){if(state.master)breedingFailures.nest++;return;}
     }
     const eggs=state.eggs!;
     const population=state.creatures.length+born.length+eggs.length;
-    if(population>=populationLimit(state)){a.cooldown=b.cooldown=30;a.fertility*=.4;return;}
+    if(population>=populationLimit(state)){if(state.master)breedingFailures.limit++;a.cooldown=b.cooldown=30;a.fertility*=.4;return;}
     const demand=[...state.creatures,...born,...eggs].reduce((sum,member)=>sum+foodDemand(member.genes),0);
     const support=capacity(state,settings);
-    let room=Math.min(1,1.15-demand/support);
+    let room=Math.min(1,1.15-demand/support), preyLimited=false;
     // 肉食は獲物の数が支えられる範囲でしか増えない（捕食者が増えすぎて共倒れになるのを防ぐ）。
     if(a.genes.diet==='meat'){
       const all=[...state.creatures,...born];
       const prey=all.filter(p=>p.genes.diet!=='meat').length, hunters=all.filter(p=>p.genes.diet==='meat').length;
-      room=Math.min(room,1-hunters/(prey*.25+1));
+      const preyRoom=1-hunters/(prey*.25+1);
+      preyLimited=preyRoom<room;room=Math.min(room,preyRoom);
     }
     // 収容力に近いほど成功しにくい。失敗しても短い待ち時間のあと再び相手を探す。
     // 個体数がごく少ないときは繁殖が成功しやすい（小集団が偶然で絶滅しにくくする）。
@@ -644,6 +646,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     // 少ない種族の優遇も、島全体の食べる量が収容力を大きく超えているときは使わない（長生きの個体が残る分、増えすぎないように）。
     if(kinds>=3){room-=Math.max(0,share-.3)*1.6;if(own<=4&&demand<support*1.15)room=Math.max(room,.45);}
     if(room<=0||rng()>room*scarce*(.55+(a.genes.fertility+b.genes.fertility)*.22)){
+      if(state.master)breedingFailures[room>0?'chance':preyLimited?'prey':'food']++;
       a.cooldown=b.cooldown=25+rng()*20;a.fertility*=.4;return;
     }
     const litter=rng()<(a.genes.fertility+b.genes.fertility)*.18&&room>.35?2:1;
@@ -655,7 +658,7 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       const stockForm=a.pen===undefined?undefined:archetype(a.genes.form);
       if(stockForm)applyForm(genes,stockForm,0);
       if(laying){
-        if(eggs.length>=MAX_EGGS)break;
+        if(eggs.length>=MAX_EGGS){if(state.master)breedingFailures.nest++;break;}
         const nest=nestFor(a), base:Point=nest??a;
         let spot:Point={x:base.x,z:base.z};
         for(let i=0;i<8;i++){const t=rng()*Math.PI*2, r=.15+rng()*.3, x=base.x+Math.cos(t)*r, z=base.z+Math.sin(t)*r;if((waterOnly(genes)?land.swimmable(x,z):land.walkable(x,z,.1))&&!foreignFence(a,x,z)){spot={x,z};break;}}
@@ -2357,17 +2360,26 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
     }
   }
   /**
-   * マスターモード（P13-03）：島の縁にいる成体を1体、島の外のフィールドへ送り出す（島から取り除く）。
+   * マスターモード（P13-03）：島の成体を外へ移す。開拓時は同種の小群、通常の交換では縁の1体を送る。
    * お気に入り・子・集落の住人・追尾の対象（avoid）は送り出さない。送り出した個体の情報を返す。
    */
-  function emigrate(avoid?:number):{genes:Genome;species:number;x:number;z:number}|undefined{
+  function emigrate(avoid?:number,accept?:(genes:Genome,x:number,z:number)=>boolean,exploring=false){
     const kept=new Set((state.favorites??[]).map(f=>f.id));
-    const near=state.creatures.filter(c=>!kept.has(c.id)&&c.id!==avoid&&isAdult(c)&&c.home===undefined&&c.pen===undefined&&!c.hidden&&
-      Math.hypot(c.x,c.z)>land.edgeAt(Math.atan2(c.z,c.x))-6);
-    if(!near.length)return undefined;
-    const c=near[Math.floor(rng()*near.length)];
-    state.creatures.splice(state.creatures.indexOf(c),1);
-    return {genes:{...c.genes},species:c.species,x:c.x,z:c.z};
+    const eligible=state.creatures.filter(c=>!kept.has(c.id)&&c.id!==avoid&&isAdult(c)&&c.home===undefined&&c.pen===undefined&&!c.hidden&&
+      (exploring||Math.hypot(c.x,c.z)>land.edgeAt(Math.atan2(c.z,c.x))-6)&&(!accept||accept(c.genes,c.x,c.z)));
+    if(!eligible.length)return [];
+    let group:Creature[];
+    if(exploring){
+      const bySpecies=new Map<number,Creature[]>();
+      for(const c of eligible){
+        const members=bySpecies.get(c.species)??[];
+        members.push(c);bySpecies.set(c.species,members);
+      }
+      group=[...bySpecies.values()].filter(g=>g.length>=2&&g[0].genes.diet!=='meat')
+        .sort((a,b)=>b.length-a.length)[0]?.slice(0,3)??[];
+    }else group=[eligible[Math.floor(rng()*eligible.length)]];
+    for(const c of group)state.creatures.splice(state.creatures.indexOf(c),1);
+    return group.map(c=>({genes:{...c.genes},species:c.species,x:c.x,z:c.z}));
   }
   /**
    * マスターモード（P13-03）：島の外の個体群から1体を島の縁へ迎え入れる。島にいない種族なら島の種族の一覧に加える。
@@ -2394,5 +2406,5 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   function registerSpecies(sp:{id:number;name:string;born:number;ancestor:number|null},genes:Genome){
     rememberSpecies(archive,{...sp,key:speciesKey(genes),peak:1},genes);
   }
-  return {state,step,emigrate,admit,registerSpecies,nextSpeciesId:()=>nextSpeciesId(archive),edgeAt:(a:number)=>land.edgeAt(a)};
+  return {state,step,breedingFailures,emigrate,admit,registerSpecies,nextSpeciesId:()=>nextSpeciesId(archive),edgeAt:(a:number)=>land.edgeAt(a)};
 }

@@ -8,6 +8,8 @@ const RAMP=['#cce3fd','#9dc8f7','#6aabf1','#338ced','#2370cd','#1757ac','#0e3d7e
 export type Performance={fps:number; memory?:number; stepsPerSecond:number; regionWork:number; speed:number; target:number};
 export type DashboardSource={
   stats():WorldStats|undefined;
+  drawn():number;
+  breeding():{label:string;value:number}[];
   history():HistoryPoint[];
   density():{x:number;z:number;n:number}[];
   radius():number;
@@ -97,7 +99,14 @@ export function masterDashboard(source:DashboardSource){
     ctx.strokeStyle=MUTED;ctx.lineWidth=1;ctx.beginPath();ctx.arc(size/2,size/2,Math.max(3,radius*k*.06),0,6.283);ctx.stroke();
     const legend=document.createElement('div');legend.style.cssText=`display:flex;align-items:center;gap:4px;font-size:10px;color:${MUTED};margin-top:3px`;
     legend.append('少');for(const c of RAMP){const s=document.createElement('span');s.style.cssText=`width:12px;height:8px;border-radius:2px;background:${c}`;legend.append(s);}legend.append(`多（最大${fmt(max)}体/地域）`);
-    box.append(cap,canvas,legend);
+    const counts=document.createElement('select');
+    counts.setAttribute('aria-label','地域別の生物数');
+    counts.style.cssText='display:block;max-width:100%;margin-top:6px';
+    counts.add(new Option('地域別の生物数'));
+    for(const c of cells.filter(c=>c.n>=.5).sort((a,b)=>b.n-a.n)){
+      counts.add(new Option(`(${Math.floor(c.x/64)}, ${Math.floor(c.z/64)})　${Math.round(c.n).toLocaleString()}体`));
+    }
+    box.append(cap,canvas,legend,counts);
     return box;
   }
   function render(){
@@ -107,10 +116,13 @@ export function masterDashboard(source:DashboardSource){
     const year=(t:number)=>{const y=t/source.yearSeconds(), d=y*16;return d<1?`${(d*24).toFixed(1)}時間`:y<1?`${d.toFixed(1)}日`:`${y.toFixed(y<10?1:0)}年`;};
     tiles.replaceChildren(
       tile('世界の経過',s.years<1?`${s.days}日`:`${s.years.toFixed(s.years<10?2:0)}年`,`${s.days.toLocaleString()}日目`),
-      tile('総生物数',fmt(s.total),`島 ${fmt(s.island)}・外 ${fmt(s.outer)}`),
+      tile('全世界の生命数',s.total.toLocaleString(),`島 ${fmt(s.island)}・外 ${fmt(s.outer)}`),
+      tile('描画中の生命数',fmt(source.drawn())),tile('生物数上限',s.limit.toLocaleString()),tile('環境収容力',s.carryingCapacity.toLocaleString()),
       tile('種類数',fmt(s.species)),tile('誕生数',fmt(s.births)),tile('死亡数',fmt(s.deaths)),
       tile('絶滅種数',fmt(s.extinct)),tile('新種発生数',fmt(s.newSpecies)),tile('最大世代数',fmt(s.generation),'島の個体'),
       tile('植物',fmt(s.plants),`木 ${fmt(s.trees)}`),tile('文明（集落）',fmt(s.civilizations)),tile('生物のいる地域',fmt(s.regions)),
+      tile('繁殖失敗（島）',source.breeding().slice(0,5).map(c=>`${c.label} ${fmt(c.value)}`).join('・')),
+      tile('繁殖阻害の推計（外）',source.breeding().slice(5).map(c=>`${c.label} ${fmt(c.value)}`).join('・')),
       tile('FPS',perf.fps.toFixed(0)),tile('メモリ',perf.memory===undefined?'取得不可':`${(perf.memory/1048576).toFixed(0)}MB`),
       tile('計算量/秒',`${fmt(perf.stepsPerSecond)}歩`,`地域 ${fmt(perf.regionWork)}回`),
       tile('倍率',perf.target===Infinity?'最大':perf.target===0?'停止':`${perf.target}倍`,`実測 ${perf.speed.toFixed(perf.speed<100?1:0)}倍`)
@@ -125,7 +137,7 @@ export function masterDashboard(source:DashboardSource){
   }
   let timer=0;
   title.tabIndex=-1;
-  button.addEventListener('click',()=>{render();dialog.showModal();title.focus();dialog.scrollTop=0;clearInterval(timer);timer=window.setInterval(()=>{if(dialog.open&&!dialog.querySelector('canvas:hover'))render();},1000);});
+  button.addEventListener('click',()=>{render();dialog.showModal();title.focus();dialog.scrollTop=0;clearInterval(timer);timer=window.setInterval(()=>{if(dialog.open&&!dialog.querySelector('canvas:hover, select:focus'))render();},1000);});
   dialog.addEventListener('close',()=>clearInterval(timer));
   return {button,dialog,render};
 }

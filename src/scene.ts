@@ -874,6 +874,12 @@ export function makeScene(host:HTMLElement) {
     if(!field&&camera.far!==250){camera.far=250;camera.updateProjectionMatrix();}
   }
   return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,drawnCount:()=>drawnAnimals+fields.crowd(),setPreview(value:boolean){preview=value;},
+    observeRegion(x:number,z:number){
+      const point=fields.focus(x,z);
+      if(!point)return false;
+      rig.focus(point,7);
+      return true;
+    },
     resetView(){rig.reset();},follow(id:number){rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
     get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
     /** 追尾中の生き物の家族：住む家と、その家の家族の人数。 */

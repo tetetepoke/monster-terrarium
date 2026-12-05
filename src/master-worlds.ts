@@ -7,7 +7,7 @@ import { yearLength } from './environment';
 const INK='#191919', MUTED='#666666';
 const age=(snapshot:{settings:Snapshot['settings']},elapsed:number)=>{const y=elapsed/yearLength(snapshot.settings), d=y*16;return y>=1?`${y.toFixed(y<10?1:0)}年`:`${d.toFixed(1)}日`;};
 
-export function masterWorlds(current:()=>Snapshot|undefined,flush:()=>Promise<void>,notice:(text:string)=>void,halt:()=>void,exportWorld?:()=>Promise<void>){
+export function masterWorlds(current:()=>Snapshot|undefined,flush:()=>Promise<void>,notice:(text:string)=>void,halt:()=>void,exportWorld?:()=>Promise<void>,startNew?:()=>Promise<void>){
   const button=document.createElement('button');
   button.type='button';button.id='master-worlds-button';button.textContent='世界';button.setAttribute('aria-label','世界の保存と分岐');
   Object.assign(button.style,{position:'fixed',left:'calc(max(12px, env(safe-area-inset-left)) + 148px)',top:'calc(max(12px, env(safe-area-inset-top)) + 48px)',right:'auto',bottom:'auto',width:'auto',height:'auto',margin:'0',zIndex:'30',
@@ -58,8 +58,16 @@ export function masterWorlds(current:()=>Snapshot|undefined,flush:()=>Promise<vo
     expNote.textContent='地形チャンク・生物・遺伝・家系・建物・歴史';
     exp.addEventListener('click',async()=>{if(!exportWorld)return;exp.disabled=true;exp.textContent='書き出し中…';try{await exportWorld();}catch{notice('書き出せませんでした');}exp.disabled=false;exp.textContent='Roblox用に書き出す（ZIP）';});
     if(exportWorld){out.append(exp,expNote);}
+    // 新しい世界をつくる：今の世界を保存してから、土地を選ぶ画面に戻る。
+    const fresh=btn('新しい世界をつくる（土地を選ぶ）');fresh.style.cssText+=';margin-top:8px;width:100%';
+    fresh.addEventListener('click',async()=>{
+      if(!startNew||!window.confirm('今の世界を「新しい世界の前の自動保存」として保存し、土地を選ぶ画面に戻りますか？'))return;
+      fresh.disabled=true;try{await startNew();}catch{notice('切り替えられませんでした');fresh.disabled=false;}
+    });
     const close=btn('閉じる');close.style.cssText+=';margin-top:12px;width:100%';close.addEventListener('click',()=>dialog.close());
-    dialog.append(title,note,form,list,out,close);
+    dialog.append(title,note,form,list,out);
+    if(startNew)dialog.append(fresh);
+    dialog.append(close);
     title.focus();
   }
   /** 分岐の設定：環境の条件を変えて、保存した世界から新しい歴史を始める。 */

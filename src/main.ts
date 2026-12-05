@@ -8,10 +8,10 @@ import { speciesGuide } from './species-guide';
 import { inspector } from './inspector';
 import { describeEvent } from './chronicle';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
-import { customNames, ecosystem, orderNames, populationLimit } from './ecosystem';
+import { capacity, customNames, ecosystem, orderNames } from './ecosystem';
 import { makeScene } from './scene';
-import { cloneToMaster, load, retire, save, type Snapshot, type Space } from './save';
-import { makeField } from './field';
+import { cloneToMaster, load, retire, save, saveWorld, type Snapshot, type Space } from './save';
+import { makeField, performanceScale } from './field';
 import { masterPanel, speedControl } from './master-panel';
 import { frameBudget, islandStep, regionStep, speedMeter } from './master-speed';
 import { masterDashboard } from './master-dashboard';
@@ -21,8 +21,28 @@ import { makeZip } from './zip';
 import { addHistory, validHistory, worldStats } from './master-stats';
 import { yearLength } from './environment';
 import { makeRegions, type Regions } from './regions';
-/** マスターモード（P13）：管理者用の入口 `?master` から起動し、専用の保存領域を使う。 */
-const master=new URLSearchParams(location.search).has('master'), space:Space=master?'master':'world';
+/**
+ * マスターモード（P13）：同じURLのまま、右下のバージョン表示を長押しして切り替える（管理者用の入口）。
+ * 選んだモードは端末に覚え、専用の保存領域を使う。古い入口 `?master` も使える。
+ */
+const MODE_KEY='monsterTerrarium.mode';
+const storedMode=()=>{try{return localStorage.getItem(MODE_KEY);}catch{return null;}};
+const setMode=(value:'master'|null)=>{try{if(value)localStorage.setItem(MODE_KEY,value);else localStorage.removeItem(MODE_KEY);}catch{/* 保存できなくても今回だけ切り替える */}};
+if(new URLSearchParams(location.search).has('master'))setMode('master');
+const master=storedMode()==='master'||new URLSearchParams(location.search).has('master'), space:Space=master?'master':'world';
+/** モードを切り替えて開き直す（URLの ?master は外す）。 */
+function switchMode(next:'master'|null){setMode(next);location.replace(location.pathname);}
+{
+  // バージョン表示の長押し（1.5秒）で、通常モードとマスターモードを切り替える。
+  const label=document.getElementById('build-version');
+  let timer=0;
+  const cancel=()=>window.clearTimeout(timer);
+  label?.addEventListener('pointerdown',()=>{cancel();timer=window.setTimeout(()=>{
+    if(window.confirm(master?'通常モードに戻りますか？\n（マスターモードの世界は残ります）':'マスターモード（管理者用の大規模シミュレーション）に切り替えますか？\n（通常の世界は変わりません）'))switchMode(master?null:'master');
+  },1500);});
+  for(const type of ['pointerup','pointerleave','pointercancel'])label?.addEventListener(type,cancel);
+  if(label){label.style.pointerEvents='auto';label.style.userSelect='none';label.style.webkitUserSelect='none';label.style.touchAction='none';}
+}
 
 function get<T extends HTMLElement>(id:string){return document.getElementById(id) as T;}
 const homeView=get<HTMLButtonElement>('home-view'), followLabel=get('following');
@@ -68,6 +88,8 @@ const meter=speedMeter();
 const perf={frames:0,steps:0,fps:0,stepsPerSecond:0,regionWork:0,at:0};
 /** 負荷の見張り（P13-10）：重いフレームが続いた回数。 */
 let heavy=0;
+/** 自動のフィールドを最後に確かめた時刻（シミュレーション秒）。 */
+let fieldCheck=-1e9;
 let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
 function startCatchUp(gapMs:number){
   const plan=catchUpPlan(gapMs);
@@ -189,11 +211,28 @@ function updateTime(now:number){
   clock.style.opacity=String(.67+daylight*.28);
   census.style.opacity=String(.6+daylight*.3);
   // 生命の数と最新の世代。観察のための表示で、操作は伴わない。
-  get('population').textContent=`生命 ${(snapshot.state.creatures.length+(master?regions?.totals().creatures??0:0)).toLocaleString()}`;
-  const kinds=snapshot.state.species.filter(s=>s.extinct===undefined).length;
+  // マスターモードでは、島の外の個体群も合わせた数を出す。
+  const outerTotals=master?regions?.totals():undefined;
+  get('population').textContent=`生命 ${(snapshot.state.creatures.length+(outerTotals?.creatures??0)).toLocaleString()}`;
+  const kinds=outerTotals?new Set([...snapshot.state.species.filter(s=>s.extinct===undefined).map(s=>s.id),...outerTotals.bySpecies.keys()]).size:snapshot.state.species.filter(s=>s.extinct===undefined).length;
   const towns=(snapshot.state.settlements??[]).filter(t=>t.abandoned===undefined).length;
   get('generation').textContent=`${kinds}種族${towns?`・集落${towns}`:''}・第${snapshot.state.history.generation}世代まで`;
   if(now>notifyUntil)event.textContent='';
+}
+/** マスターモードの始め方を選ぶ（P13-01）：通常の世界の複製か、土地を選んで新しく作るか。 */
+function chooseMasterStart(){
+  return new Promise<'clone'|'new'>(resolve=>{
+    const dialog=document.createElement('dialog');
+    Object.assign(dialog.style,{width:'min(90vw, 380px)',border:'0',borderRadius:'14px',padding:'16px',font:'14px/1.5 system-ui',color:'#191919',background:'#ffffff'});
+    const title=document.createElement('h2');title.textContent='マスターモードの始め方';title.style.cssText='margin:0 0 6px;font-size:17px';
+    const note=document.createElement('p');note.textContent='どちらを選んでも、通常の世界は変わりません。';note.style.cssText='margin:0 0 10px;font-size:12px;color:#666';
+    const pick=(label:string,value:'clone'|'new',primary:boolean)=>{const b=document.createElement('button');b.type='button';b.textContent=label;
+      b.style.cssText=`display:block;width:100%;margin:6px 0;padding:11px;border-radius:10px;border:0;text-align:center;font-weight:600;background:${primary?'#2f4a3e':'#e6ebe8'};color:${primary?'#fff':'#191919'}`;
+      b.addEventListener('click',()=>{dialog.close();dialog.remove();resolve(value);});return b;};
+    dialog.append(title,note,pick('新しい世界をつくる（土地を選ぶ）','new',true),pick('通常の世界を複製して始める','clone',false));
+    dialog.addEventListener('cancel',e=>e.preventDefault());
+    document.body.append(dialog);dialog.showModal();
+  });
 }
 async function start(){
   let scene:ReturnType<typeof makeScene>;
@@ -226,7 +265,12 @@ async function start(){
   }
   try{
     // マスターモードは、まだ世界がなければ通常の世界を複製して始める（元の世界には書き込まない）。
-    if(master){const had=await load('master');snapshot=had??await cloneToMaster();if(!had&&snapshot)notice('通常の世界を複製してマスターモードを始めました（元の世界は変わりません）');}
+    if(master){
+      // マスターの世界がまだなければ、通常の世界を複製するか、新しく土地を選んで作るかを選ぶ。
+      const had=await load('master');
+      if(had)snapshot=had;
+      else if(await load('world').catch(()=>undefined)&&await chooseMasterStart()==='clone'){snapshot=await cloneToMaster();if(snapshot)notice('通常の世界を複製してマスターモードを始めました（元の世界は変わりません）');}
+    }
     else snapshot=await load();
   }catch{status.textContent='世界の保存データを読み込めません。ブラウザのストレージを確認してください。';return;}
   status.textContent='';
@@ -252,6 +296,8 @@ async function start(){
   let shownLand:Parameters<typeof makeField>[2]|undefined;
   function applyField(land:Parameters<typeof makeField>[2]){
     if(!master||!snapshot||!sim)return;
+    // 自動（省略時）では、少なくとも5倍のフィールドから始める。
+    if(sim.state.master&&sim.state.master.auto!==false&&sim.state.master.scale<5){sim.state.master.scale=5;window.setTimeout(()=>void persist(),0);}
     const scale=sim.state.master?.scale??1;
     const field=scale>1?makeField(snapshot.seed,snapshot.settings,land,scale):undefined;
     scene.setField(field);
@@ -272,8 +318,14 @@ async function start(){
     if(master){
       sim.state.master??={scale:1};
       shownLand=land;applyField(land);
-      masterPanel(()=>sim?.state.master?.scale??1,scale=>{if(!sim||!shownLand)return;sim.state.master={...sim.state.master,scale};applyField(shownLand);void persist();},
-        {get:()=>regions?.state.density??1,set:v=>{regions?.setDensity(v);void persist();},capacity:()=>regions?.capacity(),outer:()=>regions?.totals().creatures});
+      masterPanel(()=>sim?.state.master?.scale??1,scale=>{
+          if(!sim||!shownLand)return;
+          const old=sim.state.master!;
+          sim.state.master=scale===0?{...old,auto:true,scale:Math.max(5,old.scale)}:{...old,auto:false,scale};
+          applyField(shownLand);void persist();
+        },
+        {get:()=>regions?.state.density??1,set:v=>{regions?.setDensity(v);void persist();},capacity:()=>regions?.capacity(),outer:()=>regions?.totals().creatures},
+        ()=>sim?.state.master?.auto!==false,()=>{switching=true;void persist().finally(()=>switchMode(null));});
       speedUi=speedControl(value=>{speed=value;accumulator=0;});
       if(sim.state.master&&!validHistory(sim.state.master.history))sim.state.master.history=[];
       // 世界の保存と分岐（P13-08）。保存の前に今の状態を書き込む。
@@ -286,6 +338,12 @@ async function start(){
         a.href=url;a.download=`monster-terrarium-${id}.zip`;document.body.append(a);a.click();a.remove();
         window.setTimeout(()=>URL.revokeObjectURL(url),30000);
         notice(`書き出しました（${(zip.length/1048576).toFixed(1)}MB）`);
+      },async()=>{
+        // 新しい世界をつくる：今の世界を保存し、マスターの今の世界を片づけて、土地を選ぶ画面から始める。
+        if(!snapshot)return;
+        await persist();await saveWorld(snapshot,'新しい世界の前の自動保存');
+        switching=true;await retire(snapshot,'master');
+        location.replace(location.pathname);
       });
       masterDashboard({
         stats:()=>sim&&snapshot?worldStats(sim.state,snapshot.settings,regions):undefined,
@@ -385,7 +443,7 @@ async function start(){
       // 早送り：1フレームあたり約25ミリ秒ぶん計算し、残りの時間で描画する。
       const until=performance.now()+25;
       while(catching.left>0&&performance.now()<until){sim.step(CATCHUP_DT,daylight);catching.left--;}
-      if(master&&regions)regions.advance(sim,sim.state.elapsed,populationLimit(sim.state),6,scene.following,30);
+      if(master&&regions&&snapshot)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot.settings),6,scene.following,30);
       regrow();
       status.textContent=`留守のあいだの時間を進めています… ${Math.floor((1-catching.left/catching.total)*100)}%`;
       if(catching.left<=0){
@@ -415,11 +473,19 @@ async function start(){
       if(speed>1&&(heavy>=8||memory&&memory.usedJSHeapSize>memory.jsHeapSizeLimit*.85)){
         speed=1;accumulator=0;heavy=0;speedUi?.set(1);notice('負荷が高いため、速度を1倍に戻しました');
       }
-      if(regions&&speed>0)regions.advance(sim,sim.state.elapsed,populationLimit(sim.state),speed>5?6:4,scene.following,regionStep(speed));
+      // 島との出入りは、島の本当の収容力（食料も含む）を基準にする。島が食料で頭打ちになると、外へ出ていく。
+      if(regions&&speed>0)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot!.settings),speed>5?6:4,scene.following,regionStep(speed));
       meter.add(now,regions?Math.min(sim.state.elapsed,regions.state.t):sim.state.elapsed);
       speedUi?.update(meter.get());
       // 管理画面の計測と、グラフの履歴（シミュレーションの2分ごと）。
       if(now-perf.at>=1000){const s=(now-perf.at)/1000;perf.fps=perf.frames/s;perf.stepsPerSecond=perf.steps/s;perf.regionWork=(regions?.takeWork()??0)/s;perf.frames=0;perf.steps=0;perf.at=now;}
+      // 自動のフィールド：生き物が縁まで広がったら、1.5倍に広げる（性能に応じた最大まで）。1分（シミュレーション）ごとに確かめる。
+      const m=sim.state.master;
+      if(m&&m.auto!==false&&regions&&shownLand&&sim.state.elapsed-fieldCheck>=60){
+        fieldCheck=sim.state.elapsed;
+        const cap=performanceScale((navigator as Navigator&{deviceMemory?:number}).deviceMemory??4,navigator.hardwareConcurrency??4);
+        if(m.scale<cap&&regions.atEdge()){m.scale=Math.min(cap,Math.round(m.scale*1.5));applyField(shownLand);notice(`生き物が広がり、フィールドが${m.scale}倍になりました`);}
+      }
       const history=sim.state.master?.history;
       if(history&&snapshot&&sim.state.elapsed-(history.at(-1)?.t??-1e9)>=120){
         const st=worldStats(sim.state,snapshot.settings,regions);

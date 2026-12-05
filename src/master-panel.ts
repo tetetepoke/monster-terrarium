@@ -7,7 +7,8 @@ import { SPEEDS, speedLabel } from './master-speed';
 export const POPULATION_TARGETS=[1000,10000,50000,100000,500000,1000000] as const;
 export type DensityControl={get():number; set(value:number):void; capacity():number|undefined; outer():number|undefined};
 
-export function masterPanel(current:()=>number,choose:(scale:number)=>void,density?:DensityControl){
+/** current は今の倍率、auto は自動で広げるか。choose(0) で自動にする。 */
+export function masterPanel(current:()=>number,choose:(scale:number)=>void,density?:DensityControl,auto:()=>boolean=()=>false,leave?:()=>void){
   const button=document.createElement('button');
   button.type='button';button.id='master-button';button.textContent='MASTER';button.setAttribute('aria-label','マスターモードの設定');
   Object.assign(button.style,{position:'fixed',left:'max(12px, env(safe-area-inset-left))',top:'calc(max(12px, env(safe-area-inset-top)) + 48px)',right:'auto',bottom:'auto',width:'auto',height:'auto',margin:'0',zIndex:'30',
@@ -19,12 +20,13 @@ export function masterPanel(current:()=>number,choose:(scale:number)=>void,densi
     dialog.replaceChildren();
     const title=document.createElement('h2');title.textContent='フィールドの広さ';title.style.cssText='margin:0 0 4px;font-size:17px';
     const note=document.createElement('p');note.style.cssText='margin:0 0 10px;font-size:12px;color:#55625b';
-    note.textContent=`現在：${current()}倍（元の島の面積が1倍）。元の島・生物・建物はそのまま残り、外側に新しい地形が広がります。`;
+    note.textContent=`現在：${current()}倍${auto()?'（自動）':''}（元の島の面積が1倍）。「自動」では、生き物がフィールドの縁まで広がるとフィールドも広がります。元の島・生物・建物はそのまま残ります。`;
     const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(4,1fr);gap:6px';
-    const options:[string,number][]=[...FIELD_SCALES.map(n=>[n===1?'現在':`${n}倍`,n] as [string,number]),[`性能最大（${best}倍）`,best]];
+    const options:[string,number][]=[['自動',0],...FIELD_SCALES.map(n=>[n===1?'島だけ':`${n}倍`,n] as [string,number]),[`性能最大（${best}倍）`,best]];
     for(const [label,scale] of options){
       const b=document.createElement('button');b.type='button';b.textContent=label;
-      b.style.cssText=`padding:8px 4px;border-radius:9px;border:1px solid #c9d3cd;background:${scale===current()?'#7a2a2a':'#f4f6f5'};color:${scale===current()?'#fff':'#1d2a24'};font-size:12px`;
+      const on=scale===0?auto():!auto()&&scale===current();
+      b.style.cssText=`padding:8px 4px;border-radius:9px;border:1px solid #c9d3cd;background:${on?'#7a2a2a':'#f4f6f5'};color:${on?'#fff':'#1d2a24'};font-size:12px`;
       b.addEventListener('click',()=>{choose(scale);render();});
       grid.append(b);
     }
@@ -53,6 +55,12 @@ export function masterPanel(current:()=>number,choose:(scale:number)=>void,densi
         row.append(b);
       }
       dialog.append(head,info,row);
+    }
+    if(leave){
+      const back=document.createElement('button');back.type='button';back.textContent='通常モードに戻る';
+      back.style.cssText='margin-top:12px;width:100%;padding:8px;border-radius:9px;border:1px solid #c9d3cd;background:#fff;color:#1d2a24';
+      back.addEventListener('click',()=>{if(window.confirm('通常モードに戻りますか？（マスターモードの世界は残ります）'))leave();});
+      dialog.append(back);
     }
     dialog.append(close);
   }

@@ -313,6 +313,8 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       return out;
     },
     regionCount:()=>[...info.values()].filter(live).length,
+    /** 生き物（3体以上）がフィールドの縁（外周から1.5地域以内）まで広がったか。自動でフィールドを広げる合図。 */
+    atEdge:()=>[...cells.values()].some(c=>{const i=info.get(c.k)!;return Math.hypot(i.x,i.z)>=field.radius-REGION*1.5&&c.pops.reduce((a,p)=>a+p.n,0)>=3;}),
     /** これまでに計算した地域の回数を返して0に戻す。 */
     takeWork(){const w=work;work=0;return w;},
     /** 外のフィールド全体の住める数の上限（今の密度で）。実際の数は食料・捕食・環境で変わる。 */

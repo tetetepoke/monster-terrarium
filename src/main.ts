@@ -10,7 +10,8 @@ import { describeEvent } from './chronicle';
 import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { capacity, customNames, ecosystem, orderNames } from './ecosystem';
 import { makeScene } from './scene';
-import { cloneToMaster, load, retire, save, saveWorld, type Snapshot, type Space } from './save';
+import { cloneToMaster, load, loadTiles, retire, save, saveTiles, saveWorld, type Snapshot, type Space } from './save';
+import type { State } from './ecosystem';
 import { makeField } from './field';
 import { masterPanel, speedControl } from './master-panel';
 import { frameBudget, islandStep, regionStep, speedMeter } from './master-speed';
@@ -21,6 +22,8 @@ import { makeZip } from './zip';
 import { addHistory, validHistory, worldStats } from './master-stats';
 import { yearLength } from './environment';
 import { makeRegions, type Regions } from './regions';
+import { makeWorldTiles, type WorldTiles } from './world-tiles';
+import { TILE, tileKey, tileOf } from './tile-land';
 import { makePlanet, planetSave, validPlanet, type Planet } from './planet';
 /**
  * マスターモード（P13）：同じURLのまま、右下のバージョン表示を長押しして切り替える（管理者用の入口）。
@@ -80,6 +83,8 @@ let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
 /** 閉じていた間の早送りの進み具合。 */
 let regions:Regions|undefined;
+/** 大規模世界の生態系タイル（Phase 2）。平らなフィールドのとき、島の外の生命を個体単位で動かす。 */
+let worldTiles:WorldTiles|undefined, savedTiles:Record<string,State>|undefined, tilesSavedAt=0;
 /** 分岐した世界へ切り替え中（P13-08）。古い世界を書き込まないよう自動保存を止める。 */
 let switching=false;
 /** マスターモードの速度（P13-05）。開くたびに1倍から始める（保存しない）。 */
@@ -293,6 +298,12 @@ async function start(){
     if(expanded){shownLand=land;applyField(land);}
   }
   /** マスターモード：保存した倍率でフィールドを広げて表示する（P13-02）。島が広がったら作り直す。 */
+  /** カメラが見ている地点から60m以内のタイル（細かい刻みで計算する）。 */
+  function observedTiles(){
+    const look=scene.lookPoint(), out=new Set<string>(), r=Math.ceil(60/TILE), {ix,iz}=tileOf(look.x,look.z);
+    for(let a=-r;a<=r;a++)for(let b=-r;b<=r;b++)out.add(tileKey(ix+a,iz+b));
+    return out;
+  }
   let shownLand:ReturnType<typeof scene.build>|undefined, planet:Planet|undefined, changingPlanet=false;
   function applyField(land:ReturnType<typeof scene.build>){
     if(!master||!snapshot||!sim)return;
@@ -304,13 +315,23 @@ async function start(){
     const field=!planet&&m.scale>1?makeField(snapshot.seed,snapshot.settings,land,m.scale):undefined;
     scene.setField(field);
     const terrain=planet??field;
-    regions=terrain?makeRegions(snapshot.seed,snapshot.settings,terrain,m.regions):undefined;
-    if(regions){
-      if(!m.regions)regions.state.t=sim.state.elapsed;
-      m.regions=regions.state;
+    if(field&&!planet){
+      // 平らなフィールド：島の外も島と同じ生態系（タイル）で、個体単位で動かす。統計の個体群があれば一度だけ個体に渡す。
+      const s=sim, island={get state(){return s.state;},walkable:(x:number,z:number,r?:number)=>land.walkable(x,z,r),swimmable:(x:number,z:number)=>land.swimmable(x,z),inIsland:(x:number,z:number)=>field.inIsland(x,z),edgeAt:(a:number)=>land.edgeAt(a)};
+      worldTiles=makeWorldTiles(snapshot.seed,snapshot.settings,field,island,worldTiles?.snapshot()??savedTiles);
+      if(m.regions){worldTiles.adoptRegions(m.regions);m.regions=undefined;window.setTimeout(()=>void persist(),0);}
+      regions=worldTiles.view() as unknown as Regions;
+      scene.setCrowd(undefined);scene.setLiving((x,z,range)=>worldTiles?.near(x,z,range)??[]);
+    }else{
+      worldTiles=undefined;scene.setLiving(undefined);
+      regions=terrain?makeRegions(snapshot.seed,snapshot.settings,terrain,m.regions):undefined;
+      if(regions){
+        if(!m.regions)regions.state.t=sim.state.elapsed;
+        m.regions=regions.state;
+      }
     }
-    const groups:Parameters<typeof scene.setCrowd>[0]=regions?(x,z,range)=>regions!.near(x,z,range):undefined;
-    scene.setCrowd(field?groups:undefined);
+    const groups:Parameters<typeof scene.setCrowd>[0]=regions&&!worldTiles?(x,z,range)=>regions!.near(x,z,range):undefined;
+    if(!worldTiles)scene.setCrowd(field?groups:undefined);
     scene.setPlanet(planet,groups,()=>regions?.density()??[]);
     meteorButton.hidden=!!planet;
     homeView.setAttribute('aria-label',planet?'惑星全体の表示に戻る':'初期視点に戻す');
@@ -407,7 +428,11 @@ async function start(){
     showGestures();
     updateTime(Date.now());void keepAwake();
   }
-  if(snapshot)observe();
+  if(snapshot){
+    // マスターモード：生態系タイル（島の外の個体）を先に読み込む。
+    if(master)savedTiles=await loadTiles(snapshot.born).catch(()=>({})) as Record<string,State>;
+    observe();
+  }
   else{
     scene.build(randomSeed,settings);setup.hidden=false;hint.hidden=false;
     biomes.forEach((name,i)=>biome.add(new Option(name,String(i))));
@@ -481,7 +506,8 @@ async function start(){
       // 早送り：1フレームあたり約25ミリ秒ぶん計算し、残りの時間で描画する。
       const until=performance.now()+25;
       while(catching.left>0&&performance.now()<until){sim.step(CATCHUP_DT,daylight);catching.left--;}
-      if(master&&regions&&snapshot)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot.settings),6,scene.following,30);
+      if(master&&worldTiles)worldTiles.advance(sim.state.elapsed,daylight,6,observedTiles());
+      else if(master&&regions&&snapshot)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot.settings),6,scene.following,30);
       regrow();
       status.textContent=`留守のあいだの時間を進めています… ${Math.floor((1-catching.left/catching.total)*100)}%`;
       if(catching.left<=0){
@@ -512,7 +538,10 @@ async function start(){
         speed=1;accumulator=0;heavy=0;speedUi?.set(1);notice('負荷が高いため、速度を1倍に戻しました');
       }
       // 島との出入りは、島の本当の収容力（食料も含む）を基準にする。島が食料で頭打ちになると、外へ出ていく。
-      if(regions&&speed>0)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot!.settings),speed>5?6:4,scene.following,regionStep(speed));
+      if(worldTiles&&speed>0)worldTiles.advance(sim.state.elapsed,daylight,speed>5?10:6,observedTiles());
+      else if(regions&&speed>0)regions.advance(sim,sim.state.elapsed,capacity(sim.state,snapshot!.settings),speed>5?6:4,scene.following,regionStep(speed));
+      // 生態系タイルは1分ごとに保存する（世界の本体とは別のキー）。
+      if(worldTiles&&snapshot&&!switching&&now-tilesSavedAt>60000){tilesSavedAt=now;void saveTiles(snapshot.born,worldTiles.snapshot()).catch(()=>{});}
       meter.add(now,regions?Math.min(sim.state.elapsed,regions.state.t):sim.state.elapsed);
       speedUi?.update(meter.get());
       // 管理画面の計測と、グラフの履歴（シミュレーションの2分ごと）。

@@ -6,7 +6,10 @@ import { CHUNK, CHUNK_RES, SURFACES, WATER_LEVEL, type Field } from './field';
 import { waterOnly } from './animal-shape';
 import { REGION } from './regions';
 import type { Genome } from './ecosystem';
-import { LIFE_MAX, outerLife, type LifeSeed } from './outer-life';
+import { LIFE_MAX, LIVING_MAX, livingView, outerLife, type LifeSeed } from './outer-life';
+import type { Creature } from './ecosystem';
+/** 生態系タイルの本物の個体の出どころ（大規模世界 Phase 2）。 */
+export type LivingSource=(x:number,z:number,range:number)=>{creature:Creature;x:number;z:number}[];
 
 /** 島の外の個体群の簡易描画（LOD 1）の最大数。 */
 export const CROWD_MAX=900;
@@ -48,6 +51,8 @@ export function regionalAnimalGeometry(water:boolean){
 export const DETAIL_RANGE=56;
 /** 近くの生き物を1体ずつ描く範囲（m）。 */
 export const LIFE_RANGE=36;
+/** 地域を観察するとき、本物の個体を探す範囲（m）。 */
+const TILE_FOCUS=40;
 export function fieldView(parent:T.Object3D){
   const group=new T.Group();parent.add(group);
   const material=new T.MeshLambertMaterial({vertexColors:true,flatShading:true,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2});
@@ -55,6 +60,8 @@ export function fieldView(parent:T.Object3D){
   const shown=new Map<string,{mesh:T.Mesh;level:number}>();
   let field:Field|undefined, next=0, crowdAt=0, source:CrowdSource|undefined, lastTime=0, cameraAway=999;
   // 近くの生き物（島と同じモデルで、暮らしを見せる）。
+  let living:LivingSource|undefined, livingAt=0;
+  const real=livingView(group,(x,z)=>field?field.height(x,z):0,WATER_LEVEL);
   const life=outerLife(group,(x,z)=>field?field.height(x,z):0,(x,z,water)=>Boolean(habitat(x,z,water)),WATER_LEVEL);
   // 島の外の個体群（LOD 1）：地域の中を歩き回る簡単な体。数は個体群の数に合わせる（1地域あたり最大24体）。
   const animalMaterial=new T.MeshLambertMaterial({flatShading:true,vertexColors:true});
@@ -219,15 +226,21 @@ export function fieldView(parent:T.Object3D){
     }
     landAnimals.instanceMatrix.needsUpdate=waterAnimals.instanceMatrix.needsUpdate=true;
   }
-  function clear(){for(const {mesh} of shown.values()){mesh.geometry.dispose();group.remove(mesh);}shown.clear();life.clear();}
+  function clear(){for(const {mesh} of shown.values()){mesh.geometry.dispose();group.remove(mesh);}shown.clear();life.clear();real.clear();}
   return {
     get field(){return field;},
     set(value:Field|undefined){if(value!==field){clear();field=value;walkers=[];landAnimals.count=waterAnimals.count=0;}},
     /** 島の外の個体群の出どころ（マスターモードの地域個体群）。 */
     setCrowd(value:CrowdSource|undefined){source=value;crowdAt=0;},
+    /** 生態系タイルの本物の個体を描く（undefined で統計の代表に戻す）。 */
+    setLiving(value:LivingSource|undefined){living=value;livingAt=0;if(value){walkers=[];landAnimals.count=waterAnimals.count=0;life.clear();}else real.clear();},
     /** 見ている点の近くのチャンクを用意し、遠くなったものを捨てる。 */
     update(target:T.Vector3,distance:number,now:number){
-      if(field){
+      if(field&&living){
+        // 生態系タイルがあるときは、本物の個体を描く（統計の代表は描かない）。
+        if(now>=livingAt){livingAt=now+300;real.sync(living(target.x,target.z,Math.min(90,Math.max(LIFE_RANGE,distance*1.4))).sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z)).slice(0,LIVING_MAX));}
+        real.animate(now/1000,(x,z)=>Math.hypot(x-target.x,z-target.z)>LIFE_RANGE*1.6);
+      }else if(field){
         cameraAway=distance;
         if(now>=crowdAt){crowdAt=now+500;refreshCrowd(target,Math.min(260,Math.max(36,distance*2.4)),now);}
         animateCrowd(now/1000);
@@ -256,6 +269,8 @@ export function fieldView(parent:T.Object3D){
       if(made<missing.length)next=now;
     },
     focus(x:number,z:number){
+      // 生態系タイルでは、その地域の本物の個体のそばへ寄る。
+      if(living&&field){const near=living(x,z,TILE_FOCUS).sort((a,b)=>Math.hypot(a.x-x,a.z-z)-Math.hypot(b.x-x,b.z-z))[0];return near?new T.Vector3(near.x,field.height(near.x,near.z),near.z):undefined;}
       const groups=source?.(x,z,REGION/2).filter(g=>g.x===x&&g.z===z).sort((a,b)=>b.n-a.n)??[];
       for(const g of groups){
         const w=walker(g,0);
@@ -263,8 +278,8 @@ export function fieldView(parent:T.Object3D){
       }
     },
     count:()=>shown.size,
-    crowd:()=>walkers.length+life.count(),
+    crowd:()=>walkers.length+life.count()+real.count(),
     lives:()=>life.count(),
-    dispose(){clear();life.dispose();detailMaterial.dispose();material.dispose();animalMaterial.dispose();for(const mesh of [landAnimals,waterAnimals]){mesh.geometry.dispose();mesh.dispose();}parent.remove(group);}
+    dispose(){clear();life.dispose();real.dispose();detailMaterial.dispose();material.dispose();animalMaterial.dispose();for(const mesh of [landAnimals,waterAnimals]){mesh.geometry.dispose();mesh.dispose();}parent.remove(group);}
   };
 }

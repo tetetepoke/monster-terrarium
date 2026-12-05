@@ -146,3 +146,34 @@ export async function replaceMaster(snapshot:Snapshot){
     tx.onabort=()=>reject(tx.error??new Error('Could not replace the master world'));
   });
 }
+
+/**
+ * 大規模世界の生態系タイル（Phase 2）。マスターの保存領域に、世界（誕生時刻 born）ごと・タイルごとのキーで保存する。
+ * 世界の本体（current）とは別に保存し、1つのタイルが壊れていてもそのタイルだけを捨てる。
+ */
+const tilePrefix=(born:number)=>`${prefix}tile.${born}.`;
+export async function saveTiles(born:number,tiles:Record<string,unknown>){
+  const copies=Object.entries(tiles).map(([key,state])=>[key,JSON.parse(JSON.stringify(state))] as const);
+  const tx=(await db('master')).transaction('snapshots','readwrite'), store=tx.objectStore('snapshots');
+  return new Promise<void>((resolve,reject)=>{
+    // 同じトランザクションの中で、古いタイルを消してから書き込む（途中で止まっても前の保存が残る）。
+    const all=store.getAllKeys();
+    all.onsuccess=()=>{
+      const keep=new Set(copies.map(([key])=>tilePrefix(born)+key));
+      for(const k of all.result)if(typeof k==='string'&&k.startsWith(tilePrefix(born))&&!keep.has(k))store.delete(k);
+      for(const [key,state] of copies)store.put(state,tilePrefix(born)+key);
+    };
+    tx.oncomplete=()=>resolve();
+    tx.onabort=()=>reject(tx.error??new Error('Could not save tiles'));
+  });
+}
+export async function loadTiles(born:number){
+  const store=await masterStore('readonly');
+  const keys=(await request(store.getAllKeys())).filter((k):k is string=>typeof k==='string'&&k.startsWith(tilePrefix(born)));
+  const out:Record<string,unknown>={};
+  for(const k of keys){
+    const v=await request((await masterStore('readonly')).get(k));
+    if(v&&typeof v==='object'&&Array.isArray((v as {creatures?:unknown}).creatures))out[k.slice(tilePrefix(born).length)]=v;
+  }
+  return out;
+}

@@ -49,6 +49,8 @@ export function makeScene(host:HTMLElement) {
   const island=new T.Group();scene.add(island);
   // マスターモードの広いフィールド（P13-02）。通常モードでは使わない。
   const fields=fieldView(scene);
+  /** 最後に見ていた地点（大規模世界で、見ているタイルを細かく計算するため）。 */
+  const lastLook={x:0,z:0};
   let globe:ReturnType<typeof planetView>|undefined, planetActive=false;
   let fieldGround:{half:number;height(x:number,z:number):number;obstacles:typeof land.obstacles}|undefined, rimMesh:T.Mesh|undefined;
   let land=terrain(1,preset(0,1));
@@ -510,6 +512,7 @@ export function makeScene(host:HTMLElement) {
     const r=land.half;
     previewShift+=((preview?1:0)-previewShift)*Math.min(1,dt*4);
     const look=rig.update(dt,previewShift);
+    lastLook.x=look.x;lastLook.z=look.z;
     if(fields.field){
       const away=camera.position.distanceTo(look);
       fields.update(look,away,now);
@@ -877,7 +880,7 @@ export function makeScene(host:HTMLElement) {
     if(rimMesh)rimMesh.visible=!field;
     if(!field&&camera.far!==250){camera.far=250;camera.updateProjectionMatrix();}
   }
-  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,drawnCount:()=>planetActive?(globe?.drawn()??0):drawnAnimals+fields.crowd(),setPreview(value:boolean){preview=value;},
+  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,setLiving:fields.setLiving,lookPoint:()=>({...lastLook}),drawnCount:()=>planetActive?(globe?.drawn()??0):drawnAnimals+fields.crowd(),setPreview(value:boolean){preview=value;},
     setPlanet(planet:Planet|undefined,groups?:NonNullable<Parameters<typeof fields.setCrowd>[0]>,density?:()=>{x:number;z:number;n:number}[]){
       if(planet&&groups&&density){
         if(!planetActive)rig.follow(undefined);

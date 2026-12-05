@@ -829,7 +829,7 @@ try {
   }
   // ---- 段階10：開拓・洞穴・武器と焼いた肉 ----
   {
-    const {MAX_FRONTIER,MAX_REACH,MAX_LOBES}=await server.ssrLoadModule('/src/world.ts');
+    const {MAX_FRONTIER,MAX_REACH,MAX_LOBES,validLobes:validLobesAt}=await server.ssrLoadModule('/src/world.ts');
     const {populationLimit,lifeOf,MAX_POPULATION:limit0,POPULATION_CAP}=await server.ssrLoadModule('/src/ecosystem.ts');
     const {speciesKey,speciesName}=await server.ssrLoadModule('/src/species.ts');
     // 古い保存データの一様な広がりは、元の島の形をそのまま保ち、縁でつながる。
@@ -881,6 +881,13 @@ try {
       const brokenLand=terrain(seed,settings);ecosystem(seed,brokenLand,settings,broken);assert.equal(brokenLand.half,base);
       for(let i=0;i<60;i++)grow();
       assert.ok(land.edgeAt(0)-land.ring<=MAX_REACH+1e-6&&st.lobes.length<=MAX_LOBES,'Land stops growing at the limit');
+      // マスターモードの開拓は速く、島の縁から MASTER_REACH まで広がる（通常モードは MAX_REACH のまま）。
+      const {MASTER_REACH}=await server.ssrLoadModule('/src/world.ts');
+      const mland=terrain(seed,settings,0,[],[],MASTER_REACH), minit=ecosystem(seed,mland,settings).state;minit.master={scale:1};
+      const msim=ecosystem(seed,mland,settings,JSON.parse(JSON.stringify(minit))), mst=msim.state;
+      for(let k=0;k<60;k++){const n=mst.landGrowth??0;mst.lastClaim=-1e9;for(let i=0;i<60&&(mst.landGrowth??0)===n;i++){mst.claims[0]=1e6;msim.step(.075,.6);}}
+      assert.ok(mland.edgeAt(0)-mland.ring>MAX_REACH+1&&mland.edgeAt(0)-mland.ring<=MASTER_REACH+1e-6,'Master mode clears land farther');
+      assert.ok(validLobesAt(mst.lobes,MASTER_REACH)&&!validLobesAt(mst.lobes,MAX_REACH),'Master lobes are valid only with the master reach');
     }
     // P13-02：マスターモードの広いフィールド。元の島はそのまま、外側に新しい地形がなめらかに続く。
     {

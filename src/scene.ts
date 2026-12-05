@@ -155,12 +155,12 @@ export function makeScene(host:HTMLElement) {
   }
   let treePine=(tint:number)=>tint<.53;
   let builtExtra=0, builtMarks:readonly TerrainMark[]|undefined, builtLobes='';
-  function build(worldSeed:number,settings:Settings,extra=0,marks?:readonly TerrainMark[],lobes:readonly Lobe[]=[]){
-    const sameWorld=seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra&&builtLobes===lobeKey(lobes);
+  function build(worldSeed:number,settings:Settings,extra=0,marks?:readonly TerrainMark[],lobes:readonly Lobe[]=[],reach?:number){
+    const sameWorld=seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra&&builtLobes===lobeKey(lobes)+(reach??'');
     if(sameWorld&&builtMarks===marks)return land;
-    seed=worldSeed;config={...settings};builtExtra=extra;builtMarks=marks;builtLobes=lobeKey(lobes);reset();
+    seed=worldSeed;config={...settings};builtExtra=extra;builtMarks=marks;builtLobes=lobeKey(lobes)+(reach??'');reset();
     if(sameWorld)land.setMarks(marks??[]);
-    else land=terrain(worldSeed,settings,extra,marks,lobes);
+    else land=terrain(worldSeed,settings,extra,marks,lobes,reach);
     const rng=random(worldSeed^8129), r=land.half;
     const colors = [
       [0x53743d,0x9eac65,0x284e35], [0x84a46f,0xb8bf85,0x3a7767],

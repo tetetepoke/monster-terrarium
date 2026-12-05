@@ -20,12 +20,12 @@ export function masterPanel(current:()=>number,choose:(scale:number)=>void,densi
     dialog.replaceChildren();
     const title=document.createElement('h2');title.textContent='フィールドの広さ';title.style.cssText='margin:0 0 4px;font-size:17px';
     const note=document.createElement('p');note.style.cssText='margin:0 0 10px;font-size:12px;color:#55625b';
-    note.textContent=`現在：${current()}倍${auto()?'（自動）':''}（元の島の面積が1倍）。「自動」では、生き物がフィールドの縁まで広がるとフィールドも広がります。元の島・生物・建物はそのまま残ります。`;
+    note.textContent=`現在：${current()}倍（元の島の面積が1倍）。フィールドは自動では広がりません。元の島・生物・建物はそのまま残ります。`;
     const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(4,1fr);gap:6px';
-    const options:[string,number][]=[['自動',0],...FIELD_SCALES.map(n=>[n===1?'島だけ':`${n}倍`,n] as [string,number]),[`性能最大（${best}倍）`,best]];
+    const options:[string,number][]=[...FIELD_SCALES.map(n=>[n===1?'島だけ':`${n}倍`,n] as [string,number]),[`性能最大（${best}倍）`,best]];
     for(const [label,scale] of options){
       const b=document.createElement('button');b.type='button';b.textContent=label;
-      const on=scale===0?auto():!auto()&&scale===current();
+      const on=scale===current();
       b.style.cssText=`padding:8px 4px;border-radius:9px;border:1px solid #c9d3cd;background:${on?'#7a2a2a':'#f4f6f5'};color:${on?'#fff':'#1d2a24'};font-size:12px`;
       b.addEventListener('click',()=>{choose(scale);render();});
       grid.append(b);

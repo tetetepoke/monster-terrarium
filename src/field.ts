@@ -54,7 +54,7 @@ function valueNoise(seed:number,x:number,z:number){
   const a=hash(seed,x0,z0), b=hash(seed,x0+1,z0), c=hash(seed,x0,z0+1), d=hash(seed,x0+1,z0+1);
   return (a+(b-a)*u)+((c+(d-c)*u)-(a+(b-a)*u))*v;
 }
-function fbm(seed:number,x:number,z:number,octaves:number){
+export function fbm(seed:number,x:number,z:number,octaves:number){
   let sum=0, amp=.5, f=1, norm=0;
   for(let i=0;i<octaves;i++){sum+=valueNoise(seed+i*101,x*f,z*f)*amp;norm+=amp;amp*=.5;f*=2.03;}
   return sum/norm;

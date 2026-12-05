@@ -21,6 +21,7 @@ import { makeZip } from './zip';
 import { addHistory, validHistory, worldStats } from './master-stats';
 import { yearLength } from './environment';
 import { makeRegions, type Regions } from './regions';
+import { makePlanet, planetSave, validPlanet, type Planet } from './planet';
 /**
  * マスターモード（P13）：同じURLのまま、右下のバージョン表示を長押しして切り替える（管理者用の入口）。
  * 選んだモードは端末に覚え、専用の保存領域を使う。古い入口 `?master` も使える。
@@ -253,6 +254,7 @@ async function start(){
       followLabel.textContent=(name?`「${who}」（${name}）を追尾中`:'追尾中')+home+' ▸ くわしく';
     }
   });
+  const flatGestures=hint.textContent;
   let gestureTimer=0;
   function showGestures(){
     // 観察の始めに、操作方法を数秒だけ表示する。
@@ -293,21 +295,51 @@ async function start(){
     if(expanded){shownLand=land;applyField(land);}
   }
   /** マスターモード：保存した倍率でフィールドを広げて表示する（P13-02）。島が広がったら作り直す。 */
-  let shownLand:Parameters<typeof makeField>[2]|undefined;
-  function applyField(land:Parameters<typeof makeField>[2]){
+  let shownLand:ReturnType<typeof scene.build>|undefined, planet:Planet|undefined, changingPlanet=false;
+  function applyField(land:ReturnType<typeof scene.build>){
     if(!master||!snapshot||!sim)return;
+    const m=sim.state.master!;
+    const planetSettings=validPlanet(m.planet)&&m.planet.active?m.planet:undefined;
+    planet=planetSettings?makePlanet(snapshot.seed,snapshot.settings,land,planetSettings):undefined;
     // 自動（省略時）では、少なくとも5倍のフィールドから始める。
-    if(sim.state.master&&sim.state.master.auto!==false&&sim.state.master.scale<5){sim.state.master.scale=5;window.setTimeout(()=>void persist(),0);}
-    const scale=sim.state.master?.scale??1;
-    const field=scale>1?makeField(snapshot.seed,snapshot.settings,land,scale):undefined;
+    if(!planet&&m.auto!==false&&m.scale<5){m.scale=5;window.setTimeout(()=>void persist(),0);}
+    const field=!planet&&m.scale>1?makeField(snapshot.seed,snapshot.settings,land,m.scale):undefined;
     scene.setField(field);
-    // 島の外の地域個体群（P13-03）。保存は state.master.regions（マスターの保存領域だけ）。
-    regions=field?makeRegions(snapshot.seed,snapshot.settings,field,sim.state.master?.regions):undefined;
-    if(regions&&sim.state.master){
-      if(!sim.state.master.regions)regions.state.t=sim.state.elapsed;
-      sim.state.master.regions=regions.state;
+    const terrain=planet??field;
+    regions=terrain?makeRegions(snapshot.seed,snapshot.settings,terrain,m.regions):undefined;
+    if(regions){
+      if(!m.regions)regions.state.t=sim.state.elapsed;
+      m.regions=regions.state;
     }
-    scene.setCrowd(regions?(x,z,range)=>regions!.near(x,z,range):undefined);
+    const groups:Parameters<typeof scene.setCrowd>[0]=regions?(x,z,range)=>regions!.near(x,z,range):undefined;
+    scene.setCrowd(field?groups:undefined);
+    scene.setPlanet(planet,groups,()=>regions?.density()??[]);
+    meteorButton.hidden=!!planet;
+    homeView.setAttribute('aria-label',planet?'惑星全体の表示に戻る':'初期視点に戻す');
+    homeView.title=homeView.getAttribute('aria-label')!;
+    const badge=document.getElementById('master-badge');
+    if(badge)badge.textContent=planet?'惑星モード':'MASTER MODE';
+    hint.textContent=planet?'スワイプで回転 · ピンチで拡大 · 生き物をタップして追跡':flatGestures;
+  }
+  async function togglePlanet(){
+    if(!sim||!snapshot||!shownLand||changingPlanet||catching||ending)return false;
+    changingPlanet=true;
+    const m=sim.state.master!, previous=m.planet;
+    try{
+      if(!validPlanet(m.planet)){
+        await saveWorld(snapshot,'惑星モード移行前の自動保存');
+        m.planet=planetSave(shownLand,m.scale,m.regions);
+      }else m.planet={...m.planet,active:!m.planet.active};
+      applyField(shownLand);
+      if(speed===Infinity){speed=0;speedUi?.set(0);accumulator=0;}
+      await persist();
+      showGestures();
+      return true;
+    }catch{
+      if(m.planet!==previous){m.planet=previous;applyField(shownLand);}
+      notice('惑星モードに切り替えられませんでした。世界の保存を確認してください。');
+      return false;
+    }finally{changingPlanet=false;}
   }
   function observe(){
     if(!snapshot)return;
@@ -325,7 +357,8 @@ async function start(){
           applyField(shownLand);void persist();
         },
         {get:()=>regions?.state.density??1,set:v=>{regions?.setDensity(v);void persist();},capacity:()=>regions?.capacity(),outer:()=>regions?.totals().creatures},
-        ()=>sim?.state.master?.auto!==false,()=>{switching=true;void persist().finally(()=>switchMode(null));});
+        ()=>sim?.state.master?.auto!==false,()=>{switching=true;void persist().finally(()=>switchMode(null));},
+        {active:()=>Boolean(planet),toggle:togglePlanet});
       speedUi=speedControl(value=>{speed=value;accumulator=0;});
       if(sim.state.master&&!validHistory(sim.state.master.history))sim.state.master.history=[];
       // 世界の保存と分岐（P13-08）。保存の前に今の状態を書き込む。
@@ -364,13 +397,13 @@ async function start(){
         },
         history:()=>sim?.state.master?.history??[],
         density:()=>regions?.density()??[],
-        radius:()=>regions?Math.sqrt(sim?.state.master?.scale??1)*(shownLand?.half??36):(shownLand?.half??36),
+        radius:()=>planet?planet.offset+planet.hemisphere:regions?Math.sqrt(sim?.state.master?.scale??1)*(shownLand?.half??36):(shownLand?.half??36),
         yearSeconds:()=>snapshot?yearLength(snapshot.settings):1,
         performance:()=>({fps:perf.fps,memory:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize,stepsPerSecond:perf.stepsPerSecond,regionWork:perf.regionWork,speed:meter.get(),target:speed})
       });
     }
     startCatchUp(Date.now()-snapshot.saved);
-    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;
+    setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=!!planet;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;
     showGestures();
     updateTime(Date.now());void keepAwake();
   }
@@ -486,7 +519,7 @@ async function start(){
       if(now-perf.at>=1000){const s=(now-perf.at)/1000;perf.fps=perf.frames/s;perf.stepsPerSecond=perf.steps/s;perf.regionWork=(regions?.takeWork()??0)/s;perf.frames=0;perf.steps=0;perf.at=now;}
       // 自動のフィールド：生き物が縁まで広がったら、1.5倍に広げる（性能に応じた最大まで）。1分（シミュレーション）ごとに確かめる。
       const m=sim.state.master;
-      if(m&&m.auto!==false&&regions&&shownLand&&sim.state.elapsed-fieldCheck>=60){
+      if(!planet&&m&&m.auto!==false&&regions&&shownLand&&sim.state.elapsed-fieldCheck>=60){
         fieldCheck=sim.state.elapsed;
         const cap=performanceScale((navigator as Navigator&{deviceMemory?:number}).deviceMemory??4,navigator.hardwareConcurrency??4);
         if(m.scale<cap&&regions.atEdge()){m.scale=Math.min(cap,Math.round(m.scale*1.5));applyField(shownLand);notice(`生き物が広がり、フィールドが${m.scale}倍になりました`);}

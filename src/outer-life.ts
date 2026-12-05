@@ -80,3 +80,43 @@ export function outerLife(parent:T.Object3D,height:(x:number,z:number)=>number,h
     dispose(){this.clear();parent.remove(group);}
   };
 }
+
+/** 本物の個体（生態系タイルで暮らす個体）を描く最大数。 */
+export const LIVING_MAX=80;
+/**
+ * 生態系タイルの本物の個体を、島と同じモデルで描く（大規模世界 Phase 2）。
+ * 位置・向き・行動はシミュレーションの個体そのものから取り、描画では位置を補間するだけ。
+ */
+export function livingView(parent:T.Object3D,height:(x:number,z:number)=>number,waterLevel:number){
+  const group=new T.Group();parent.add(group);
+  type Shown={view:ReturnType<typeof creatureView>;creature:Parameters<typeof creatureView>[0]&{angle:number;flying?:boolean};x:number;z:number;form:unknown};
+  const shown=new Map<number,Shown>();
+  return {
+    /** 描く個体の一覧（ワールド座標つき）に合わせる。 */
+    sync(list:{creature:Shown['creature']&{id:number};x:number;z:number}[]){
+      const wanted=new Set<number>();
+      for(const item of list.slice(0,LIVING_MAX)){
+        const c=item.creature;wanted.add(c.id);
+        const known=shown.get(c.id);
+        if(known&&known.form===c.genes.form){known.creature=c;known.x=item.x;known.z=item.z;continue;}
+        if(known){group.remove(known.view.root);known.view.dispose();}
+        const view=creatureView(c);view.root.position.set(item.x,height(item.x,item.z),item.z);view.root.rotation.y=c.angle;
+        group.add(view.root);shown.set(c.id,{view,creature:c,x:item.x,z:item.z,form:c.genes.form});
+      }
+      for(const [id,s] of shown)if(!wanted.has(id)){group.remove(s.view.root);s.view.dispose();shown.delete(id);}
+    },
+    animate(time:number,far:(x:number,z:number)=>boolean){
+      for(const s of shown.values()){
+        const p=s.view.root.position, c=s.creature;
+        if(Math.hypot(p.x-s.x,p.z-s.z)>2){p.x=s.x;p.z=s.z;}else{p.x+=(s.x-p.x)*.3;p.z+=(s.z-p.z)*.3;}
+        const h=height(p.x,p.z), swimming=h<=waterLevel&&!c.flying;
+        p.y=Math.max(h,waterLevel-.02)+(c.flying?1.6:0);
+        s.view.root.rotation.y+=Math.atan2(Math.sin(c.angle-s.view.root.rotation.y),Math.cos(c.angle-s.view.root.rotation.y))*.19;
+        s.view.update(time,far(p.x,p.z),false,swimming,false,!!c.flying,false,false);
+      }
+    },
+    count:()=>shown.size,
+    clear(){for(const s of shown.values()){group.remove(s.view.root);s.view.dispose();}shown.clear();},
+    dispose(){this.clear();parent.remove(group);}
+  };
+}

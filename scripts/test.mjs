@@ -1010,6 +1010,47 @@ try {
       assert.equal(view.getUint32(end,true),0x06054b50);assert.equal(view.getUint16(end+10,true),files.size,'ZIP lists every file');
       assert.equal(crc32(new TextEncoder().encode('123456789')),0xcbf43926,'CRC-32 matches the standard check value');
     }
+    // 大規模世界 Phase 2：生態系タイル。島と同じ生態系を区画ごとに動かし、個体は縁で島やタイルの間を移る。
+    {
+      const {makeField}=await server.ssrLoadModule('/src/field.ts');
+      const {makeWorldTiles,tileIdBase}=await server.ssrLoadModule('/src/world-tiles.ts');
+      const {tileLand,TILE}=await server.ssrLoadModule('/src/tile-land.ts');
+      const {MASTER_REACH}=await server.ssrLoadModule('/src/world.ts');
+      const {makeRegions}=await server.ssrLoadModule('/src/regions.ts');
+      const wseed=14020, wsettings=currentPreset(0,wseed), wland=terrain(wseed,wsettings,0,[],[],MASTER_REACH);
+      const winit=ecosystem(wseed,wland,wsettings).state;winit.master={scale:20,auto:false};
+      const wsim=ecosystem(wseed,wland,wsettings,winit), wfield=makeField(wseed,wsettings,wland,20);
+      const island={get state(){return wsim.state;},walkable:(x,z,r)=>wland.walkable(x,z,r),swimmable:(x,z)=>wland.swimmable(x,z),inIsland:(x,z)=>wfield.inIsland(x,z),edgeAt:a=>wland.edgeAt(a)};
+      // タイルの地形：島の上は歩けず、フィールドの高さと同じ。
+      const tl=tileLand(wfield,wsettings,1,0);
+      assert.equal(tl.half,TILE/2);assert.equal(tl.height(3,4),wfield.height(3+tl.origin.x,4+tl.origin.z));
+      for(let i=0;i<200;i++){const x=(i%20-10)*2.3,z=(Math.floor(i/20)-5)*4.6;if(wfield.inIsland(x+tl.origin.x,z+tl.origin.z))assert.ok(!tl.walkable(x,z),'The island belongs to the island ecosystem');}
+      const world=makeWorldTiles(wseed,wsettings,wfield,island);
+      for(let i=0;i<9000;i++){wsim.step(.35,.6);world.advance(wsim.state.elapsed,.6,1e9);}
+      const census=world.census();
+      assert.ok(world.stats.moves>0&&census.tiles>0,'Creatures move from the island into tiles');
+      assert.ok(census.creatures>0,'Life continues outside the island as individuals');
+      const ids=new Set();
+      for(const c of wsim.state.creatures){assert.ok(!ids.has(c.id));ids.add(c.id);}
+      for(const t of world.tiles.values()){
+        assert.ok(t.sim.state.tile&&t.sim.state.speciesArchive===wsim.state.speciesArchive,'Tiles share the species records with the island');
+        for(const c of t.sim.state.creatures){
+          assert.ok(!ids.has(c.id),'Creature ids are unique across the world');ids.add(c.id);
+          assert.ok(c.flying||c.perch!==undefined||t.land.walkable(c.x,c.z,.05)||t.land.swimmable(c.x,c.z),'Tile creatures stay on their land');
+          assert.ok(t.sim.state.species.some(s=>s.id===c.species),'Tiles know the species of their creatures');
+        }
+      }
+      assert.ok(tileIdBase(0,0)!==tileIdBase(0,1)&&tileIdBase(-5,3)>0);
+      // 保存と復元：タイルの個体はそのまま戻る。
+      const saved=JSON.parse(JSON.stringify(world.snapshot())), again=makeWorldTiles(wseed,wsettings,wfield,island,saved);
+      assert.equal(again.census().creatures,census.creatures);assert.equal(again.tiles.size,world.tiles.size);
+      // 統計の地域個体群から個体を受け取る（移行）。
+      const regions=makeRegions(wseed,wsettings,wfield);
+      const until=regions.state.t+7200;while(!regions.advance(wsim,until,999,1e9));
+      const fresh=makeWorldTiles(wseed,wsettings,wfield,island);
+      fresh.adoptRegions(regions.state);
+      assert.ok(fresh.stats.fromRegions>0&&fresh.census().creatures===fresh.stats.fromRegions,'Regional populations become individuals in tiles');
+    }
     // 洞穴：寒い世界で力の強い4本脚の個体が丘の斜面に洞穴を掘り、中で眠る。
     {
       const cold={...preset(3,10200),disasters:0}, land=terrain(10200,cold), sim=ecosystem(10200,land,cold), st=sim.state;

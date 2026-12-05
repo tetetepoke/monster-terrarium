@@ -206,6 +206,8 @@ export type State = { creatures:Creature[]; food:Food[]; elapsed:number; nextId:
   /** 歩ける陸地の面積（m²）。住める数の上限に使う。 */
   landArea?:number;
   /** マスターモード専用の設定（P13）。通常モードでは使わない。scale はフィールドの面積の倍率。 */
+  /** 生態系タイル（大規模世界育成計画 Phase 2）：マスターモードのフィールドの一区画。島の生態系では省略。 */
+  tile?:{ix:number; iz:number};
   master?:{scale:number; regions?:RegionState; history?:HistoryPoint[]; branch?:{from:string; at:number};
     /** フィールドを自動で広げるか（生き物が縁まで広がると広がる）。省略時は自動。 */
     auto?:boolean; planet?:PlanetSave};
@@ -790,6 +792,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   /** 魚が暮らせる水の広さ（1m四方のマスの数のめやす）。 */
   const waterSpots=()=>waterCount??=(()=>{let n=0;for(let x=-land.half;x<=land.half;x+=1)for(let z=-land.half;z<=land.half;z+=1)if(land.swimmable(x,z))n++;return n;})();
   function arrive(dt:number){
+    // 生態系タイルには外から新しい種族は来ない（生命は島や隣のタイルから広がる）。
+    if(state.tile)return;
     const alive=state.species.filter(s=>s.extinct===undefined).length;
     const lacksFish=!state.creatures.some(c=>waterOnly(c.genes))&&waterSpots()>20;
     if(rng()>=dt/(lacksFish?600:alive<6?1200:5400))return;
@@ -913,6 +917,8 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
    * 圧力が溜まった方角に土地が張り出し（2〜3.5m）、何度も切り開かれた方角ほど遠くまで伸びるため、島はいびつに広がる。
    */
   function frontier(dt:number,crowd:number){
+    // 生態系タイル（大規模世界）では開拓しない。土地はフィールドとして最初からある。
+    if(state.tile)return;
     const claims=state.claims!;
     for(let i=0;i<CLAIM_BINS;i++)claims[i]*=Math.exp(-dt/1800);
     const tick=Math.floor(state.elapsed/2)!==Math.floor((state.elapsed-dt)/2);

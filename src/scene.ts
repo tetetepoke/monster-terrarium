@@ -1,3 +1,5 @@
+import { planetView } from './planet-view';
+import type { Planet } from './planet';
 import * as T from 'three';
 import { terrain, random, preset, lobeKey, type Lobe, type Point, type Settings } from './world';
 import { CASTLE_RADIUS, FENCE_RADIUS, FIELD_HALF, TOWN_RADIUS, MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, POPULATION_CAP, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
@@ -47,6 +49,7 @@ export function makeScene(host:HTMLElement) {
   const island=new T.Group();scene.add(island);
   // マスターモードの広いフィールド（P13-02）。通常モードでは使わない。
   const fields=fieldView(scene);
+  let globe:ReturnType<typeof planetView>|undefined, planetActive=false;
   let fieldGround:{half:number;height(x:number,z:number):number;obstacles:typeof land.obstacles}|undefined, rimMesh:T.Mesh|undefined;
   let land=terrain(1,preset(0,1));
   let seed:number|undefined, config:Settings|undefined;
@@ -492,6 +495,7 @@ export function makeScene(host:HTMLElement) {
       samples=0;sum=0;
     }
     const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;
+    if(planetActive&&globe){globe.draw(now);return true;}
     // 巡回：しばらく触れずにいると、ゆっくり回りながら、生まれたばかりの個体や動いている個体を順に見に行く。
     const cruising=now-lastTouch>45000&&!preview&&rig.following===undefined;
     if(cruising){
@@ -873,15 +877,24 @@ export function makeScene(host:HTMLElement) {
     if(rimMesh)rimMesh.visible=!field;
     if(!field&&camera.far!==250){camera.far=250;camera.updateProjectionMatrix();}
   }
-  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,drawnCount:()=>drawnAnimals+fields.crowd(),setPreview(value:boolean){preview=value;},
+  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,drawnCount:()=>planetActive?(globe?.drawn()??0):drawnAnimals+fields.crowd(),setPreview(value:boolean){preview=value;},
+    setPlanet(planet:Planet|undefined,groups?:NonNullable<Parameters<typeof fields.setCrowd>[0]>,density?:()=>{x:number;z:number;n:number}[]){
+      if(planet&&groups&&density){
+        if(!planetActive)rig.follow(undefined);
+        globe??=planetView(renderer);
+        globe.set(planet,{state:()=>state,groups,density,follow:id=>followListener?.(id)});
+      }else globe?.set(undefined);
+      planetActive=!!planet;
+    },
     observeRegion(x:number,z:number){
+      if(planetActive)return globe?.observeRegion(x,z)??false;
       const point=fields.focus(x,z);
       if(!point)return false;
       rig.focus(point,7);
       return true;
     },
-    resetView(){rig.reset();},follow(id:number){rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
-    get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
+    resetView(){if(planetActive)globe?.home();else rig.reset();},follow(id:number){if(planetActive)globe?.follow(id);else rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
+    get following(){return planetActive?globe?.following:rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
     /** 追尾中の生き物の家族：住む家と、その家の家族の人数。 */
     familyOf(id:number){const c=state?.creatures.find(c=>c.id===id);if(c?.home===undefined||!state)return undefined;return {home:c.home,size:state.creatures.filter(p=>p.home===c.home).length};}};
 }

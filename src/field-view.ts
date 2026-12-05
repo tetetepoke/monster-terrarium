@@ -13,12 +13,35 @@ export type CrowdSource=(x:number,z:number,range:number)=>{x:number;z:number;s:n
 
 const hash=(a:number,b:number)=>{let n=Math.imul(a|0,374761393)^Math.imul(b|0,668265263);n=Math.imul(n^n>>>13,1274126177);return ((n^n>>>16)>>>0)/4294967296;};
 
-const COLORS:Record<typeof SURFACES[number],number>={
+export const FIELD_COLORS:Record<typeof SURFACES[number],number>={
   island:0x6f9a55, grass:0x7fa75a, forest:0x4f7f45, desert:0xd2bd84, snow:0xe6eef0, swamp:0x5f7552,
   beach:0xd8c9a0, rock:0x8a8478, lake:0x3f7f8c, sea:0x2f6577, river:0x4a8a98
 };
 /** 1フレームに作るチャンクの数（読み込みで画面が止まらないように）。 */
 const BUILD_PER_FRAME=6;
+
+export function regionalAnimalGeometry(water:boolean){
+  const pieces:T.BufferGeometry[]=[];
+  function piece(x:number,y:number,z:number,sx:number,sy:number,sz:number,tone=1){
+    const geometry=new T.IcosahedronGeometry(1,0).scale(sx,sy,sz).translate(x,y,z);
+    geometry.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count*3).fill(tone),3));
+    pieces.push(geometry);
+  }
+  piece(0,0,0,water?.24:.43,.34,.66);
+  piece(0,.18,.51,.28,.26,.32,1.2);
+  piece(0,0,-.69,water?.07:.11,water?.34:.11,.28,.7);
+  for(const side of [-1,1]){
+    piece(side*.19,.27,.65,.07,.07,.065,.055);
+    if(water)piece(side*.24,-.07,.02,.19,.055,.21,.8);
+    else{
+      piece(side*.16,.43,.51,.1,.2,.1,.83);
+      for(const z of [-.31,.29])piece(side*.24,-.31,z,.105,.24,.13,.72);
+    }
+  }
+  const geometry=mergeGeometries(pieces);
+  for(const part of pieces)part.dispose();
+  return geometry;
+}
 
 export function fieldView(parent:T.Object3D){
   const group=new T.Group();parent.add(group);
@@ -28,25 +51,7 @@ export function fieldView(parent:T.Object3D){
   // 島の外の個体群（LOD 1）：地域の中を歩き回る簡単な体。数は個体群の数に合わせる（1地域あたり最大24体）。
   const animalMaterial=new T.MeshLambertMaterial({flatShading:true,vertexColors:true});
   function animalMesh(water:boolean){
-    const pieces:T.BufferGeometry[]=[];
-    function piece(x:number,y:number,z:number,sx:number,sy:number,sz:number,tone=1){
-      const geometry=new T.IcosahedronGeometry(1,0).scale(sx,sy,sz).translate(x,y,z);
-      geometry.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count*3).fill(tone),3));
-      pieces.push(geometry);
-    }
-    piece(0,0,0,water?.24:.43,.34,.66);
-    piece(0,.18,.51,.28,.26,.32,1.2);
-    piece(0,0,-.69,water?.07:.11,water?.34:.11,.28,.7);
-    for(const side of [-1,1]){
-      piece(side*.19,.27,.65,.07,.07,.065,.055);
-      if(water)piece(side*.24,-.07,.02,.19,.055,.21,.8);
-      else{
-        piece(side*.16,.43,.51,.1,.2,.1,.83);
-        for(const z of [-.31,.29])piece(side*.24,-.31,z,.105,.24,.13,.72);
-      }
-    }
-    const geometry=mergeGeometries(pieces);
-    for(const part of pieces)part.dispose();
+    const geometry=regionalAnimalGeometry(water);
     const mesh=new T.InstancedMesh(geometry,animalMaterial,CROWD_MAX);
     mesh.count=0;mesh.frustumCulled=false;group.add(mesh);
     return mesh;
@@ -68,7 +73,7 @@ export function fieldView(parent:T.Object3D){
       const x0=cx*CHUNK+i0*step, x1=cx*CHUNK+i1*step, z0=cz*CHUNK+j0*step, z1=cz*CHUNK+j1*step;
       const a=[x0,at(i0,j0),z0], b=[x1,at(i1,j0),z0], c=[x0,at(i0,j1),z1], d=[x1,at(i1,j1),z1];
       pos.push(...a,...c,...b,...b,...c,...d);
-      color.set(COLORS[surface]).multiplyScalar(.9+.1*Math.sin(x0*.7+z0*1.3));
+      color.set(FIELD_COLORS[surface]).multiplyScalar(.9+.1*Math.sin(x0*.7+z0*1.3));
       for(let k=0;k<6;k++)col.push(color.r,color.g,color.b);
     }
     if(!coarse){

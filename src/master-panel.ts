@@ -8,7 +8,7 @@ export const POPULATION_TARGETS=[1000,10000,50000,100000,500000,1000000] as cons
 export type DensityControl={get():number; set(value:number):void; capacity():number|undefined; outer():number|undefined};
 
 /** current は今の倍率、auto は自動で広げるか。choose(0) で自動にする。 */
-export function masterPanel(current:()=>number,choose:(scale:number)=>void,density?:DensityControl,auto:()=>boolean=()=>false,leave?:()=>void){
+export function masterPanel(current:()=>number,choose:(scale:number)=>void,density?:DensityControl,auto:()=>boolean=()=>false,leave?:()=>void,planet?:{active():boolean;toggle():Promise<boolean>}){
   const button=document.createElement('button');
   button.type='button';button.id='master-button';button.textContent='MASTER';button.setAttribute('aria-label','マスターモードの設定');
   Object.assign(button.style,{position:'fixed',left:'max(12px, env(safe-area-inset-left))',top:'calc(max(12px, env(safe-area-inset-top)) + 48px)',right:'auto',bottom:'auto',width:'auto',height:'auto',margin:'0',zIndex:'30',
@@ -38,6 +38,19 @@ export function masterPanel(current:()=>number,choose:(scale:number)=>void,densi
     const close=document.createElement('button');close.type='button';close.textContent='閉じる';close.style.cssText='margin-top:12px;width:100%;padding:8px;border-radius:9px;border:0;background:#e6ebe8';
     close.addEventListener('click',()=>dialog.close());
     dialog.append(title,note,grid,custom);
+    if(planet){
+      const toggle=document.createElement('button');
+      toggle.type='button';toggle.id='planet-mode-toggle';
+      toggle.textContent=planet.active()?'平面モードに戻る':'惑星モードを開く';
+      toggle.style.cssText='margin-top:12px;width:100%;padding:8px;border-radius:9px;border:0;background:#2f4a3e;color:#fff';
+      toggle.addEventListener('click',async()=>{
+        toggle.disabled=true;
+        try{if(await planet.toggle())dialog.close();}
+        finally{toggle.disabled=false;}
+      });
+      if(planet.active()){note.hidden=grid.hidden=custom.hidden=true;title.textContent='惑星モード';}
+      dialog.append(toggle);
+    }
     // 収容上限（P13-04）：外の地域の住める数。統計的な個体群なので、数を増やしても計算量はほぼ変わらない。
     const cap=density?.capacity();
     if(density&&cap!==undefined){

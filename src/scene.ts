@@ -1,5 +1,3 @@
-import { planetView } from './planet-view';
-import type { Planet } from './planet';
 import * as T from 'three';
 import { terrain, random, preset, lobeKey, type Lobe, type Point, type Settings } from './world';
 import { CASTLE_RADIUS, FENCE_RADIUS, FIELD_HALF, TOWN_RADIUS, MAX_CAVES, MAX_EGGS, MAX_NESTS, MAX_PLANTS, POPULATION_CAP, MAX_SETTLEMENTS, type Creature, type State } from './ecosystem';
@@ -18,8 +16,6 @@ import { makeRig } from './camera-rig';
 
 import { markInfluence, type TerrainMark } from './weathering';
 import { islandFogDensity, overviewWeight } from './weather-visibility';
-import { fieldView } from './field-view';
-import type { Field } from './field';
 import { MAX_FRUIT, SNAG_TIME } from './nature';
 import { formOf } from './species';
 /** 家の大きさの基準：背丈1mの住人で、戸口がちょうど背丈くらいになる大きさ。 */
@@ -47,12 +43,6 @@ export function makeScene(host:HTMLElement) {
   const backdrop=new T.Mesh(new T.PlaneGeometry(450,450),new T.MeshStandardMaterial({color:0x35594e,roughness:1}));
   backdrop.position.y=-4.25;backdrop.rotation.x=-Math.PI/2;scene.add(backdrop);
   const island=new T.Group();scene.add(island);
-  // マスターモードの広いフィールド（P13-02）。通常モードでは使わない。
-  const fields=fieldView(scene);
-  /** 最後に見ていた地点（大規模世界で、見ているタイルを細かく計算するため）。 */
-  const lastLook={x:0,z:0};
-  let globe:ReturnType<typeof planetView>|undefined, planetActive=false;
-  let fieldGround:{half:number;height(x:number,z:number):number;obstacles:typeof land.obstacles}|undefined, rimMesh:T.Mesh|undefined;
   let land=terrain(1,preset(0,1));
   let seed:number|undefined, config:Settings|undefined;
   type View=ReturnType<typeof creatureView>&{creature:Creature;leaving:boolean;lift:number;form:number|undefined};
@@ -109,7 +99,7 @@ export function makeScene(host:HTMLElement) {
   const projected=new T.Vector3();
   let followListener:((name:number|undefined)=>void)|undefined;
   const rig=makeRig(canvas,camera,{
-    ground:()=>fieldGround??land,
+    ground:()=>land,
     pickCreature(x,y){
       const rect=canvas.getBoundingClientRect();
       let best:number|undefined, range=Infinity;
@@ -157,12 +147,12 @@ export function makeScene(host:HTMLElement) {
   }
   let treePine=(tint:number)=>tint<.53;
   let builtExtra=0, builtMarks:readonly TerrainMark[]|undefined, builtLobes='';
-  function build(worldSeed:number,settings:Settings,extra=0,marks?:readonly TerrainMark[],lobes:readonly Lobe[]=[],reach?:number){
-    const sameWorld=seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra&&builtLobes===lobeKey(lobes)+(reach??'');
+  function build(worldSeed:number,settings:Settings,extra=0,marks?:readonly TerrainMark[],lobes:readonly Lobe[]=[]){
+    const sameWorld=seed===worldSeed&&config&&JSON.stringify(config)===JSON.stringify(settings)&&builtExtra===extra&&builtLobes===lobeKey(lobes);
     if(sameWorld&&builtMarks===marks)return land;
-    seed=worldSeed;config={...settings};builtExtra=extra;builtMarks=marks;builtLobes=lobeKey(lobes)+(reach??'');reset();
+    seed=worldSeed;config={...settings};builtExtra=extra;builtMarks=marks;builtLobes=lobeKey(lobes);reset();
     if(sameWorld)land.setMarks(marks??[]);
-    else land=terrain(worldSeed,settings,extra,marks,lobes,reach);
+    else land=terrain(worldSeed,settings,extra,marks,lobes);
     const rng=random(worldSeed^8129), r=land.half;
     const colors = [
       [0x53743d,0x9eac65,0x284e35], [0x84a46f,0xb8bf85,0x3a7767],
@@ -225,8 +215,7 @@ export function makeScene(host:HTMLElement) {
       rimColors.push(shade.r,shade.g,shade.b);
     }
     rim.setAttribute('color',new T.Float32BufferAttribute(rimColors,3));
-    rimMesh=new T.Mesh(rim,new T.MeshStandardMaterial({vertexColors:true,roughness:1,side:T.DoubleSide}));rimMesh.visible=!fields.field;
-    island.add(rimMesh);
+    island.add(new T.Mesh(rim,new T.MeshStandardMaterial({vertexColors:true,roughness:1,side:T.DoubleSide})));
     water=new T.ShaderMaterial({
       transparent:true,depthWrite:false,side:T.DoubleSide,
       uniforms:{time:{value:0},light:{value:1},level:{value:0},shore:{value:r}},
@@ -457,7 +446,6 @@ export function makeScene(host:HTMLElement) {
     contactShadows.frustumCulled=false;contactShadows.renderOrder=1;island.add(contactShadows);
   }
   /** 生態系の個体一覧と描画中のモデルを突き合わせる。新しい個体は追加し、いなくなった個体は消えていく状態にする。 */
-  let drawnAnimals=0;
   function sync(){
     if(!state)return;
     const alive=new Set<number>();
@@ -497,7 +485,6 @@ export function makeScene(host:HTMLElement) {
       samples=0;sum=0;
     }
     const dt=Math.min(.1,(now-lastFrame)/1000);lastFrame=now;
-    if(planetActive&&globe){globe.draw(now);return true;}
     // 巡回：しばらく触れずにいると、ゆっくり回りながら、生まれたばかりの個体や動いている個体を順に見に行く。
     const cruising=now-lastTouch>45000&&!preview&&rig.following===undefined;
     if(cruising){
@@ -512,13 +499,6 @@ export function makeScene(host:HTMLElement) {
     const r=land.half;
     previewShift+=((preview?1:0)-previewShift)*Math.min(1,dt*4);
     const look=rig.update(dt,previewShift);
-    lastLook.x=look.x;lastLook.z=look.z;
-    if(fields.field){
-      const away=camera.position.distanceTo(look);
-      fields.update(look,away,now);
-      const far=Math.max(250,Math.min(4000,away*4+300));
-      if(Math.abs(camera.far-far)>20){camera.far=far;camera.updateProjectionMatrix();}
-    }
     occluder.eye.value.copy(camera.position);occluder.focus.value.copy(look);
     if(meteor){
       camera.position.set(r*.8,r*1.18,r*(camera.aspect<1?3.9:2.95));
@@ -540,7 +520,7 @@ export function makeScene(host:HTMLElement) {
     sky.copy(night).lerp(dusk,Math.min(lit*2.8,1)).lerp(noon,lit).lerp(storm,cloud*.45).lerp(lightning,flash*.6)
       .lerp(ember,heat*(disaster?.kind==='eruption'?.55:.22));
     const fog=scene.fog as T.FogExp2;
-    fog.color.copy(sky);fog.density=islandFogDensity(distanceFromIsland,r,env)*(fields.field?.35:1);
+    fog.color.copy(sky);fog.density=islandFogDensity(distanceFromIsland,r,env);
     // 夜の深さ（0〜1）。月明かりは雲で弱まる。
     const dark=Math.max(0,1-light*1.6);
     moon.intensity=dark*1.25*(1-shadeCloud*.5);
@@ -831,11 +811,8 @@ export function makeScene(host:HTMLElement) {
     for(const m of swaying)m.userData.time.value=now*.001;
     sync();
     let shadows=0;
-    drawnAnimals=0;
     for(const a of [...animals.values()]){
       const c=a.creature;
-      a.root.visible=!fields.field||rig.following===c.id||a.root.position.distanceToSquared(camera.position)<260**2;
-      if(!a.root.visible&&!a.leaving){a.root.position.x=c.x;a.root.position.z=c.z;continue;}
       if(!a.leaving){
         // シミュレーションは約13回/秒で進むため、描画では位置を補間して段差のない動きにする。
         const tx=c.x, tz=c.z, p=a.root.position;
@@ -861,8 +838,7 @@ export function makeScene(host:HTMLElement) {
       const leader=state?.settlements?.some(t=>t.leader===c.id&&t.abandoned===undefined)??false;
       const visible=a.update(now*.001,a.root.position.distanceToSquared(camera.position)>r*r*4.1,a.leaving,!a.leaving&&land.height(a.root.position.x,a.root.position.z)<-.14&&!c.flying,holding,!!c.flying,armed,leader);
       if(!visible&&a.leaving){island.remove(a.root);a.dispose();animals.delete(c.id);continue;}
-      if(a.root.visible&&!a.leaving)drawnAnimals++;
-      if(a.root.visible&&contactShadows&&shadows<contactShadows.instanceMatrix.count){
+      if(contactShadows&&shadows<contactShadows.instanceMatrix.count){
         const scale=humanStage(c.genes)?Math.min(a.root.scale.x,bodySize(c.genes)):a.root.scale.x;
         shadowMatrix.position.set(a.root.position.x,a.root.position.y-a.lift+.078,a.root.position.z);
         shadowMatrix.scale.set(scale*.80,scale*1.16,1);
@@ -871,33 +847,10 @@ export function makeScene(host:HTMLElement) {
     }
     if(contactShadows){contactShadows.count=shadows;contactShadows.instanceMatrix.needsUpdate=true;}
     renderer.render(scene,camera);
-    return true;
   }
-  /** マスターモードの広いフィールドを表示する（undefined で通常の島だけに戻す）。 */
-  function setField(field:Field|undefined){
-    fields.set(field);
-    fieldGround=field?{half:field.radius,height:(x:number,z:number)=>field.inIsland(x,z)?land.height(x,z):field.height(x,z),obstacles:land.obstacles}:undefined;
-    if(rimMesh)rimMesh.visible=!field;
-    if(!field&&camera.far!==250){camera.far=250;camera.updateProjectionMatrix();}
-  }
-  return {build,observe,draw,startMeteor,clearMeteor,setField,setCrowd:fields.setCrowd,setLiving:fields.setLiving,lookPoint:()=>({...lastLook}),drawnCount:()=>planetActive?(globe?.drawn()??0):drawnAnimals+fields.crowd(),setPreview(value:boolean){preview=value;},
-    setPlanet(planet:Planet|undefined,groups?:NonNullable<Parameters<typeof fields.setCrowd>[0]>,density?:()=>{x:number;z:number;n:number}[]){
-      if(planet&&groups&&density){
-        if(!planetActive)rig.follow(undefined);
-        globe??=planetView(renderer);
-        globe.set(planet,{state:()=>state,groups,density,follow:id=>followListener?.(id)});
-      }else globe?.set(undefined);
-      planetActive=!!planet;
-    },
-    observeRegion(x:number,z:number){
-      if(planetActive)return globe?.observeRegion(x,z)??false;
-      const point=fields.focus(x,z);
-      if(!point)return false;
-      rig.focus(point,7);
-      return true;
-    },
-    resetView(){if(planetActive)globe?.home();else rig.reset();},follow(id:number){if(planetActive)globe?.follow(id);else rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
-    get following(){return planetActive?globe?.following:rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
+  return {build,observe,draw,startMeteor,clearMeteor,setPreview(value:boolean){preview=value;},
+    resetView(){rig.reset();},follow(id:number){rig.follow(id);},onFollow(listener:(id:number|undefined)=>void){followListener=listener;},
+    get following(){return rig.following;},nameOf(id:number){return state?.species.find(s=>s.id===state?.creatures.find(c=>c.id===id)?.species)?.name;},
     /** 追尾中の生き物の家族：住む家と、その家の家族の人数。 */
     familyOf(id:number){const c=state?.creatures.find(c=>c.id===id);if(c?.home===undefined||!state)return undefined;return {home:c.home,size:state.creatures.filter(p=>p.home===c.home).length};}};
 }

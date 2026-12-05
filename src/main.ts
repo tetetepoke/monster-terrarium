@@ -1,6 +1,6 @@
 import { livestockNames } from './civilization';
 import './style.css';
-import { biomes, fields, preset } from './world';
+import { MASTER_REACH, biomes, fields, preset } from './world';
 import { dayPhase, dayPhaseNames, daylightAt, environment, weatherNames, worldAge, worldHour } from './environment';
 import { describe, formOf, personName } from './species';
 import { archetype, stageNames } from './bestiary';
@@ -287,7 +287,7 @@ async function start(){
     const expanded=(sim.state.frontier??0)!==builtFrontier||(sim.state.landGrowth??0)!==builtGrowth;
     if(!expanded&&sim.state.landMarks===builtMarks)return;
     builtFrontier=sim.state.frontier??0;builtMarks=sim.state.landMarks;builtGrowth=sim.state.landGrowth??0;
-    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,sim.state.lobes);
+    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,sim.state.lobes,sim.state.master?MASTER_REACH:undefined);
     if(expanded)sim=ecosystem(snapshot.seed,land,snapshot.settings,sim.state);
     scene.observe(sim.state);
     if(expanded){shownLand=land;applyField(land);}
@@ -312,7 +312,9 @@ async function start(){
   function observe(){
     if(!snapshot)return;
     builtFrontier=snapshot.state.frontier??0;builtMarks=snapshot.state.landMarks;builtGrowth=snapshot.state.landGrowth??0;
-    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,snapshot.state.lobes);
+    // マスターモードの印を先につけ、生態系がマスターの開拓の設定で動くようにする。
+    if(master)snapshot.state.master??={scale:1};
+    const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,snapshot.state.lobes,master?MASTER_REACH:undefined);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
     if(master){

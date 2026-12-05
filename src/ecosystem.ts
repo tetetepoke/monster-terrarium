@@ -12,7 +12,7 @@ import { drives as feel, leisureKind, leisureScore, learnTemper, reasonFor, temp
 import { fruitTree, MAX_FRUIT, makeNature, TREE_LIFE, TREE_SOLID, type Disaster, type DisasterKind, type Tree } from './nature';
 import { findPath, makeGrid, regionOf, type Grid } from './path';
 import { applyForm, archetype, archetypeByName, bestiary, canUse, foundingForms, legacyForm } from './bestiary';
-import { MAX_LOBES, MAX_REACH, lobeKey, terrain, validLobes, type Lobe } from './world';
+import { MASTER_REACH, MAX_LOBES, MAX_REACH, lobeKey, terrain, validLobes, type Lobe } from './world';
 import type { RegionState } from './regions';
 import type { HistoryPoint } from './master-stats';
 import { nextSpeciesId, rememberSpecies, type SpeciesRecord } from './species-archive';
@@ -333,10 +333,13 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
   }
   // 植物の上限。地形の草花と食料資源の設定から決め、種による広がりはここまで。
   // 開拓した土地（段階10）：保存された広さに地形を合わせる（同じ地形オブジェクトを描画と共有するため、その場で書き換える）。
-  if(!validLobes(state.lobes))state.lobes=undefined;
+  // マスターモードは開拓が速く、遠くまで広がる（通常モードの設定は変えない）。
+  const masterWorld=state.master!==undefined, reachCap=masterWorld?MASTER_REACH:MAX_REACH;
+  const claimNeed=masterWorld?40:CLAIM_NEED, claimGap=masterWorld?30:CLAIM_GAP;
+  if(!validLobes(state.lobes,reachCap))state.lobes=undefined;
   if(state.master!==undefined&&!(state.master&&Number.isFinite(state.master.scale)&&state.master.scale>=1&&state.master.scale<=1000))state.master=undefined;
   if((state.frontier??0)!==land.ring-land.base||lobeKey(state.lobes)!==lobeKey(land.lobes))
-    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes));
+    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes,reachCap));
   state.landArea=land.landArea();
   if(!Array.isArray(state.claims)||state.claims.length!==CLAIM_BINS||!state.claims.every(Number.isFinite))state.claims=new Array(CLAIM_BINS).fill(0);
   const grassland=land.features.filter(f=>(f.type==='flower'||f.type==='grass')&&land.walkable(f.x,f.z)).length;
@@ -929,25 +932,25 @@ export function ecosystem(seed:number, land:Terrain, settings:Settings, saved?:S
       claims[bin]+=push;
       {const key=`${bin}:${c.species}`;pushers.set(key,(pushers.get(key)??0)+push*(tools>1?1:0));}
     }
-    if(state.elapsed-(state.lastClaim??-1e9)<CLAIM_GAP)return;
+    if(state.elapsed-(state.lastClaim??-1e9)<claimGap)return;
     let best=-1;
-    for(let i=0;i<CLAIM_BINS;i++)if(claims[i]>=CLAIM_NEED&&(best<0||claims[i]>claims[best]))best=i;
+    for(let i=0;i<CLAIM_BINS;i++)if(claims[i]>=claimNeed&&(best<0||claims[i]>claims[best]))best=i;
     if(best<0)return;
     const center=(best+.3+rng()*.4)/CLAIM_BINS*Math.PI*2;
     claims[best]=0;
-    if(land.edgeAt(center)-land.ring>=MAX_REACH-1)return;
+    if(land.edgeAt(center)-land.ring>=reachCap-1)return;
     state.lastClaim=state.elapsed;
     // 近くに張り出しがあれば、その先をさらに伸ばす。なければ新しく張り出す。
     const near=lobes.find(l=>{let d=Math.abs(center-l.a)%(Math.PI*2);if(d>Math.PI)d=Math.PI*2-d;return d<l.w*.45;});
-    const grow=2+rng()*1.5;
-    if(near){near.h=Math.min(MAX_REACH,near.h+grow);near.w=Math.min(1.2,near.w+.03);}
+    const grow=masterWorld?3+rng()*3:2+rng()*1.5;
+    if(near){near.h=Math.min(reachCap,near.h+grow);near.w=Math.min(1.2,near.w+.03);}
     else if(lobes.length<MAX_LOBES)lobes.push({a:center,w:.16+rng()*.3,h:grow});
-    else{const l=lobes.reduce((m,o)=>o.h<m.h?o:m);l.h=Math.min(MAX_REACH,l.h+grow);}
+    else{const l=lobes.reduce((m,o)=>o.h<m.h?o:m);l.h=Math.min(reachCap,l.h+grow);}
     state.lobes=lobes;
     const before=(a:number)=>land.edgeAt(a);
     const span=near?near.w:lobes[lobes.length-1].w;
     const oldEdges=Array.from({length:33},(_,i)=>before(center+(i/32*2-1)*span));
-    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes));guardLand();
+    Object.assign(land,terrain(seed,settings,state.frontier??0,state.landMarks,state.lobes,reachCap));guardLand();
     state.landGrowth=(state.landGrowth??0)+1;
     state.landArea=land.landArea();
     nature.resync();survey();

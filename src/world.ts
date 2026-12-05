@@ -41,15 +41,17 @@ export const MAX_FRONTIER = 8;
 export type Lobe = {a:number; w:number; h:number};
 /** 張り出しが元の島の縁から伸びられる最大の長さ（m）。 */
 export const MAX_REACH = 24;
+/** マスターモードでは、島の縁から最大72mまで切り開ける。 */
+export const MASTER_REACH = 72;
 /** 張り出しの数の上限。 */
 export const MAX_LOBES = 40;
 const EDGE_STEPS = 720;
 /** 張り出しの並びを、地形を作り直す必要があるかの比較に使う文字列にする。 */
 export const lobeKey=(lobes:readonly Lobe[]|undefined)=>(lobes??[]).map(l=>`${l.a.toFixed(3)},${l.w.toFixed(3)},${l.h.toFixed(2)}`).join(';');
-export const validLobes=(lobes:unknown):lobes is Lobe[]=>Array.isArray(lobes)&&lobes.length<=MAX_LOBES&&
-  lobes.every(l=>l&&Number.isFinite(l.a)&&Number.isFinite(l.w)&&Number.isFinite(l.h)&&l.w>0&&l.w<=Math.PI&&l.h>=0&&l.h<=MAX_REACH);
+export const validLobes=(lobes:unknown,reach=MAX_REACH):lobes is Lobe[]=>Array.isArray(lobes)&&lobes.length<=MAX_LOBES&&
+  lobes.every(l=>l&&Number.isFinite(l.a)&&Number.isFinite(l.w)&&Number.isFinite(l.h)&&l.w>0&&l.w<=Math.PI&&l.h>=0&&l.h<=reach);
 /** 方角 angle で張り出しが伸ばす長さ（m）。縁は少し波打たせ、切り開いた土地らしいいびつな形にする。 */
-export function lobeReach(lobes:readonly Lobe[], angle:number){
+export function lobeReach(lobes:readonly Lobe[], angle:number, cap=MAX_REACH){
   let reach=0;
   for(const l of lobes){
     let d=Math.abs(angle-l.a)%(Math.PI*2);if(d>Math.PI)d=Math.PI*2-d;
@@ -57,19 +59,19 @@ export function lobeReach(lobes:readonly Lobe[], angle:number){
     const t=1-(d/l.w)**2;
     reach+=l.h*t*t*(1+.12*Math.sin(angle*9+l.a*5)+.07*Math.sin(angle*23-l.a*3));
   }
-  return Math.min(MAX_REACH,Math.max(0,reach));
+  return Math.min(cap,Math.max(0,reach));
 }
 /**
  * 地形。extra は開拓で一様に広がった分（段階10、古い保存データ）、lobes は方角ごとの張り出し（v0.17）。
  * 元の島（半径 base）の形はそのままに、外側に土地が続く。
  */
-export function terrain(seed:number, settings:Settings, extra=0, startingMarks:readonly TerrainMark[]=[], lobes:readonly Lobe[]=[]) {
+export function terrain(seed:number, settings:Settings, extra=0, startingMarks:readonly TerrainMark[]=[], lobes:readonly Lobe[]=[], reachCap=MAX_REACH) {
   const rng = random(seed);
   const base = settings.size * .5, ring = base + Math.max(0, Math.min(MAX_FRONTIER, extra));
   // 方角ごとの土地の縁（半径）。張り出しのある方角だけ遠くまで続く。
   const edges=new Float32Array(EDGE_STEPS+1);
   let half=ring;
-  for(let i=0;i<=EDGE_STEPS;i++){const r=ring+lobeReach(lobes,i/EDGE_STEPS*Math.PI*2);edges[i]=r;if(r>half)half=r;}
+  for(let i=0;i<=EDGE_STEPS;i++){const r=ring+lobeReach(lobes,i/EDGE_STEPS*Math.PI*2,reachCap);edges[i]=r;if(r>half)half=r;}
   /** 方角 angle の土地の縁までの距離。 */
   const edgeAt=(angle:number)=>{
     let u=angle/(Math.PI*2);u-=Math.floor(u);

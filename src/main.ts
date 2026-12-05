@@ -348,6 +348,11 @@ async function start(){
       masterDashboard({
         stats:()=>sim&&snapshot?worldStats(sim.state,snapshot.settings,regions):undefined,
         drawn:()=>speed===Infinity?0:scene.drawnCount(),
+        observeRegion:(x,z)=>{
+          if(!scene.observeRegion(x,z))return false;
+          if(speed===Infinity){speed=0;accumulator=0;speedUi?.set(0);}
+          return true;
+        },
         breeding:()=>{
           const failures=sim?.breedingFailures, outer=regions?.rejected;
           return [

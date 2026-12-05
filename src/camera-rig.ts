@@ -216,6 +216,13 @@ export function makeRig(canvas: HTMLCanvasElement, camera: T.PerspectiveCamera, 
     /** 最後に手で操作してからの時間（ミリ秒）。 */
     idle: () => performance.now() - lastInput,
     reset() { manual(); flying = true; const h = home(); goal.target.copy(h.target); goal.distance = h.distance; goal.pitch = h.pitch; goal.azimuth = shown.azimuth + wrap(h.azimuth - shown.azimuth); },
+    focus(point: T.Vector3, distance: number) {
+      manual();
+      Object.assign(velocity,{azimuth:0,pitch:0,x:0,z:0,zoom:0});
+      flyTo(point,false);
+      goal.distance=distance;
+      goal.pitch=.75;
+    },
     flyTo, follow(id: number | undefined) { following = id; flying = id !== undefined; options.onFollow?.(id); },
     /** 自動の巡回：ゆっくり回る。 */
     drift(dt: number) { goal.azimuth += dt * .045; },

@@ -9,6 +9,7 @@ export type Performance={fps:number; memory?:number; stepsPerSecond:number; regi
 export type DashboardSource={
   stats():WorldStats|undefined;
   drawn():number;
+  observeRegion(x:number,z:number):boolean;
   breeding():{label:string;value:number}[];
   history():HistoryPoint[];
   density():{x:number;z:number;n:number}[];
@@ -102,11 +103,22 @@ export function masterDashboard(source:DashboardSource){
     const counts=document.createElement('select');
     counts.setAttribute('aria-label','地域別の生物数');
     counts.style.cssText='display:block;max-width:100%;margin-top:6px';
-    counts.add(new Option('地域別の生物数'));
-    for(const c of cells.filter(c=>c.n>=.5).sort((a,b)=>b.n-a.n)){
-      counts.add(new Option(`(${Math.floor(c.x/64)}, ${Math.floor(c.z/64)})　${Math.round(c.n).toLocaleString()}体`));
+    const populated=cells.filter(c=>c.n>=.5).sort((a,b)=>b.n-a.n);
+    if(!populated.length)counts.add(new Option('観察できる拡張地域がありません'));
+    for(const [i,c] of populated.entries()){
+      counts.add(new Option(`(${Math.floor(c.x/64)}, ${Math.floor(c.z/64)})　${Math.round(c.n).toLocaleString()}体`,String(i)));
     }
-    box.append(cap,canvas,legend,counts);
+    counts.disabled=!populated.length;
+    const visit=document.createElement('button');
+    visit.type='button';visit.textContent='この地域を観察';visit.disabled=!populated.length;
+    visit.style.cssText='margin-top:6px;padding:6px 10px;border-radius:8px;border:0;background:#e6ebe8;color:#191919';
+    const status=document.createElement('p');status.setAttribute('role','status');status.hidden=true;
+    visit.addEventListener('click',()=>{
+      const c=populated[counts.selectedIndex];
+      if(c&&source.observeRegion(c.x,c.z))dialog.close();
+      else{status.hidden=false;status.textContent='この地域で観察できる生物が見つかりませんでした。';}
+    });
+    box.append(cap,canvas,legend,counts,visit,status);
     return box;
   }
   function render(){
@@ -137,7 +149,7 @@ export function masterDashboard(source:DashboardSource){
   }
   let timer=0;
   title.tabIndex=-1;
-  button.addEventListener('click',()=>{render();dialog.showModal();title.focus();dialog.scrollTop=0;clearInterval(timer);timer=window.setInterval(()=>{if(dialog.open&&!dialog.querySelector('canvas:hover, select:focus'))render();},1000);});
+  button.addEventListener('click',()=>{render();dialog.showModal();title.focus();dialog.scrollTop=0;clearInterval(timer);timer=window.setInterval(()=>{if(dialog.open&&!dialog.querySelector('canvas:hover, figure:focus-within'))render();},1000);});
   dialog.addEventListener('close',()=>clearInterval(timer));
   return {button,dialog,render};
 }

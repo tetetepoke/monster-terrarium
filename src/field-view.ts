@@ -1,13 +1,16 @@
 // マスターモードの広いフィールドの描画（P13-02）。見ている場所の近くのチャンクだけを作り、離れたら捨てる。
 // ローポリゴンの見た目に合わせ、三角形ごとに地表の色で塗る。遠いチャンクは粗い格子で作る。
 import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CHUNK, CHUNK_RES, SURFACES, WATER_LEVEL, type Field } from './field';
+import { waterOnly } from './animal-shape';
+import { REGION } from './regions';
 import type { Genome } from './ecosystem';
 
 /** 島の外の個体群の簡易描画（LOD 1）の最大数。 */
 export const CROWD_MAX=900;
 export type CrowdSource=(x:number,z:number,range:number)=>{x:number;z:number;s:number;n:number;genes:Genome}[];
-const REGION_SIZE=64;
+
 const hash=(a:number,b:number)=>{let n=Math.imul(a|0,374761393)^Math.imul(b|0,668265263);n=Math.imul(n^n>>>13,1274126177);return ((n^n>>>16)>>>0)/4294967296;};
 
 const COLORS:Record<typeof SURFACES[number],number>={
@@ -23,10 +26,33 @@ export function fieldView(parent:T.Object3D){
   const shown=new Map<string,{mesh:T.Mesh;coarse:boolean}>();
   let field:Field|undefined, next=0, crowdAt=0, source:CrowdSource|undefined;
   // 島の外の個体群（LOD 1）：地域の中を歩き回る簡単な体。数は個体群の数に合わせる（1地域あたり最大24体）。
-  const body=new T.IcosahedronGeometry(.5,0);body.scale(1,.75,1.35);
-  const crowdMesh=new T.InstancedMesh(body,new T.MeshLambertMaterial({flatShading:true}),CROWD_MAX);
-  crowdMesh.count=0;crowdMesh.frustumCulled=false;group.add(crowdMesh);
-  type Walker={cx:number;cz:number;r:number;speed:number;phase:number;size:number;water:boolean};
+  const animalMaterial=new T.MeshLambertMaterial({flatShading:true,vertexColors:true});
+  function animalMesh(water:boolean){
+    const pieces:T.BufferGeometry[]=[];
+    function piece(x:number,y:number,z:number,sx:number,sy:number,sz:number,tone=1){
+      const geometry=new T.IcosahedronGeometry(1,0).scale(sx,sy,sz).translate(x,y,z);
+      geometry.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count*3).fill(tone),3));
+      pieces.push(geometry);
+    }
+    piece(0,0,0,water?.24:.43,.34,.66);
+    piece(0,.18,.51,.28,.26,.32,1.2);
+    piece(0,0,-.69,water?.07:.11,water?.34:.11,.28,.7);
+    for(const side of [-1,1]){
+      piece(side*.19,.27,.65,.07,.07,.065,.055);
+      if(water)piece(side*.24,-.07,.02,.19,.055,.21,.8);
+      else{
+        piece(side*.16,.43,.51,.1,.2,.1,.83);
+        for(const z of [-.31,.29])piece(side*.24,-.31,z,.105,.24,.13,.72);
+      }
+    }
+    const geometry=mergeGeometries(pieces);
+    for(const part of pieces)part.dispose();
+    const mesh=new T.InstancedMesh(geometry,animalMaterial,CROWD_MAX);
+    mesh.count=0;mesh.frustumCulled=false;group.add(mesh);
+    return mesh;
+  }
+  const landAnimals=animalMesh(false), waterAnimals=animalMesh(true);
+  type Walker={cx:number;cz:number;r:number;speed:number;phase:number;size:number;water:boolean;index:number};
   let walkers:Walker[]=[];
   const matrix=new T.Matrix4(), quat=new T.Quaternion(), up=new T.Vector3(0,1,0), place=new T.Vector3(), scale=new T.Vector3();
   const color=new T.Color();
@@ -71,44 +97,74 @@ export function fieldView(parent:T.Object3D){
     const mesh=new T.Mesh(geo,material);mesh.receiveShadow=false;mesh.castShadow=false;
     return mesh;
   }
+  function habitat(x:number,z:number,water:boolean){
+    return field&&field.inField(x,z)&&!field.inIsland(x,z)&&(field.height(x,z)<=WATER_LEVEL)===water;
+  }
+  function walker(g:ReturnType<CrowdSource>[number],k:number){
+    const water=waterOnly(g.genes);
+    const cell=Math.round(g.x)*7+Math.round(g.z);
+    for(let attempt=0;attempt<(k===0?96:8);attempt++){
+      const u=hash(g.s*131+k+attempt*193,cell), v=hash(k*17+g.s+attempt*127,Math.round(g.z)*5-Math.round(g.x));
+      // 最初の個体は、地域の陸・水の割合を調べた格子も探索する。
+      const sample=k===0&&attempt>=32?attempt-32:undefined;
+      const dx=sample===undefined?u:((sample%8)+.5)/8;
+      const dz=sample===undefined?v:(Math.floor(sample/8)+.5)/8;
+      const cx=g.x+(dx-.5)*REGION, cz=g.z+(dz-.5)*REGION;
+      if(habitat(cx,cz,water))return {cx,cz,r:.65+u*1.3,speed:(.16+v*.18)*(g.genes.speed??1),phase:u*6.28,size:.42+(g.genes.size??.7)*.7,water};
+    }
+  }
   function refreshCrowd(target:T.Vector3,range:number){
     walkers=[];
-    if(!field||!source){crowdMesh.count=0;return;}
+    landAnimals.count=waterAnimals.count=0;
+    if(!field||!source)return;
     const groups=source(target.x,target.z,Math.min(range,260)).sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z));
+    // 地域合計が1体以上に丸まり、各種が1体未満の場合も代表を1体表示する。
+    const subgroups=new Map<string,ReturnType<CrowdSource>>();
+    for(const g of groups){
+      const key=`${g.x},${g.z}`, list=subgroups.get(key)??[];
+      list.push(g);subgroups.set(key,list);
+    }
+    for(const list of subgroups.values())if(list.every(g=>g.n<.5)&&list.reduce((n,g)=>n+g.n,0)>=.5){
+      list.sort((a,b)=>b.n-a.n);
+      groups.push({...list[0],n:1});
+    }
     for(const g of groups){
       const count=Math.min(24,Math.round(g.n));
       for(let k=0;k<count&&walkers.length<CROWD_MAX;k++){
-        const u=hash(g.s*131+k,Math.round(g.x)*7+Math.round(g.z)), v=hash(k*17+g.s,Math.round(g.z)*5-Math.round(g.x));
-        const cx=g.x+(u-.5)*REGION_SIZE*.85, cz=g.z+(v-.5)*REGION_SIZE*.85, water=g.genes.fins&&g.genes.aquatic>.5||false;
-        const h=field.height(cx,cz);
-        if(!field.inField(cx,cz)||field.inIsland(cx,cz)||Math.hypot(cx-target.x,cz-target.z)>Math.min(range,260)||(water?h>WATER_LEVEL:h<=WATER_LEVEL))continue;
-        walkers.push({cx,cz,r:1.5+u*4,speed:(.08+v*.12)*(g.genes.speed??1),phase:u*6.28,size:(.35+(g.genes.size??.7)*.55),water});
-        color.setHSL(g.genes.hue??.3,.45,.5);crowdMesh.setColorAt(walkers.length-1,color);
+        const w=walker(g,k);
+        if(!w||Math.hypot(w.cx-target.x,w.cz-target.z)>Math.min(range,260))continue;
+        const mesh=w.water?waterAnimals:landAnimals;
+        const index=mesh.count++;
+        walkers.push({...w,index});
+        color.setHSL(g.genes.hue??.3,.62,.53);mesh.setColorAt(index,color);
       }
     }
-    crowdMesh.count=walkers.length;
-    if(crowdMesh.instanceColor)crowdMesh.instanceColor.needsUpdate=true;
+    for(const mesh of [landAnimals,waterAnimals])if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
   }
   function animateCrowd(time:number){
     if(!field||!walkers.length)return;
-    walkers.forEach((w,i)=>{
-      const a=w.phase+time*w.speed, x=w.cx+Math.cos(a)*w.r, z=w.cz+Math.sin(a)*w.r;
-      const y=w.water?WATER_LEVEL-.05:field!.height(x,z)+w.size*.38+Math.abs(Math.sin(time*6+w.phase))*.05;
+    for(const w of walkers){
+      const a=w.phase+time*w.speed;
+      let x=w.cx+Math.cos(a)*w.r, z=w.cz+Math.sin(a)*w.r;
+      if(!habitat(x,z,w.water)){x=w.cx;z=w.cz;}
+      const y=w.water?WATER_LEVEL+w.size*.28:field!.height(x,z)+w.size*.56+Math.abs(Math.sin(time*6+w.phase))*.05;
       quat.setFromAxisAngle(up,-a);place.set(x,y,z);scale.setScalar(w.size);
-      matrix.compose(place,quat,scale);crowdMesh.setMatrixAt(i,matrix);
-    });
-    crowdMesh.instanceMatrix.needsUpdate=true;
+      matrix.compose(place,quat,scale);
+      const mesh=w.water?waterAnimals:landAnimals;
+      mesh.setMatrixAt(w.index,matrix);
+    }
+    landAnimals.instanceMatrix.needsUpdate=waterAnimals.instanceMatrix.needsUpdate=true;
   }
   function clear(){for(const {mesh} of shown.values()){mesh.geometry.dispose();group.remove(mesh);}shown.clear();}
   return {
     get field(){return field;},
-    set(value:Field|undefined){if(value!==field){clear();field=value;walkers=[];crowdMesh.count=0;}},
+    set(value:Field|undefined){if(value!==field){clear();field=value;walkers=[];landAnimals.count=waterAnimals.count=0;}},
     /** 島の外の個体群の出どころ（マスターモードの地域個体群）。 */
     setCrowd(value:CrowdSource|undefined){source=value;crowdAt=0;},
     /** 見ている点の近くのチャンクを用意し、遠くなったものを捨てる。 */
     update(target:T.Vector3,distance:number,now:number){
       if(field){
-        if(now>=crowdAt){crowdAt=now+500;refreshCrowd(target,Math.min(520,Math.max(110,distance*2.4)));}
+        if(now>=crowdAt){crowdAt=now+500;refreshCrowd(target,Math.min(260,Math.max(36,distance*2.4)));}
         animateCrowd(now/1000);
       }
       if(!field||now<next)return;
@@ -126,8 +182,15 @@ export function fieldView(parent:T.Object3D){
       for(const [key,c] of missing.slice(0,BUILD_PER_FRAME)){const mesh=build(c.cx,c.cz,c.coarse);group.add(mesh);shown.set(key,{mesh,coarse:c.coarse});}
       if(missing.length>BUILD_PER_FRAME)next=now;
     },
+    focus(x:number,z:number){
+      const groups=source?.(x,z,REGION/2).filter(g=>g.x===x&&g.z===z).sort((a,b)=>b.n-a.n)??[];
+      for(const g of groups){
+        const w=walker(g,0);
+        if(w&&field)return new T.Vector3(w.cx,w.water?WATER_LEVEL:field.height(w.cx,w.cz),w.cz);
+      }
+    },
     count:()=>shown.size,
     crowd:()=>walkers.length,
-    dispose(){clear();material.dispose();body.dispose();crowdMesh.dispose();parent.remove(group);}
+    dispose(){clear();material.dispose();animalMaterial.dispose();for(const mesh of [landAnimals,waterAnimals]){mesh.geometry.dispose();mesh.dispose();}parent.remove(group);}
   };
 }

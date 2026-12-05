@@ -7,7 +7,7 @@ import { archetype, stageNames } from './bestiary';
 import { speciesGuide } from './species-guide';
 import { inspector } from './inspector';
 import { describeEvent } from './chronicle';
-import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
+import { CATCHUP_DT, duration } from './catchup';
 import { customNames, ecosystem, orderNames } from './ecosystem';
 import { makeScene } from './scene';
 import { load, retire, save, type Snapshot } from './save';
@@ -50,13 +50,6 @@ let activity=0,last=0,accumulator=0,daylight=1, notifyUntil=0, saving=false;
 let wake:WakeLockSentinel|undefined;
 /** 閉じていた間の早送りの進み具合。 */
 let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
-function startCatchUp(gapMs:number){
-  const plan=catchUpPlan(gapMs);
-  if(!plan.steps||!sim||!snapshot)return;
-  const {births,deaths}=snapshot.state.history;
-  catching={left:plan.steps,total:plan.steps,seconds:plan.seconds,births,deaths};
-  recentFrom=snapshot.state.elapsed;
-}
 let heard:{generation:number;births:number;empty:boolean;species:Set<number>}|undefined, quietUntil=0, lastCivic=-1;
 /** 生態系の出来事のうち、観察者に伝える価値があるものだけを穏やかに通知する。 */
 function announce(){
@@ -225,7 +218,7 @@ async function start(){
     const land=scene.build(snapshot.seed,snapshot.settings,builtFrontier,builtMarks,snapshot.state.lobes);
     sim=ecosystem(snapshot.seed,land,snapshot.settings,snapshot.state);
     scene.observe(sim.state);scene.setPreview(false);
-    startCatchUp(Date.now()-snapshot.saved);
+    // 留守のあいだの早送りはしない（v0.21.1）。閉じたときの状態からすぐ続ける。
     setup.hidden=true;hint.hidden=true;clock.hidden=false;census.hidden=false;meteorButton.hidden=false;guideButton.hidden=false;historyButton.hidden=false;homeView.hidden=false;
     showGestures();
     updateTime(Date.now());void keepAwake();
@@ -326,7 +319,7 @@ async function start(){
   setInterval(()=>{if(!document.hidden)void persist();},15000);
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){hiddenAt=Date.now();void persist();}
-    else{last=0;void keepAwake();if(hiddenAt&&!catching&&!ending)startCatchUp(Date.now()-hiddenAt);hiddenAt=0;}
+    else{last=0;void keepAwake();hiddenAt=0;}
   });
   window.addEventListener('pagehide',()=>void persist());
 }

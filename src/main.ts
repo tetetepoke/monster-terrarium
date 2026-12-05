@@ -11,7 +11,7 @@ import { CATCHUP_DT, catchUpPlan, duration } from './catchup';
 import { capacity, customNames, ecosystem, orderNames } from './ecosystem';
 import { makeScene } from './scene';
 import { cloneToMaster, load, retire, save, saveWorld, type Snapshot, type Space } from './save';
-import { makeField, performanceScale } from './field';
+import { makeField } from './field';
 import { masterPanel, speedControl } from './master-panel';
 import { frameBudget, islandStep, regionStep, speedMeter } from './master-speed';
 import { masterDashboard } from './master-dashboard';
@@ -89,8 +89,6 @@ const meter=speedMeter();
 const perf={frames:0,steps:0,fps:0,stepsPerSecond:0,regionWork:0,at:0};
 /** 負荷の見張り（P13-10）：重いフレームが続いた回数。 */
 let heavy=0;
-/** 自動のフィールドを最後に確かめた時刻（シミュレーション秒）。 */
-let fieldCheck=-1e9;
 let catching:{left:number;total:number;seconds:number;births:number;deaths:number}|undefined, hiddenAt=0;
 function startCatchUp(gapMs:number){
   const plan=catchUpPlan(gapMs);
@@ -519,13 +517,6 @@ async function start(){
       speedUi?.update(meter.get());
       // 管理画面の計測と、グラフの履歴（シミュレーションの2分ごと）。
       if(now-perf.at>=1000){const s=(now-perf.at)/1000;perf.fps=perf.frames/s;perf.stepsPerSecond=perf.steps/s;perf.regionWork=(regions?.takeWork()??0)/s;perf.frames=0;perf.steps=0;perf.at=now;}
-      // 自動のフィールド：生き物が縁まで広がったら、1.5倍に広げる（性能に応じた最大まで）。1分（シミュレーション）ごとに確かめる。
-      const m=sim.state.master;
-      if(!planet&&m&&m.auto!==false&&regions&&shownLand&&sim.state.elapsed-fieldCheck>=60){
-        fieldCheck=sim.state.elapsed;
-        const cap=performanceScale((navigator as Navigator&{deviceMemory?:number}).deviceMemory??4,navigator.hardwareConcurrency??4);
-        if(m.scale<cap&&regions.atEdge()){m.scale=Math.min(cap,Math.round(m.scale*1.5));applyField(shownLand);notice(`生き物が広がり、フィールドが${m.scale}倍になりました`);}
-      }
       const history=sim.state.master?.history;
       if(history&&snapshot&&sim.state.elapsed-(history.at(-1)?.t??-1e9)>=120){
         const st=worldStats(sim.state,snapshot.settings,regions);

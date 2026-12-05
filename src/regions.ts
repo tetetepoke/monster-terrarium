@@ -57,19 +57,24 @@ export type IslandLink={
   nextSpeciesId():number;
 };
 
+type RegionField=Pick<Field,'radius'|'inField'|'surfaceAt'>&{regionBounds?:{minX:number;maxX:number;minZ:number;maxZ:number};neighbor?:(rx:number,rz:number,dx:number,dz:number)=>string};
+
 type Info={rx:number; rz:number; x:number; z:number; land:number; water:number; island:number; border:boolean; cold:number; heat:number; wet:number; fertility:number};
 
 /**
  * 地域個体群を用意する。保存がなければ、島からの移住まで外の個体群は空。
  */
-export function makeRegions(seed:number,settings:Settings,field:Field,saved?:RegionState,density=1){
+export function makeRegions(seed:number,settings:Settings,field:RegionField,saved?:RegionState,density=1){
   const rng=random(seed^0x2c1b3c6d^Math.floor(saved?.t??0));
   const span=Math.ceil(field.radius/REGION);
+  const bounds=field.regionBounds??{minX:-span,maxX:span,minZ:-span,maxZ:span};
+  const neighbors=[[1,0],[-1,0],[0,1],[0,-1]];
+  const adjacentKey=(rx:number,rz:number,dx:number,dz:number)=>field.neighbor?.(rx,rz,dx,dz)??`${rx+dx},${rz+dz}`;
   // 地域ごとの地表の割合（8×8点で調べる）。
   const info=new Map<string,Info>();
-  for(let rz=-span;rz<span;rz++)for(let rx=-span;rx<span;rx++){
+  for(let rz=bounds.minZ;rz<bounds.maxZ;rz++)for(let rx=bounds.minX;rx<bounds.maxX;rx++){
     const x=(rx+.5)*REGION, z=(rz+.5)*REGION;
-    if(Math.hypot(x,z)>field.radius+REGION)continue;
+    if(!field.regionBounds&&Math.hypot(x,z)>field.radius+REGION)continue;
     let land=0, water=0, island=0, cold=0, heat=0, wet=0, fertility=0, n=0;
     for(let j=0;j<8;j++)for(let i=0;i<8;i++){
       const px=rx*REGION+(i+.5)*REGION/8, pz=rz*REGION+(j+.5)*REGION/8;
@@ -90,7 +95,7 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
   // 島に大きくかかる地域は島の生態系に任せ、その隣を「縁の地域」とする（島との出入り口）。
   for(const c of info.values())if(c.island<.5){
     if(c.island>0){c.border=true;continue;}
-    for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){const o=info.get(`${c.rx+dx},${c.rz+dz}`);if(o&&o.island>0){c.border=true;break;}}
+    for(const [dx,dz] of neighbors){const o=info.get(adjacentKey(c.rx,c.rz,dx,dz));if(o&&o.island>0){c.border=true;break;}}
   }
   const live=(c:Info)=>c.island<.5;
   const state:RegionState=saved&&validRegions(saved)?saved:{v:1,t:0,density,cells:[],species:[],stats:{births:0,deaths:0,speciations:0,extinctions:0,emigrants:0,immigrants:0}};
@@ -127,8 +132,12 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
     else cell.pops.push({s:species,n,g:[...g]});
   }
   const adjacent=new Map<Info,Info[]>();
-  for(const i of info.values())adjacent.set(i,[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz])=>info.get(`${i.rx+dx},${i.rz+dz}`)).filter((o):o is Info=>!!o&&live(o)));
+  for(const i of info.values())adjacent.set(i,neighbors.map(([dx,dz])=>info.get(adjacentKey(i.rx,i.rz,dx,dz))).filter((o):o is Info=>!!o&&live(o)));
   const borders=[...info.values()].filter(i=>live(i)&&i.border);
+  // 長い距離を移動する群れは、孤立した陸や水域にも新しい縄張りを作れる。
+  const dispersal=[...info.values()].filter(live);
+  const distantLand=field.neighbor?dispersal.filter(i=>i.land>.3):[];
+  const distantWater=field.neighbor?dispersal.filter(i=>i.water>.3):[];
   const capacityBase=[...info.values()].filter(live).reduce((sum,i)=>sum+(i.land+i.water)*REGION**2/REGION_AREA_PER_CREATURE,0);
   const foodBase=[...info.values()].filter(live).reduce((sum,i)=>sum+habitat(i,false)*Math.min(1,i.fertility*settings.food/72)+habitat(i,true)*Math.min(1,settings.food/72),0);
   const rejected={mate:0,food:0,space:0};
@@ -207,7 +216,9 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
       // 2体以上が同時に移動できる集団から、繁殖可能な小群を送り出す。
       const moving=leave>=2?leave:rng()<leave/2?2:0;
       if(moving>0&&p.n>=moving+2){
-        const options=adjacent.get(i)!.filter(o=>capOf(o,water)>=3);
+        const distant=water?distantWater:distantLand;
+        const far=distant.length&&rng()<Math.min(.18,dt/200)?distant[Math.floor(rng()*distant.length)]:undefined;
+        const options=far&&far!==i?[far]:adjacent.get(i)!.filter(o=>capOf(o,water)>=3);
         if(options.length){
           const target=options[Math.floor(rng()*options.length)];
           transfers.push({target,pop:{s:p.s,n:p.n,g:[...p.g]},moving});
@@ -303,8 +314,8 @@ export function makeRegions(seed:number,settings:Settings,field:Field,saved?:Reg
     /** 描画用（LOD 1）：点 (x,z) から range 内の地域の個体群。 */
     near(x:number,z:number,range:number){
       const out:{x:number;z:number;s:number;n:number;genes:Genome}[]=[];
-      for(let rz=Math.max(-span,Math.floor((z-range)/REGION));rz<=Math.min(span-1,Math.floor((z+range)/REGION));rz++){
-        for(let rx=Math.max(-span,Math.floor((x-range)/REGION));rx<=Math.min(span-1,Math.floor((x+range)/REGION));rx++){
+      for(let rz=Math.max(bounds.minZ,Math.floor((z-range)/REGION));rz<=Math.min(bounds.maxZ-1,Math.floor((z+range)/REGION));rz++){
+        for(let rx=Math.max(bounds.minX,Math.floor((x-range)/REGION));rx<=Math.min(bounds.maxX-1,Math.floor((x+range)/REGION));rx++){
           const k=`${rx},${rz}`, c=cells.get(k), i=info.get(k);
           if(!c||!i||Math.hypot(i.x-x,i.z-z)>range+REGION)continue;
           for(const p of c.pops){const sp=speciesById.get(p.s);if(sp)out.push({x:i.x,z:i.z,s:p.s,n:p.n,genes:genesOf(sp.genes,p.g)});}
